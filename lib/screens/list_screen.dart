@@ -18,6 +18,8 @@ import 'student_edit_screen.dart';
 import 'student_report_screen.dart';
 import 'sync_screen.dart';
 
+enum _AppBarAction { autoFillNames, batchScan, gallery, export, settings }
+
 class ListScreen extends StatefulWidget {
   const ListScreen({super.key});
   @override
@@ -69,93 +71,70 @@ class _ListScreenState extends State<ListScreen> {
         backgroundColor: Colors.teal,
         actions: [
           Consumer<StudentProvider>(
-              builder: (_, p, __) => Row(children: [
-                    const Text('Passport'),
-                    Switch(
-                        value: p.isPassportMode,
-                        onChanged: (v) => p.togglePassport(v)),
-                  ])),
-          IconButton(
-            tooltip: 'নাম অটো-ফিল (ইংরেজি/আরবী — নির্বাচিত স্কোপে)',
-            icon: const Icon(Icons.auto_awesome),
-            onPressed: () => _batchAutoFillNames(context),
-          ),
-          IconButton(
-            tooltip: 'ব্যাচ ডকুমেন্ট স্ক্যান',
-            icon: const Icon(Icons.document_scanner),
-            onPressed: _pickBatchType,
-          ),
-          IconButton(
-            tooltip: 'তোলা ছবি',
-            icon: const Icon(Icons.photo_library),
-            onPressed: () {
-              Navigator.push(context,
-                  MaterialPageRoute(builder: (_) => const GalleryScreen()));
-            },
-          ),
-          IconButton(
-            tooltip: 'ছবি সিঙ্ক (সার্ভার)',
-            icon: Consumer<SyncService>(
-              builder: (_, sync, __) {
-                final pending = sync.pendingDocs;
-                return Badge(
-                  isLabelVisible: pending > 0,
-                  label: Text('$pending'),
-                  backgroundColor: Colors.orange.shade700,
-                  child: Icon(sync.isConfigured
-                      ? (sync.isBusy
-                          ? Icons.sync
-                          : (pending > 0 ? Icons.cloud_upload : Icons.cloud_done))
-                      : Icons.cloud_off),
-                );
-              },
-            ),
-            onPressed: () {
-              Navigator.push(context,
-                  MaterialPageRoute(builder: (_) => const SyncScreen()));
-            },
-          ),
-          IconButton(
-            tooltip: 'এক্সপোর্ট',
-            icon: const Icon(Icons.folder_zip),
-            onPressed: () {
-              Navigator.push(context,
-                  MaterialPageRoute(builder: (_) => const ExportScreen()));
-            },
-          ),
+              builder: (_, p, __) => Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Text('Passport'),
+                      Switch(
+                          value: p.isPassportMode,
+                          onChanged: (v) => p.togglePassport(v)),
+                    ],
+                  )),
           Consumer<SyncService>(builder: (_, sync, __) {
             final pending = sync.pendingDocs;
             return IconButton(
-              tooltip: sync.settings.isLoggedIn
-                  ? (pending > 0 ? '$pending টি ছবি সিঙ্ক বাকি' : 'সিঙ্ক চালু')
-                  : 'সার্ভার সিঙ্ক (লগইন)',
+              tooltip: !sync.isConfigured
+                  ? 'সার্ভার সিঙ্ক (লগইন)'
+                  : (pending > 0 ? '$pending টি ছবি সিঙ্ক বাকি' : 'সিঙ্ক চালু'),
               icon: Badge(
                 isLabelVisible: pending > 0,
                 label: Text('$pending'),
+                backgroundColor: Colors.orange.shade700,
                 child: Icon(
                   sync.isBusy
                       ? Icons.sync
-                      : (sync.settings.isLoggedIn
-                          ? Icons.cloud_sync
-                          : Icons.cloud_off),
+                      : (!sync.isConfigured
+                          ? Icons.cloud_off
+                          : (pending > 0
+                              ? Icons.cloud_upload
+                              : Icons.cloud_done)),
                   color: sync.isBusy ? Colors.amber : null,
                 ),
               ),
               onPressed: () {
-                Navigator.push(
-                  context,
-                  MaterialPageRoute(builder: (_) => const SyncScreen()),
-                );
+                Navigator.push(context,
+                    MaterialPageRoute(builder: (_) => const SyncScreen()));
               },
             );
           }),
-          IconButton(
-            tooltip: 'সেটিংস',
-            icon: const Icon(Icons.settings),
-            onPressed: () {
-              Navigator.push(context,
-                  MaterialPageRoute(builder: (_) => const SettingsScreen()));
-            },
+          // বাকি সব এখানে — AppBar actions-এ জায়গা শেষ হলে ডান প্রান্ত থেকে
+          // clip হয়ে যায় (সেটিংস বাটন অদৃশ্য হয়ে পড়েছিল), তাই overflow মেনু।
+          PopupMenuButton<_AppBarAction>(
+            tooltip: 'আরও',
+            icon: const Icon(Icons.more_vert),
+            onSelected: _onAppBarAction,
+            itemBuilder: (_) => const [
+              PopupMenuItem(
+                value: _AppBarAction.autoFillNames,
+                child: Text('নাম অটো-ফিল (ইংরেজি/আরবী — নির্বাচিত স্কোপে)'),
+              ),
+              PopupMenuItem(
+                value: _AppBarAction.batchScan,
+                child: Text('ব্যাচ ডকুমেন্ট স্ক্যান'),
+              ),
+              PopupMenuItem(
+                value: _AppBarAction.gallery,
+                child: Text('তোলা ছবি'),
+              ),
+              PopupMenuItem(
+                value: _AppBarAction.export,
+                child: Text('এক্সপোর্ট'),
+              ),
+              PopupMenuItem(
+                value: _AppBarAction.settings,
+                child: Text('সেটিংস'),
+              ),
+            ],
           ),
         ],
       ),
@@ -425,6 +404,29 @@ class _ListScreenState extends State<ListScreen> {
         );
       }),
     );
+  }
+
+  void _onAppBarAction(_AppBarAction action) {
+    switch (action) {
+      case _AppBarAction.autoFillNames:
+        _batchAutoFillNames(context);
+        break;
+      case _AppBarAction.batchScan:
+        _pickBatchType();
+        break;
+      case _AppBarAction.gallery:
+        Navigator.push(context,
+            MaterialPageRoute(builder: (_) => const GalleryScreen()));
+        break;
+      case _AppBarAction.export:
+        Navigator.push(context,
+            MaterialPageRoute(builder: (_) => const ExportScreen()));
+        break;
+      case _AppBarAction.settings:
+        Navigator.push(context,
+            MaterialPageRoute(builder: (_) => const SettingsScreen()));
+        break;
+    }
   }
 
   /// ব্যাচ স্ক্যান — ধরন (BIRTH/FORM) বাছাই করে ব্যাচ-স্ক্রিনে যায়।
