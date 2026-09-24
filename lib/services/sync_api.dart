@@ -148,10 +148,27 @@ class SyncApi {
   Future<LoginResult> login(String email, String password) async {
     final m = await _json('POST', 'login.php',
         body: {'email': email, 'password': password});
+    return parseLogin(m);
+  }
+
+  /// `login.php`-এর রেসপন্স → [LoginResult] (pure — টেস্টে সরাসরি ডাকা যায়)।
+  ///
+  /// সার্ভার নাম/ভূমিকা **`user` অবজেক্টের ভেতরে** পাঠায়
+  /// (`server/api/login.php`: `{token, expires_at, user:{full_name, role, ...}}`)।
+  /// একবার এই কনট্রাক্ট ভুল পড়া হয়েছিল (`m['name']`/`m['role']`) — ফলে
+  /// `role` সবসময় `'teacher'` হয়ে admin-অনুমতির সব ফিচার নীরবে বন্ধ ছিল।
+  /// পুরনো/ফ্ল্যাট শেপও সাপোর্ট করা হয় (fallback)।
+  static LoginResult parseLogin(Map<String, dynamic> m) {
+    final rawUser = m['user'];
+    final u = rawUser is Map
+        ? rawUser.cast<String, dynamic>()
+        : const <String, dynamic>{};
+    final name = '${u['full_name'] ?? m['full_name'] ?? m['name'] ?? ''}';
+    final roleRaw = '${u['role'] ?? m['role'] ?? ''}';
     return LoginResult(
       token: '${m['token'] ?? ''}',
-      name: '${m['name'] ?? ''}',
-      role: '${m['role'] ?? 'teacher'}',
+      name: name,
+      role: roleRaw.isEmpty ? 'teacher' : roleRaw,
     );
   }
 
