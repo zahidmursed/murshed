@@ -1,0 +1,65 @@
+<#
+  tool/deploy-server.ps1 — server/ ফোল্ডার থেকে লাইভ Apache রুটে ডিপ্লয়।
+
+  প্রেক্ষাপট: এই পিসিতে Apache হোস্ট করে `http://localhost/dakhila_camera/api/`,
+  অর্থাৎ রিপো-রুট নিজেই ওয়েবরুট (ডিপ্লয় আর্টিফ্যাক্ট: api/, schema.sql,
+  smoke-test.ps1, SETUP-XAMPP.md, uploads/) — সেগুলো git-এ নয় (.gitignore দেখুন)।
+
+  ব্যবহার:
+    pwsh -File tool/deploy-server.ps1                     # এই রিপো-রুটে
+    pwsh -File tool/deploy-server.ps1 -Target D:\xampp\htdocs\dakhila
+
+  নীতি:
+    * config.php কখনোই চুপচাপ ওভাররাইট হয় না — টার্গেটে ভিন্ন কনটেন্ট থাকলে
+      স্কিপ করে সতর্কবার্তা দেয় (`-ForceConfig` দিলে কপি করবে)।
+    * `uploads/` এর ছবি/ডক ছোঁয়া হয় না (শুধু uploads/.htaccess কপি)।
+    * DB-তে কিছু লেখা হয় না; কপির পর প্রতিটি ফাইলের হ্যাশ মিলিয়ে যাচাই হয়।
+#>
+param(
+  [string]$Target = (Join-Path $PSScriptRoot '..'),
+  [switch]$ForceConfig
+)
+
+$ErrorActionPreference = 'Stop'
+$serverDir = (Resolve-Path (Join-Path $PSScriptRoot '..\server')).Path
+$targetDir = (Resolve-Path $Target).Path
+
+Write-Host "ডিপ্লয়: $serverDir  →  $targetDir" -ForegroundColor Cyan
+
+$files = @()
+$files += Get-ChildItem (Join-Path $serverDir 'api') -File | ForEach-Object {
+  @{ Src = $_.FullName; Rel = "api/$($_.Name)" }
+}
+foreach ($f in @('schema.sql', 'smoke-test.ps1', 'SETUP-XAMPP.md')) {
+  $p = Join-Path $serverDir $f
+  if (Test-Path $p) { $files += @{ Src = $p; Rel = $f } }
+}
+$upHt = Join-Path $serverDir 'uploads\.htaccess'
+if (Test-Path $upHt) { $files += @{ Src = $upHt; Rel = 'uploads/.htaccess' } }
+
+$copied = 0; $same = 0; $skipped = 0
+foreach ($f in $files) {
+  $dst = Join-Path $targetDir ($f.Rel -replace '/', '\')
+  $dstDir = Split-Path $dst -Parent
+  if (-not (Test-Path $dstDir)) { New-Item -ItemType Directory -Force $dstDir | Out-Null }
+
+  $srcHash = (Get-FileHash $f.Src).Hash
+  $dstExists = Test-Path $dst
+  if ($dstExists) {
+    $dstHash = (Get-FileHash $dst).Hash
+    if ($dstHash -eq $srcHash) { $same++; continue }
+    if ($f.Rel -eq 'api/config.php' -and -not $ForceConfig) {
+      Write-Warning "স্কিপ: $($f.Rel) — টার্গেটে ভিন্ন কনফিগ (ক্রেডেনশিয়াল?) আছে। ওভাররাইট করতে -ForceConfig দিন।"
+      $skipped++; continue
+    }
+  }
+
+  Copy-Item $f.Src $dst -Force
+  $newHash = (Get-FileHash $dst).Hash
+  if ($newHash -ne $srcHash) { throw "কপি-যাচাই ব্যর্থ: $($f.Rel)" }
+  Write-Host ("  [COPY] {0}" -f $f.Rel) -ForegroundColor Green
+  $copied++
+}
+
+Write-Host "সম্পন্ন — কপি: $copied · আগেই সমান: $same · স্কিপ: $skipped" -ForegroundColor Cyan
+Write-Host "যাচাই: http://localhost/dakhila_camera/api/ping.php" -ForegroundColor Yellow

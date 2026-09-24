@@ -13,6 +13,11 @@ $since = $_GET['since'] ?? null;
 $students  = [];
 $documents = [];
 
+// সার্ভারের সময় আগে নেওয়া হয়: `since` হিসেবে এটাই ফেরত যায়, আর পরে নিলে
+// কুয়েরির মাঝ-ফাঁকে আপডেট হওয়া রেকর্ড পরের delta-তে চিরকালের মতো বাদ পড়ত
+// (SELECT-এর পরে কিন্তু NOW()-এর আগে লেখা রো কোনো রেসপন্সেই আসত না)।
+$now = db()->query('SELECT NOW() AS n')->fetch_assoc()['n'];
+
 if ($since && preg_match('/^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}/', $since)) {
     // delta: শুধু `since`-এর পরে বদলানো রেকর্ড (মুছে-ফেলা/soft-delete-ও ধরা পড়ে)
     $ts = str_replace('T', ' ', substr($since, 0, 19));
@@ -33,9 +38,7 @@ if ($since && preg_match('/^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}/', $since)) {
         ->fetch_all(MYSQLI_ASSOC);
 }
 
-// সার্ভারের সময় — পরের pull-এর since হিসেবে
-$now = db()->query('SELECT NOW() AS n')->fetch_assoc()['n'];
-
+// সার্ভারের সময় — উপরে নেওয়া `$now`-ই ফেরত যায় (delta-র জন্য)
 json_out([
     'ok'        => true,
     'now'       => $now,

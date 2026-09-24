@@ -65,3 +65,15 @@ app.*.map.json
 key.properties
 android/key/
 android/app/*.jks
+
+# লোকাল ডেটাবেস-ডাম্প/ডিপ্লয় আর্টিফ্যাক্ট (সোর্স-নিয়ন্ত্রণে নয়)
+/_db_backup/
+
+# সার্ভার-ডিপ্লয় কপি — একক উৎস = server/ (tool/deploy-server.ps1 দিয়ে কপি হয়)
+# এই পিসিতে Apache রিপো-রুটকেই হোস্ট করে, তাই ডিপ্লয়-আর্টিফ্যাক্ট root-এ বসে
+/api/
+/schema.sql
+/smoke-test.ps1
+/SETUP-XAMPP.md
+/uploads/
+

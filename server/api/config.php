@@ -11,6 +11,14 @@ const DB_USER = 'root';          // XAMPP ডিফল্ট; প্রোডা
 const DB_PASS = '';              // XAMPP-এ খালি; প্রোডাকশনে অবশ্যই পাসওয়ার্ড
 // ▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲
 
+// কখনোই PHP এরর/ওয়ার্নিং সরাসরি রেসপন্সে দেখানো হয় না:
+//  * ফাইল-পাথ, SQL খণ্ড বা DB-বিবরণ লিক করে (XAMPP-এ display_errors ডিফল্টে On)
+//  * JSON-এর আগে কোনো আউটপুট গেলে অ্যাপের `_decode` "BAD_JSON" ত্রুটি দেখায়
+// এরর লগে লেখা থাকে (php_error.log) — ডিবাগে সেটাই দেখুন, বন্ধ করবেন না।
+ini_set('display_errors', '0');
+ini_set('display_startup_errors', '0');
+error_reporting(E_ALL);
+
 /** ছবি-ফাইল রাখার ফোল্ডার (এই api/ ফোল্ডারের পাশে) */
 const UPLOAD_DIR = __DIR__ . '/../uploads';
 

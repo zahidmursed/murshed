@@ -198,4 +198,90 @@ void main() {
     final stats = await DatabaseHelper.instance.cloudDocStats();
     expect(stats['FORM'], 1);
   });
+
+  test('applyServerStudents: সার্ভারের খালি/NULL মান লোকাল মান মুছে ফেলে না',
+      () async {
+    await openTempDb();
+    await seedStudents(['554']);
+    final db = await DatabaseHelper.instance.database;
+    // ফোনে অটো-ফিল করা En/Ar নাম (সার্ভারে হয়তো খালি)
+    await db.update(
+        'students', {'stu_name_en': 'Salim Mahmud', 'stu_name_ar': 'سليم'},
+        where: 'dakhila = ?', whereArgs: ['554']);
+
+    await DatabaseHelper.instance.applyServerStudents([
+      {
+        'dakhila': '554',
+        'stu_name': 'সালিম মাহমুদ',
+        'stu_name_en': '', // সার্ভারে খালি → মুছবে না
+        'stu_name_ar': null, // সার্ভারে NULL → মুছবে না
+        'guardian_mobile': '01700000000', // যে মান আছে সেটা বসবে
+        'updated_at': '2026-09-24 12:00:00',
+      },
+    ]);
+
+    final s = await DatabaseHelper.instance.getStudentByDakhila('554');
+    expect(s!.stuNameEn, 'Salim Mahmud',
+        reason: 'খালি মান দিয়ে অটো-ফিল করা নাম মুছে ফেলা যাবে না');
+    expect(s.stuNameAr, 'سليم');
+    expect(s.guardianMobile, '01700000000');
+    expect(s.stuName, 'সালিম মাহমুদ');
+  });
+
+
+  test('`rejected` (স্থায়ীভাবে অগ্রহণযোগ্য ফাইল) আর পুনঃচেষ্টায় আসে না',
+      () async {
+    await openTempDb();
+    await seedStudents(['554']);
+    await insertDoc('554', 'PHOTO', '/tmp/554.pdf');
+    expect(await DatabaseHelper.instance.countPendingDocs(), 1);
+
+    // সার্ভার TYPE/SIZE ত্রুটি দিলে sync_service এই কলটি ডাকে
+    await DatabaseHelper.instance.markDocRejected('554', DocType.PHOTO);
+
+    expect(await DatabaseHelper.instance.countPendingDocs(), 0,
+        reason: 'rejected কখনো pending-শর্তে পড়া উচিত নয় (অসীম রিট্রাই বন্ধ)');
+    expect(await DatabaseHelper.instance.getPendingDocs(limit: 10), isEmpty);
+    final counts = await DatabaseHelper.instance.docSyncCounts();
+    expect(counts['pending'], 0);
+    expect(counts['failed'], 1, reason: 'UI-তে ব্যর্থ হিসেবেই দেখাতে হবে');
+    expect(counts['total'], 1);
+  });
+
+  test('`failed` (নেট-ঝাঁকুনি) এখনো অপেক্ষমাণ — পরে আবার চেষ্টা হয়', () async {
+    await openTempDb();
+    await seedStudents(['554']);
+    await insertDoc('554', 'BIRTH', '/tmp/554_b.jpg');
+    await DatabaseHelper.instance.markDocFailed('554', DocType.BIRTH);
+    expect(await DatabaseHelper.instance.countPendingDocs(), 1,
+        reason: 'failed কখনো rejected-এর মতো স্থায়ী হওয়া উচিত নয়');
+  });
+
+  test('applyServerDocuments: এক ট্রানজেকশন — মাঝপথে ব্যর্থ হলে কিছুই বসে না',
+      () async {
+    await openTempDb();
+    await seedStudents(['554']);
+    await expectLater(
+      DatabaseHelper.instance.applyServerDocuments([
+        {
+          // প্রথম রো বৈধ — আগে এটা বসে যেত, তারপর দ্বিতীয় রো ফেল করলে
+          // cloud_docs রেজিস্ট্রি অর্ধেক-প্রয়োগ অবস্থায় পড়ে থাকত
+          'dakhila': '556',
+          'doc_type': 'FORM',
+          'storage_path': 'uploads/2026/556.pdf',
+        },
+        {
+          // ভুল টাইপ → ভেতরে কাস্ট-ব্যর্থতা
+          'dakhila': {'bad': true},
+          'doc_type': 'PHOTO',
+          'storage_path': 'uploads/2026/557.jpg',
+        },
+      ]),
+      throwsA(isA<TypeError>()),
+    );
+    final db = await DatabaseHelper.instance.database;
+    final rows = await db.query('cloud_docs');
+    expect(rows, isEmpty, reason: 'ট্রানজেকশন রোলব্যাক হয়নি');
+  });
+
 }

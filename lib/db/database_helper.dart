@@ -408,7 +408,13 @@ class DatabaseHelper {
 
   /// bundled xlsx থেকে শিক্ষক-তালিকা ভরে (পুরনো এন্ট্রি অক্ষত রাখে)।
   /// রিটার্ন: টেবিলে মোট শিক্ষক সংখ্যা।
-  Future<int> _seedTeachersFromAsset(Database db) async {
+  ///
+  /// [rethrowOnError] true হলে asset/পার্স ব্যর্থতা গিলে ফেলা হয় না — কলার
+  /// (যেমন [restoreTeacherSeed]) তখন ট্রানজেকশন রোলব্যাক করে সত্যিটা জানাতে
+  /// পারে। নইলে "মুছে-ফেলে নতুন সিড" ফেল করলে টেবিল খালি থেকেই যেত, কিন্তু
+  /// UI-তে সফল বলে দেখানো হতো।
+  Future<int> _seedTeachersFromAsset(DatabaseExecutor db,
+      {bool rethrowOnError = false}) async {
     try {
       final data = await rootBundle.load(TeacherDirectory.assetPath);
       final bytes =
@@ -422,6 +428,7 @@ class DatabaseHelper {
       }
       await batch.commit(noResult: true);
     } catch (e) {
+      if (rethrowOnError) rethrow;
       debugPrint('Teacher seed failed: $e');
     }
     final count = Sqflite.firstIntValue(
@@ -473,10 +480,15 @@ class DatabaseHelper {
 
   /// শিক্ষক-তালিকা মুছে bundled xlsx থেকে নতুন করে সিড (Settings-এর সেফটি নেট)।
   /// রিটার্ন: পুনরুদ্ধারের পরে মোট শিক্ষক সংখ্যা।
+  ///
+  /// delete+seed **একই ট্রানজেকশনে**: asset পড়া/পার্স ব্যর্থ হলে রোলব্যাক হয়ে
+  /// পুরনো তালিকা অক্ষত থাকে (আগে ব্যর্থতায় টেবিল খালি হয়ে যেত)।
   Future<int> restoreTeacherSeed() async {
     final db = await database;
-    await db.delete('teachers');
-    return await _seedTeachersFromAsset(db);
+    return await db.transaction((txn) async {
+      await txn.delete('teachers');
+      return await _seedTeachersFromAsset(txn, rethrowOnError: true);
+    });
   }
 
   /// কেস নোট টেবিল — আলাদা টেবিল বলে JSON/Excel ইমপোর্টে হারায় না।
@@ -1048,10 +1060,15 @@ class DatabaseHelper {
 
         final m = <String, dynamic>{'dakhila': dakhila};
         for (final col in _serverStudentCols) {
-          if (raw.containsKey(col)) {
-            final v = raw[col];
-            m[col] = v == null ? null : (v is String ? v : '$v');
-          }
+          if (!raw.containsKey(col)) continue;
+          final v = raw[col];
+          // সার্ভারের খালি/NULL মান লোকাল মান মুছে ফেলে না: নাম En/Ar ফোনে
+          // অটো-ফিল করা হতে পারে, আর সার্ভারে সেটি খালি থাকলে pull-এ সেগুলো
+          // নীরবে মুছে যেত (ইমপোর্ট-পাথে সার্ভারের তালিকা বসানোর সময়ও)।
+          if (v == null) continue;
+          final s = v is String ? v : '$v';
+          if (s.isEmpty) continue;
+          m[col] = s;
         }
         m['synced_at'] =
             raw['updated_at'] == null ? null : '${raw['updated_at']}';
@@ -1081,57 +1098,64 @@ class DatabaseHelper {
   /// যায় (কোন ছবি অন্য শিক্ষক তুলেছেন — নামানোর তালিকা)।
   Future<int> applyServerDocuments(List<Map<String, dynamic>> rows) async {
     if (rows.isEmpty) return 0;
-    final db = await database;
+    final database0 = await database;
     var touched = 0;
-    for (final raw in rows) {
-      final dakhila = (raw['dakhila'] as String? ?? '').trim();
-      final type = '${raw['doc_type'] ?? ''}'.toUpperCase();
-      if (dakhila.isEmpty || type.isEmpty) continue;
-      if (raw['deleted_at'] != null) {
-        await db.delete('cloud_docs',
-            where: 'dakhila = ? AND doc_type = ?', whereArgs: [dakhila, type]);
-        continue;
+    // একটিই ট্রানজেকশনে: মাঝপথে ব্যতিক্রম হলে অর্ধেক-প্রয়োগ হয়ে cloud_docs
+    // রেজিস্ট্রি অসঙ্গত থাকে না (আগে প্রতি রো আলাদা await-এ চলত)।
+    // ভেতরের `db` = ট্রানজেকশন-এক্সিকিউটর।
+    await database0.transaction((db) async {
+      for (final raw in rows) {
+        final dakhila = (raw['dakhila'] as String? ?? '').trim();
+        final type = '${raw['doc_type'] ?? ''}'.toUpperCase();
+        if (dakhila.isEmpty || type.isEmpty) continue;
+        if (raw['deleted_at'] != null) {
+          await db.delete('cloud_docs',
+              where: 'dakhila = ? AND doc_type = ?',
+              whereArgs: [dakhila, type]);
+          continue;
+        }
+        final storage =
+            raw['storage_path'] == null ? null : '${raw['storage_path']}';
+        final capturedBy =
+            raw['captured_by'] == null ? null : '${raw['captured_by']}';
+        final serverAt =
+            raw['updated_at'] == null ? null : '${raw['updated_at']}';
+        final existsOnPhone = Sqflite.firstIntValue(await db.rawQuery(
+                'SELECT COUNT(*) FROM documents WHERE dakhila = ? AND doc_type = ?',
+                [dakhila, type])) ??
+            0;
+        if (existsOnPhone > 0) {
+          final n = await db.rawUpdate('''
+            UPDATE documents SET storage_path = ?, server_at = ?, captured_by = ?,
+              sync_state = CASE WHEN sync_state = 'pending' THEN 'pending' ELSE 'synced' END
+            WHERE dakhila = ? AND doc_type = ?
+          ''', [storage, serverAt, capturedBy, dakhila, type]);
+          await db.delete('cloud_docs',
+              where: 'dakhila = ? AND doc_type = ?',
+              whereArgs: [dakhila, type]);
+          if (n > 0 && storage != null && storage.isNotEmpty) touched++;
+          continue;
+        }
+        if (storage == null || storage.isEmpty) continue;
+        await db.insert(
+          'cloud_docs',
+          {
+            'dakhila': dakhila,
+            'doc_type': type,
+            'storage_path': storage,
+            'mime_type':
+                raw['mime_type'] == null ? null : '${raw['mime_type']}',
+            'captured_by': capturedBy,
+            'captured_at':
+                raw['captured_at'] == null ? null : '${raw['captured_at']}',
+            'is_verified': '${raw['is_verified'] ?? '0'}' == '1' ? 1 : 0,
+            'synced_at': serverAt,
+          },
+          conflictAlgorithm: ConflictAlgorithm.replace,
+        );
+        touched++;
       }
-      final storage =
-          raw['storage_path'] == null ? null : '${raw['storage_path']}';
-      final capturedBy =
-          raw['captured_by'] == null ? null : '${raw['captured_by']}';
-      final serverAt =
-          raw['updated_at'] == null ? null : '${raw['updated_at']}';
-      final existsOnPhone = Sqflite.firstIntValue(await db.rawQuery(
-              'SELECT COUNT(*) FROM documents WHERE dakhila = ? AND doc_type = ?',
-              [dakhila, type])) ??
-          0;
-      if (existsOnPhone > 0) {
-        final n = await db.rawUpdate('''
-          UPDATE documents SET storage_path = ?, server_at = ?, captured_by = ?,
-            sync_state = CASE WHEN sync_state = 'pending' THEN 'pending' ELSE 'synced' END
-          WHERE dakhila = ? AND doc_type = ?
-        ''', [storage, serverAt, capturedBy, dakhila, type]);
-        await db.delete('cloud_docs',
-            where: 'dakhila = ? AND doc_type = ?', whereArgs: [dakhila, type]);
-        if (n > 0 && storage != null && storage.isNotEmpty) touched++;
-        continue;
-      }
-      if (storage == null || storage.isEmpty) continue;
-      await db.insert(
-        'cloud_docs',
-        {
-          'dakhila': dakhila,
-          'doc_type': type,
-          'storage_path': storage,
-          'mime_type':
-              raw['mime_type'] == null ? null : '${raw['mime_type']}',
-          'captured_by': capturedBy,
-          'captured_at':
-              raw['captured_at'] == null ? null : '${raw['captured_at']}',
-          'is_verified': '${raw['is_verified'] ?? '0'}' == '1' ? 1 : 0,
-          'synced_at': serverAt,
-        },
-        conflictAlgorithm: ConflictAlgorithm.replace,
-      );
-      touched++;
-    }
+    });
     return touched;
   }
 
@@ -1152,7 +1176,7 @@ class DatabaseHelper {
       SELECT
         SUM(CASE WHEN $_pendingDocWhere THEN 1 ELSE 0 END) AS pending,
         SUM(CASE WHEN sync_state = 'synced' THEN 1 ELSE 0 END) AS synced,
-        SUM(CASE WHEN sync_state = 'failed' THEN 1 ELSE 0 END) AS failed,
+        SUM(CASE WHEN sync_state IN ('failed','rejected') THEN 1 ELSE 0 END) AS failed,
         SUM(CASE WHEN sync_state = 'skipped' THEN 1 ELSE 0 END) AS skipped,
         COUNT(*) AS total
       FROM documents
@@ -1203,6 +1227,16 @@ class DatabaseHelper {
   Future<void> markDocFailed(String dakhila, DocType type) async {
     final db = await database;
     await db.update('documents', {'sync_state': 'failed'},
+        where: 'dakhila = ? AND doc_type = ?', whereArgs: [dakhila, type.name]);
+  }
+
+  /// S2: সার্ভার এই ফাইল **কখনোই** নেবে না (যেমন PDF — সার্ভারে কেবল
+  /// JPEG/PNG) বা ফাইল সীমার বাইরে। `rejected` কখনো [_pendingDocWhere]-এ
+  /// পড়ে না, তাই প্রতি সিঙ্কে অসীম পুনঃচেষ্টা হয় না (আগে `failed` হয়ে
+  /// চিরকাল লুপ করত)।
+  Future<void> markDocRejected(String dakhila, DocType type) async {
+    final db = await database;
+    await db.update('documents', {'sync_state': 'rejected'},
         where: 'dakhila = ? AND doc_type = ?', whereArgs: [dakhila, type.name]);
   }
 

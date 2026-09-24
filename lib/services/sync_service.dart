@@ -241,6 +241,31 @@ class SyncService extends ChangeNotifier {
       return SyncReport(note: _lastError);
     }
     _busy = true;
+    try {
+      return await _syncBody(
+        pull: pull,
+        uploadStudents: uploadStudents,
+        replaceStudents: replaceStudents,
+        force: force,
+      );
+    } finally {
+      // ব্যতিক্রম/টাইমআউট হলেও `_busy` কখনো সত্য আটকে থাকে না। আগে
+      // `_uploadPending`-এর ভেতরে কোনো ত্রুটি উড়লে `_busy=true` চিরতরে থেকে
+      // যেত → "সিঙ্ক চলছে…" — পরের সব সিঙ্ক ব্লকড।
+      _busy = false;
+      _phase = SyncPhase.idle;
+      _status = '';
+      notifyListeners();
+    }
+  }
+
+  /// [syncNow]-এর মূল কাজ — bus-state গার্ড/রিসেট বাইরে (finally) থাকে।
+  Future<SyncReport> _syncBody({
+    required bool pull,
+    required bool uploadStudents,
+    required bool replaceStudents,
+    required bool force,
+  }) async {
     _lastError = '';
     final startedAt = DateTime.now().toIso8601String();
     final api = _api;
@@ -300,9 +325,6 @@ class SyncService extends ChangeNotifier {
       if (up.error != null) _lastError = up.error!;
     }
 
-    _busy = false;
-    _phase = SyncPhase.idle;
-    _status = '';
     try {
       await _db.addSyncLog(
         startedAt: startedAt,
@@ -392,6 +414,13 @@ class SyncService extends ChangeNotifier {
           if (e.code == 'NO_STUDENT') {
             await _db.markDocFailed(doc.dakhila, doc.type);
             noStudent++;
+          } else if (e.code == 'TYPE' || e.code == 'SIZE') {
+            // সার্ভার এই ফাইল কখনোই নেবে না (যেমন PHOTO-স্লটের PDF) →
+            // `rejected`: আর কখনো পুনঃচেষ্টা হবে না। আগে `failed` হতো, আর
+            // pending-শর্তে `failed` থাকায় প্রতি সিঙ্কে চিরকাল লুপ করত।
+            await _db.markDocRejected(doc.dakhila, doc.type);
+            failed++;
+            error = '${doc.type.label} পাঠানো গেল না — ${e.message}';
           } else if (e.isAuth) {
             error = 'সেশন শেষ — আবার লগইন করুন';
             stopAll = true;

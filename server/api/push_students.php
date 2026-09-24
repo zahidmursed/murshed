@@ -38,6 +38,28 @@ $keepSet  = [];
 if (!is_array($rows)) fail('ARGS', 'students অ্যারে দিন');
 if (count($rows) > 5000) fail('ARGS', 'একবারে সর্বোচ্চ ৫০০০ রেকর্ড', 413);
 
+// --- replace-থ্রেশহোল্ড গার্ড (ডেটা-লস প্রতিরোধ) -------------------------
+// replace=true কেবল ওই দাখিলাগুলো রাখে যেগুলো এই কলের বডিতে আছে। তাই ভুল করে
+// ছোট/অসম্পূর্ণ তালিকা পাঠালে (যেমন অ্যাপে ফিল্টার করা ক্লাসের ১০ জন) বাকি
+// পুরো রোস্টার নিষ্ক্রিয় হয়ে যেত — আগে এখানে কোনো গার্ডই ছিল না।
+// নিয়ম: নতুন (existing=0) হলে বাধা নেই; নইলে অন্তত অর্ধেক থাকতে হবে।
+// ইচ্ছাকৃতভাবে ছোট করার দরকার হলে `allow_shrink: true` পাঠাতে হবে।
+$existingCount = 0;
+$row = db()->query('SELECT COUNT(*) AS c FROM students WHERE deleted_at IS NULL')
+    ->fetch_assoc();
+$existingCount = (int)($row['c'] ?? 0);
+
+if ($replace && $existingCount > 0 && empty($b['allow_shrink'])) {
+    $floor = (int)ceil($existingCount / 2);
+    if (count($rows) < $floor) {
+        fail('REPLACE_TOO_SMALL',
+            "replace=true-তে মাত্র " . count($rows) . " টি রেকর্ড এসেছে, "
+            . "কিন্তু সার্ভারে $existingCount টি সক্রিয় আছে। তালিকা অসম্পূর্ণ "
+            . "মনে হচ্ছে — কিছুই বদলানো হয়নি। ইচ্ছাকৃত হলে allow_shrink=true দিন।",
+            409);
+    }
+}
+
 $upserted = 0;
 $skipped  = 0;
 $failed   = [];

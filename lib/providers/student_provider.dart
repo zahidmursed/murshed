@@ -439,33 +439,40 @@ class StudentProvider extends ChangeNotifier {
   Future<void> _doLoad() async {
     isLoading = true;
     notifyListeners();
-    // স্টোরেজ ফিক্স: অ্যাপ রানে একবার পুরনো ট্র্যাশ ফাইল পরিষ্কার (নিচে দেখুন)
-    unawaited(_sweepTrashOnce());
-    await DatabaseHelper.instance.importJsonIfEmpty();
-    final String? classFilter = selectedClass.isEmpty ? null : selectedClass;
-    classes = await DatabaseHelper.instance.getDistinctClasses();
-    foriks = await DatabaseHelper.instance.getForiksForClass(
-      className: classFilter,
-    );
-    _students = await DatabaseHelper.instance.getAllStudents(
-      forikFilter: selectedForik.isEmpty ? null : selectedForik,
-      classFilter: classFilter,
-    );
-    // ফিক্স: heal-এর আগে ডকুমেন্ট-ম্যাপ লোড — PHOTO স্লটই photo-state-এর
-    // মূল সত্য; নইলে ডক আছে কিন্তু is_captured=0 এমন রেকর্ড মেরামত হতো না
-    // (হেডারের তোলা/বাকি, ফরিক chip ও ZIP export ভুল দেখাত)।
-    _docs = await DatabaseHelper.instance.getAllDocumentsMap();
-    await _healPhotoPaths();
-    _forikStats = await DatabaseHelper.instance.getForikStats(
-      classFilter: classFilter,
-    );
-    isLoading = false;
-    if (_query.isEmpty) {
-      _filtered = _students;
+    try {
+      // স্টোরেজ ফিক্স: অ্যাপ রানে একবার পুরনো ট্র্যাশ ফাইল পরিষ্কার (নিচে দেখুন)
+      unawaited(_sweepTrashOnce());
+      await DatabaseHelper.instance.importJsonIfEmpty();
+      final String? classFilter = selectedClass.isEmpty ? null : selectedClass;
+      classes = await DatabaseHelper.instance.getDistinctClasses();
+      foriks = await DatabaseHelper.instance.getForiksForClass(
+        className: classFilter,
+      );
+      _students = await DatabaseHelper.instance.getAllStudents(
+        forikFilter: selectedForik.isEmpty ? null : selectedForik,
+        classFilter: classFilter,
+      );
+      // ফিক্স: heal-এর আগে ডকুমেন্ট-ম্যাপ লোড — PHOTO স্লটই photo-state-এর
+      // মূল সত্য; নইলে ডক আছে কিন্তু is_captured=0 এমন রেকর্ড মেরামত হতো না
+      // (হেডারের তোলা/বাকি, ফরিক chip ও ZIP export ভুল দেখাত)।
+      _docs = await DatabaseHelper.instance.getAllDocumentsMap();
+      await _healPhotoPaths();
+      _forikStats = await DatabaseHelper.instance.getForikStats(
+        classFilter: classFilter,
+      );
+      isLoading = false;
+      if (_query.isEmpty) {
+        _filtered = _students;
+        notifyListeners();
+      } else {
+        // ফরিক পরিবর্তনের পরেও চলমান সার্চ প্রযোজ্য থাকবে
+        await _runSearch(_query);
+      }
+    } finally {
+      // যেকোনো DB/IO এরর হলেও `isLoading` সত্য আটকে থাকে না — নইলে লিস্ট
+      // স্ক্রিন চিরকালের স্পিনারে ঢাকা পড়ে থাকত (আগে try/finally ছিল না)।
+      isLoading = false;
       notifyListeners();
-    } else {
-      // ফরিক পরিবর্তনের পরেও চলমান সার্চ প্রযোজ্য থাকবে
-      await _runSearch(_query);
     }
   }
 

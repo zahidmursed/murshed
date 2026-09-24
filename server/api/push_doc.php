@@ -23,11 +23,17 @@ if (!$file || ($file['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) {
     fail('FILE', 'ফাইল পাওয়া যায়নি', 400);
 }
 
-// মাইম-যাচাই: শুধুই jpeg/png
+// মাইম-যাচাই: PHOTO/BIRTH = কেবল jpeg/png; FORM = jpeg/png/pdf
+// (অ্যাপ-নীতির সঙ্গেই মিল — ডকুমেন্ট-স্ক্যানার FORM-এ PDF আউটপুট দিতে পারে)
 $finfo = new finfo(FILEINFO_MIME_TYPE);
 $mime  = $finfo->file($file['tmp_name']);
-if (!in_array($mime, ['image/jpeg', 'image/png'], true)) {
-    fail('TYPE', 'কেবল JPEG/PNG ছবি গ্রহণযোগ্য', 415);
+$allowed = $docType === 'FORM'
+    ? ['image/jpeg', 'image/png', 'application/pdf']
+    : ['image/jpeg', 'image/png'];
+if (!in_array($mime, $allowed, true)) {
+    fail('TYPE', $docType === 'FORM'
+        ? 'FORM-এ কেবল JPEG/PNG/PDF গ্রহণযোগ্য'
+        : 'কেবল JPEG/PNG ছবি গ্রহণযোগ্য', 415);
 }
 if (($file['size'] ?? 0) > 10 * 1024 * 1024) {
     fail('SIZE', 'ফাইল ১০MB-র ছোট হতে হবে', 413);
@@ -59,8 +65,8 @@ if ($existing) {
     ]);
 }
 
-// ফাইল সেভ: uploads/docs/<dakhila>/<TYPE>.<jpg|png>
-$ext      = $mime === 'image/png' ? 'png' : 'jpg';
+// ফাইল সেভ: uploads/docs/<dakhila>/<TYPE>.<jpg|png|pdf>
+$ext      = $mime === 'image/png' ? 'png' : ($mime === 'application/pdf' ? 'pdf' : 'jpg');
 $relDir   = "docs/$dakhila";
 $absDir   = UPLOAD_DIR . "/$relDir";
 if (!is_dir($absDir) && !mkdir($absDir, 0755, true) && !is_dir($absDir)) {
