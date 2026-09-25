@@ -36,6 +36,9 @@ foreach ($f in @('schema.sql', 'smoke-test.ps1', 'SETUP-XAMPP.md')) {
 }
 $upHt = Join-Path $serverDir 'uploads\.htaccess'
 if (Test-Path $upHt) { $files += @{ Src = $upHt; Rel = 'uploads/.htaccess' } }
+# রুট `.htaccess` — ডিরেক্টরি-লিস্টিং/সোর্স/ডেটা/ডাম্প ওয়েব থেকে বন্ধ রাখে
+$rootHt = Join-Path $serverDir 'htdocs.htaccess'
+if (Test-Path $rootHt) { $files += @{ Src = $rootHt; Rel = '.htaccess' } }
 
 $copied = 0; $same = 0; $skipped = 0
 foreach ($f in $files) {
