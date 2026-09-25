@@ -1,0 +1,24 @@
+# Dakhila Camera — অ্যাডমিন প্যানেলের Apache নিয়ম
+Options -Indexes
+
+# প্যানেলের পেজ PHP-র ওপর নির্ভর; এরর কখনো রেসপন্সে দেখাব না (পাথ/DB ফাঁস রোধ)
+<IfModule mod_php7.c>
+  php_flag display_errors off
+  php_flag log_errors on
+</IfModule>
+<IfModule mod_php.c>
+  php_flag display_errors off
+  php_flag log_errors on
+</IfModule>
+
+# শেয়ার্ড ফাইল (`_guard.php`, `_layout.php`, `_throttle`...) সরাসরি খোলা নিষিদ্ধ —
+# এগুলো কেবল include হয়, HTTP-এ কখনো দরকার নেই।
+<FilesMatch "^_">
+  <IfModule mod_authz_core.c>
+    Require all denied
+  </IfModule>
+  <IfModule !mod_authz_core.c>
+    Order allow,deny
+    Deny from all
+  </IfModule>
+</FilesMatch>

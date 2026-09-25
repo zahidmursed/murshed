@@ -1,0 +1,72 @@
+/* Dakhila Camera — অ্যাডমিন প্যানেলের স্টাইল (কোনো CSS-ফ্রেমওয়ার্ক ছাড়াই) */
+:root {
+  --bg: #f5f7f7; --card: #ffffff; --ink: #10201f; --mut: #63756f;
+  --line: #d8e2df; --teal: #00897b; --teal-2: #00695c;
+  --ok: #1b7f4b; --warn: #b26a00; --err: #b3261e;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink);
+  font: 15px/1.6 "Noto Sans Bengali", "Segoe UI", Tahoma, system-ui, sans-serif; }
+header.top { display: flex; flex-wrap: wrap; gap: 10px 18px; align-items: center;
+  background: var(--teal-2); color: #fff; padding: 10px 16px; }
+.brand { font-weight: 700; font-size: 17px; }
+.brand span { background: rgba(255,255,255,.2); padding: 1px 7px; border-radius: 6px; font-size: 12px; }
+header.top nav { display: flex; gap: 6px; flex-wrap: wrap; }
+header.top nav a { color: #e6f2f0; text-decoration: none; padding: 5px 10px; border-radius: 7px; }
+header.top nav a:hover { background: rgba(255,255,255,.12); }
+header.top nav a.on { background: #fff; color: var(--teal-2); font-weight: 700; }
+.me { margin-left: auto; display: flex; gap: 8px; align-items: center; font-size: 13px; }
+.me .role { background: rgba(255,255,255,.18); padding: 1px 7px; border-radius: 6px; }
+.me a.logout { color: #fff; }
+main { max-width: 1180px; margin: 0 auto; padding: 18px 16px 40px; }
+h1 { font-size: 21px; margin: 6px 0 16px; }
+h2 { font-size: 17px; margin: 26px 0 10px; }
+a { color: var(--teal-2); }
+.flash { padding: 10px 12px; border-radius: 8px; margin-bottom: 14px; font-weight: 600; }
+.flash.ok { background: #e3f4ea; color: var(--ok); border: 1px solid #b7e0c9; }
+.flash.err { background: #fdeceb; color: var(--err); border: 1px solid #f3c3c0; }
+.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(165px, 1fr)); gap: 12px; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; }
+.card .k { color: var(--mut); font-size: 13px; }
+.card .v { font-size: 24px; font-weight: 700; }
+.card .s { color: var(--mut); font-size: 12px; }
+table { width: 100%; border-collapse: collapse; background: var(--card);
+  border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+th, td { padding: 8px 10px; text-align: left; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { background: #eef4f2; font-size: 13px; color: #33463f; }
+tr:last-child td { border-bottom: none; }
+tbody tr:hover { background: #f7fbfa; }
+.badge { display: inline-block; padding: 1px 7px; border-radius: 20px; font-size: 12px; font-weight: 700; }
+.b-ok { background: #e3f4ea; color: var(--ok); }
+.b-no { background: #fdeceb; color: var(--err); }
+.b-wait { background: #fff4e0; color: var(--warn); }
+.b-mut { background: #eceff1; color: var(--mut); }
+.bar { background: #e8efed; border-radius: 20px; height: 9px; overflow: hidden; min-width: 70px; }
+.bar > i { display: block; height: 100%; background: var(--teal); }
+form.filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+  background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin-bottom: 12px; }
+input[type=text], input[type=email], input[type=password], select {
+  padding: 7px 9px; border: 1px solid var(--line); border-radius: 8px; font: inherit; background: #fff; }
+button, .btn { padding: 7px 13px; border: 1px solid var(--teal); background: var(--teal); color: #fff;
+  border-radius: 8px; font: inherit; cursor: pointer; text-decoration: none; display: inline-block; }
+button.ghost, .btn.ghost { background: #fff; color: var(--teal-2); }
+button.danger { background: #fff; color: var(--err); border-color: #e6b4b0; }
+button.tiny { padding: 3px 9px; font-size: 13px; }
+.pager { display: flex; gap: 8px; align-items: center; margin: 12px 0; flex-wrap: wrap; }
+.pager a, .pager span { padding: 4px 9px; border: 1px solid var(--line); border-radius: 7px;
+  background: #fff; text-decoration: none; }
+.docs { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 14px; }
+.doc { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 12px; }
+.doc h3 { margin: 0 0 8px; font-size: 15px; }
+.doc img { max-width: 100%; border-radius: 8px; border: 1px solid var(--line); background: #fff; }
+.doc .meta { color: var(--mut); font-size: 13px; }
+dl.kv { display: grid; grid-template-columns: 150px 1fr; gap: 4px 10px; margin: 0 0 14px; }
+dl.kv dt { color: var(--mut); }
+dl.kv dd { margin: 0; }
+.muted { color: var(--mut); }
+.foot { max-width: 1180px; margin: 0 auto; padding: 14px 16px 30px; color: var(--mut); font-size: 13px; }
+.login-wrap { max-width: 380px; margin: 60px auto; background: var(--card); border: 1px solid var(--line);
+  border-radius: 14px; padding: 22px; }
+.login-wrap label { display: block; margin: 10px 0 4px; font-weight: 600; }
+.login-wrap input { width: 100%; }
+.login-wrap button { width: 100%; margin-top: 14px; }

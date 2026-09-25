@@ -39,6 +39,14 @@ if (Test-Path $upHt) { $files += @{ Src = $upHt; Rel = 'uploads/.htaccess' } }
 # রুট `.htaccess` — ডিরেক্টরি-লিস্টিং/সোর্স/ডেটা/ডাম্প ওয়েব থেকে বন্ধ রাখে
 $rootHt = Join-Path $serverDir 'htdocs.htaccess'
 if (Test-Path $rootHt) { $files += @{ Src = $rootHt; Rel = '.htaccess' } }
+# admin/ ওয়েব-প্যানেল (পুরো ট্রি, dotfile সহ)
+$adminDir = Join-Path $serverDir 'admin'
+if (Test-Path $adminDir) {
+  Get-ChildItem $adminDir -Recurse -File -Force | ForEach-Object {
+    $rel = $_.FullName.Substring($adminDir.Length + 1) -replace '\\', '/'
+    $files += @{ Src = $_.FullName; Rel = "admin/$rel" }
+  }
+}
 
 $copied = 0; $same = 0; $skipped = 0
 foreach ($f in $files) {
