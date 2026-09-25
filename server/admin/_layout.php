@@ -12,6 +12,7 @@ function layout_header(string $title, ?array $user = null): void
         'students.php'  => 'ছাত্র-তালিকা',
         'report.php'    => 'রিপোর্ট',
         'sync_log.php'  => 'সিঙ্ক লগ',
+        'change_password.php' => 'পাসওয়ার্ড',
     ];
     $cur = basename((string)($_SERVER['SCRIPT_NAME'] ?? ''));
     ?><!doctype html>
