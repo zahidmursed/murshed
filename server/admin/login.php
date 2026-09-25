@@ -82,8 +82,11 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
     <input id="password" type="password" name="password" required>
     <button type="submit">লগইন</button>
   </form>
-  <p class="muted" style="font-size:13px">নোট: নতুন অ্যাডমিন তৈরি করতে কমান্ড-লাইন থেকে
-    <code>php create_user.php email "নাম" পাসওয়ার্ড admin</code> চালান।</p>
+  <p class="muted" style="font-size:13px">
+    <a href="forgot.php">পাসওয়ার্ড ভুলে গেছেন?</a> ·
+    নতুন অ্যাডমিন তৈরি করতে কমান্ড-লাইন থেকে
+    <code>php create_user.php email "নাম" পাসওয়ার্ড admin</code> চালান।
+  </p>
 </div>
 </body>
 </html>
