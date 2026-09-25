@@ -33,10 +33,7 @@ if (!$u) {
     exit(1);
 }
 
-$hash = password_hash($pass, PASSWORD_DEFAULT);
-$up = db()->prepare('UPDATE users SET password_hash = ? WHERE id = ?');
-$up->bind_param('ss', $hash, $u['id']);
-$up->execute();
+pw_save((string)$u['id'], $pass);
 
 // পাসওয়ার্ড বদলালে পুরনো অ্যাপ-টোকেনগুলো আর বৈধ থাকা উচিত নয়
 $del = db()->prepare('DELETE FROM auth_tokens WHERE user_id = ?');

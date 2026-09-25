@@ -94,3 +94,112 @@ function uuid4(): string {
 function new_token(): string {
     return bin2hex(random_bytes(32));
 }
+
+/* ==========================================================================
+ * পাসওয়ার্ড সংরক্ষণ-নীতি  (⚠️ নিরাপত্তা-সংশ্লিষ্ট — ভালো করে পড়ে বদলান)
+ * --------------------------------------------------------------------------
+ * PASSWORD_STORAGE:
+ *   'plain' → bcrypt হ্যাশের **সাথে** `users.password_plain` কলামে মানুষ-পাঠ্য
+ *             কপিও রাখা হয়। উদ্দেশ্য: অফিস/অ্যাডমিন শিক্ষককে পাসওয়ার্ড দেখে
+ *             বলতে পারে। ⚠️ ঝুঁকি: DB-ডাম্প / phpMyAdmin / ব্যাকআপ ফাঁস হলে
+ *             পাসওয়ার্ড সরাসরি পড়া যায় — এবং লোকটি অন্য জায়গায় একই পাসওয়ার্ড
+ *             ব্যবহার করলে (যেমন ব্যক্তিগত জিমেইল) সেই অ্যাকাউন্টও ঝুঁকিতে পড়ে।
+ *             তাই: `api/config.php` ওয়েবরুটের বাইরে রাখুন, DB-ইউজারের পাসওয়ার্ড
+ *             দিন, ডাম্প ফাইল ওয়েবরুটে রাখবেন না, এবং HTTPS ব্যবহার করুন।
+ *   'hash'  → শুধু bcrypt (ডিফল্ট নিরাপদ আচরণ)। ফিরে যেতে চাইলে এখানে 'hash'
+ *             দিন — পুরনো পাসওয়ার্ড হ্যাশ থেকেই কাজ করতে থাকবে।
+ * ========================================================================== */
+const PASSWORD_STORAGE = 'plain';
+
+/** আসল পাসওয়ার্ড দেখা/রাখার সুবিধা চালু আছে কি না (প্যানেলে সতর্কবার্তার জন্য)। */
+function pw_plain_enabled(): bool
+{
+    return PASSWORD_STORAGE === 'plain';
+}
+
+/** `users.password_plain` কলামটি আছে কি না (পুরনো ইনস্টলে না-ও থাকতে পারে)। */
+function pw_plain_column_exists(): bool
+{
+    static $has = null;
+    if ($has === null) {
+        try {
+            $r = db()->query("SHOW COLUMNS FROM users LIKE 'password_plain'");
+            $has = $r !== false && $r->num_rows > 0;
+        } catch (Throwable $e) {
+            $has = false;
+        }
+    }
+    return $has;
+}
+
+/** কলামটি না থাকলে নিজে থেকে তৈরি করে দেয় (পুরোনো ইনস্টল থেকে স্কিমা বদলের জন্য)। */
+function pw_ensure_plain_column(): bool
+{
+    if (pw_plain_column_exists()) {
+        return true;
+    }
+    try {
+        db()->query("ALTER TABLE users ADD COLUMN password_plain VARCHAR(190) NULL AFTER password_hash");
+        return true;
+    } catch (Throwable $e) {
+        return pw_plain_column_exists();
+    }
+}
+
+/** নতুন/বদলানো পাসওয়ার্ড সংরক্ষণের মান — ['hash' => ..., 'plain' => ...|null] */
+function pw_store(string $plain): array
+{
+    $keepPlain = pw_plain_enabled() && pw_ensure_plain_column();
+    return [
+        'hash'  => password_hash($plain, PASSWORD_DEFAULT),
+        'plain' => $keepPlain ? $plain : null,
+    ];
+}
+
+/**
+ * users-এর পাসওয়ার্ড দুই-ফিল্ড (hash + plain) একসঙ্গে লেখে।
+ * কলাম না থাকলে শুধু hash লেখা হয় (পুরোনো স্কিমা-সহ সার্ভারও চলবে)।
+ */
+function pw_save(string $uid, string $plain): void
+{
+    $p = pw_store($plain);
+    if (($p['plain'] ?? null) !== null) {
+        $st = db()->prepare('UPDATE users SET password_hash = ?, password_plain = ? WHERE id = ?');
+        $st->bind_param('sss', $p['hash'], $p['plain'], $uid);
+    } else {
+        $st = db()->prepare('UPDATE users SET password_hash = ? WHERE id = ?');
+        $st->bind_param('ss', $p['hash'], $uid);
+    }
+    $st->execute();
+}
+
+/**
+ * লগইন-যাচাই। plaintext কপি থাকলে সেটিই (hash_equals — timing-safe), নইলে
+ * bcrypt হ্যাশ। হ্যাশে মিলে গেলে এবং plaintext কপি খালি থাকলে **এখুনি কপিটা
+ * লিখে রাখা হয়** (পুরনো ইনস্টলের স্বয়ংক্রিয় মাইগ্রেশন)।
+ */
+function pw_check(array $row, string $plain): bool
+{
+    if ($plain === '') {
+        return false;
+    }
+    $stored = (string)($row['password_plain'] ?? '');
+    if ($stored !== '') {
+        return hash_equals($stored, $plain);
+    }
+    $hash = (string)($row['password_hash'] ?? '');
+    if ($hash === '' || !password_verify($plain, $hash)) {
+        return false;
+    }
+    if (pw_plain_enabled() && pw_ensure_plain_column() && !empty($row['id'])) {
+        try {
+            $st = db()->prepare('UPDATE users SET password_plain = ? WHERE id = ?');
+            $uid = (string)$row['id'];
+            $st->bind_param('ss', $plain, $uid);
+            $st->execute();
+        } catch (Throwable $e) {
+            // মাইগ্রেশন ব্যর্থ হলেও লগইন আটকাবে না
+        }
+    }
+    return true;
+}

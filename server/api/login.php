@@ -17,7 +17,7 @@ $stmt->execute();
 $user = $stmt->get_result()->fetch_assoc();
 
 // ভুল ইমেইল/পাসওয়ার্ড — একই বার্তা (ইনুমারেশন এড়াতে) + brute-force ধীর করতে সামান্য দেরি
-if (!$user || !password_verify($pass, $user['password_hash'])) {
+if (!$user || !pw_check($user, $pass)) {
     usleep(400000);   // ০.৪ সেকেন্ড
     fail('BAD_LOGIN', 'ইমেইল বা পাসওয়ার্ড ভুল', 401);
 }
@@ -33,7 +33,7 @@ $stmt = db()->prepare(
 $stmt->bind_param('sssi', $token, $user['id'], $dev, $days);
 $stmt->execute();
 
-unset($user['password_hash']);
+unset($user['password_hash'], $user['password_plain']);
 json_out([
     'ok'         => true,
     'token'      => $token,

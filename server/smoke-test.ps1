@@ -16,8 +16,8 @@
 #>
 param(
   [string]$Base = 'http://localhost/dakhila/api',
-  [Parameter(Mandatory = $true)][string]$Email,
-  [Parameter(Mandatory = $true)][string]$Password,
+  [string]$Email = '',
+  [string]$Password = '',
   [string]$Dakhila = '',
   [string]$Photo   = '',
   [string]$DocType = 'PHOTO'

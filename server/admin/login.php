@@ -32,16 +32,13 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
         $stmt->execute();
         $user = $stmt->get_result()->fetch_assoc();
 
-        if ($user && password_verify($pass, (string)$user['password_hash'])) {
+        if ($user && pw_check($user, $pass)) {
             if (($user['role'] ?? '') !== 'admin') {
                 $error = 'এই প্যানেল কেবল admin ব্যবহারকারীর জন্য।';
             } else {
-                // প্রয়োজনে পাসওয়ার্ড-হ্যাশ আপগ্রেড (PHP-র নতুন ডিফল্ট এলে)
+                // প্রয়োজনে পাসওয়ার্ড-হ্যাশ আপগ্রেড (PHP-র নতুন ডিফল্ট এলে) — সাধারণ কপিও থাকে
                 if (password_needs_rehash((string)$user['password_hash'], PASSWORD_DEFAULT)) {
-                    $newHash = password_hash($pass, PASSWORD_DEFAULT);
-                    $up = db()->prepare('UPDATE users SET password_hash = ? WHERE id = ?');
-                    $up->bind_param('ss', $newHash, $user['id']);
-                    $up->execute();
+                    pw_save((string)$user['id'], $pass);
                 }
                 throttle_clear($bucket);
                 session_regenerate_id(true);   // session fixation প্রতিরোধ
@@ -79,13 +76,20 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
     <label for="email">ইমেইল</label>
     <input id="email" type="email" name="email" value="<?= h($email) ?>" required autofocus>
     <label for="password">পাসওয়ার্ড</label>
-    <input id="password" type="password" name="password" required>
+    <span style="display:block;position:relative">
+      <input id="password" type="password" name="password" required style="padding-right:58px"
+             autocomplete="current-password">
+      <button type="button" onclick="var p=this.previousElementSibling;
+        p.type=(p.type==='password'?'text':'password');
+        this.textContent=(p.type==='password'?'দেখান':'লুকান');"
+        style="position:absolute;right:6px;top:50%;transform:translateY(-50%);
+               margin:0;padding:3px 8px;font-size:12px;background:#e8efed;border:1px solid #cfdcd8;
+               border-radius:6px;width:auto">দেখান</button>
+    </span>
     <button type="submit">লগইন</button>
   </form>
   <p class="muted" style="font-size:13px">
-    <a href="forgot.php">পাসওয়ার্ড ভুলে গেছেন?</a> ·
-    নতুন অ্যাডমিন তৈরি করতে কমান্ড-লাইন থেকে
-    <code>php create_user.php email "নাম" পাসওয়ার্ড admin</code> চালান।
+    <a href="forgot.php">পাসওয়ার্ড ভুলে গেছেন?</a>
   </p>
 </div>
 </body>
