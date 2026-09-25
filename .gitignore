@@ -72,9 +72,13 @@ android/app/*.jks
 # সার্ভার-ডিপ্লয় কপি — একক উৎস = server/ (tool/deploy-server.ps1 দিয়ে কপি হয়)
 # এই পিসিতে Apache রিপো-রুটকেই হোস্ট করে, তাই ডিপ্লয়-আর্টিফ্যাক্ট root-এ বসে
 /api/
+/admin/
 /schema.sql
 /smoke-test.ps1
 /SETUP-XAMPP.md
 /uploads/
 /.htaccess
+
+# Kotlin/Gradle সেশন-ক্যাশ (বিল্ড-আর্টিফ্যাক্ট)
+/android/.kotlin/
 
