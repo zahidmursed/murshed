@@ -1,8 +1,8 @@
-﻿
+
 name: dakhila_camera
 description: Camera app that saves image by DAKHILA value
 publish_to: 'none'
-version: 2.1.1+31
+version: 2.1.1+32
 
 environment:
   sdk: '>=3.0.0 <4.0.0'

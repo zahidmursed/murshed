@@ -4,7 +4,8 @@
 Flutter অ্যাপ — যেমন `281.jpg`। প্রতিষ্ঠানের নিজস্ব ডেটা (JSON) ইমপোর্ট করে
 ক্লাস/ফরিক ধরে সবার ছবি গোছানো যায়, কে বাদ পড়ল তা এক নজরে দেখা যায়।
 
-**বর্তমান ভার্সন:** 2.1.1+17 • Flutter 3.47 • টার্গেট: Android • ইন্টারনেট লাগে না
+**বর্তমান ভার্সন:** 2.1.1+32 • Flutter 3.47 • টার্গেট: Android • সম্পূর্ণ অফলাইনে চলে
+(ইন্টারনেট ছাড়াই সব কাজ; **ঐচ্ছিক** সার্ভার-সিঙ্ক থাকলে সুযোগ পেলে নিজে মিলিয়ে নেয়)
 
 ---
 
@@ -95,9 +96,9 @@ flutter build apk --release  # APK তৈরি (universal)
 flutter build apk --release --split-per-abi  # ছোট APK (ABI অনুযায়ী আলাদা, ~16-20MB)
 ```
 
-- রেডিমেড **release-signed** বিল্ড (রিপো রুটে): `DakhilaCamera-v2.1.1-arm64-release.apk`
-  (~20.3MB, আধুনিক ফোন), `DakhilaCamera-v2.1.1-armv7-release.apk` (পুরনো ফোন),
-  `DakhilaCamera-v2.1.1-release.aab` (Play Store-এর জন্য) — keystore: `android/key/`
+- রেডিমেড **release-signed** বিল্ড (রিপো রুটে): `DakhilaCamera-v2.1.1+32-arm64-release.apk`
+  (~22.6MB, আধুনিক ফোন), `DakhilaCamera-v2.1.1+32-armv7-release.apk` (~20.7MB, পুরনো ফোন)
+  — keystore: `android/key/` (gitignored) • V2 সিগনেচার: `CN=Dakhila Camera`
 - Windows-এ Kotlin cache lock error এলে দেখুন: `android/gradle.properties`-এ
   `kotlin.incremental=false` (এই প্রোজেক্টে সেট করা আছে)
 
@@ -131,12 +132,20 @@ lib/
     └── image_processor.dart     # passport crop/resize (pure, isolate-safe)
 ```
 
+### 🔗 ঐচ্ছিক সার্ভার-সিঙ্ক (XAMPP / MySQL) — S2
+- ⚙️ **সেটিংস → সার্ভার-সিঙ্ক**: ঠিকানা (`http://<LAN-IP>/dakhila_camera`) + ইমেইল/পাসওয়ার্ড → লগইন
+- **pull** — সার্ভারের ছাত্র-তালিকা/ডক-রেজিস্ট্রি delta-ভাবে নামে; **push** — অপেক্ষমাণ ছবি/ডক
+  ওঠে (sha256 dedup, শুধু-ওয়াইফাই ডিফল্ট)
+- অ্যাপ কখনো **নেটওয়ার্ক-বাধ্য নয়** — সার্ভার/ইন্টারনেট না পেলে সব আগের মতোই অফলাইনে চলে
+- admin ছাড়াও তালিকা সার্ভারে বসানো যায়: `tool/import_students_to_mysql.php` (ছবি-আপলোডে admin লাগে না)
+- সার্ভার-কোডের একক উৎস `server/` → লাইভ ডিপ্লয় `tool/deploy-server.ps1`; যাচাই `server/smoke-test.ps1`
+
 ## 🧪 টেস্ট ও কোয়ালিটি
 
 | চেক | অবস্থা |
 |---|---|
 | `flutter analyze` | 0 issues |
-| `flutter test` | ৯/৯ পাস — model, image_processor, DB-integration (sqflite_common_ffi) |
+| `flutter test` | **১২৯টি টেস্ট পাস** — model, image_processor, DB-integration (sqflite_common_ffi), sync-API login-কনট্র্যাক্ট, doc sync-state, backup-ZIP যাচাই |
 | git | ফিচারভিত্তিক commit, clean tree |
 
 ## 🛠 টেক স্ট্যাক
