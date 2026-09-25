@@ -31,7 +31,6 @@ require_once __DIR__ . '/_guard.php';
     <b>ইউজার</b> পেজ থেকে আপনার পাসওয়ার্ড নতুন করে সেট করে দিতে পারেন।</p>
 
   <h2 style="font-size:16px">২) সার্ভার-কম্পিউটার থেকে (কমান্ড-লাইন)</h2>
-  <p class="muted">যে পিসিতে সার্ভার চলে, সেখানে টার্মিনাল খুলে:</p>
   <pre style="background:#f2f6f5;border:1px solid #d8e2df;border-radius:8px;padding:10px;overflow:auto">cd D:\xampp\htdocs\dakhila_camera\api
 D:\xampp\php\php.exe set_password.php zahidbd25@gmail.com "নতুন-পাসওয়ার্ড"</pre>
   <p class="muted">এতে পুরনো সব অ্যাপ-টোকেন বাতিল হয় — ফোনে নতুন পাসওয়ার্ড দিয়ে আবার লগইন করতে হবে।</p>
