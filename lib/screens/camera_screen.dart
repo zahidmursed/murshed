@@ -530,6 +530,27 @@ class _CameraScreenState extends State<CameraScreen> {
                                 : Icons.grid_off,
                             () => provider.setGridMode(!provider.isGridMode),
                           ),
+                          if (widget.docType == DocType.PHOTO)
+                            _controlButton(
+                              provider.isAutoEnhancementEnabled
+                                  ? Icons.auto_fix_high
+                                  : Icons.auto_fix_off,
+                              () {
+                                final next = !provider.isAutoEnhancementEnabled;
+                                provider.setAutoEnhancementEnabled(next);
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(
+                                    content: Text(next
+                                        ? 'অটো-এনহ্যান্স ও ব্রাইটনেস: চালু'
+                                        : 'অটো-এনহ্যান্স: বন্ধ (ন্যাচারাল)'),
+                                    duration: const Duration(seconds: 1),
+                                  ),
+                                );
+                              },
+                              color: provider.isAutoEnhancementEnabled
+                                  ? Colors.lightBlueAccent
+                                  : Colors.white,
+                            ),
                         ],
                       ),
                     ),
