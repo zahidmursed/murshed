@@ -17,7 +17,11 @@
 #>
 param(
   [string]$Target = (Join-Path $PSScriptRoot '..'),
-  [switch]$ForceConfig
+  [switch]$ForceConfig,
+  # server/updates/*.apk (~২৪MB) কপি না করে শুধু API/অ্যাডমিন ডিপ্লয় করতে।
+  # নতুন বিল্ড প্রকাশের সময় সাধারণত বাদ দিলেই হবে — APK তো
+  # "flutter build" + ম্যানুয়াল কপির পর ইতিমধ্যেই ওয়েবরুটে থাকে।
+  [switch]$SkipUpdates
 )
 
 $ErrorActionPreference = 'Stop'
@@ -36,6 +40,18 @@ if (Test-Path $apiData) {
   Get-ChildItem $apiData -Recurse -File -Force | ForEach-Object {
     $rel = $_.FullName.Substring($apiData.Length + 1) -replace '\\', '/'
     $files += @{ Src = $_.FullName; Rel = "api/data/$rel" }
+  }
+}
+# updates/ — সার্ভার-চালিত APK আপডেট। এখানে .apk ও .apk_hash.json
+# এলে deploy-server.ps1 এখন সেগুলোও কপি করে (আগে শুধু api/data ছিল)।
+# বাদ দিতে চাইলে -SkipUpdates সুইচ ব্যবহার করুন (APK বড়, ~২৪MB)।
+if (-not $SkipUpdates) {
+  $updDir = Join-Path $serverDir 'updates'
+  if (Test-Path $updDir) {
+    Get-ChildItem $updDir -Recurse -File -Force | ForEach-Object {
+      $rel = $_.FullName.Substring($updDir.Length + 1) -replace '\\', '/'
+      $files += @{ Src = $_.FullName; Rel = "updates/$rel" }
+    }
   }
 }
 foreach ($f in @('schema.sql', 'smoke-test.ps1', 'SETUP-XAMPP.md')) {
