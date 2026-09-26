@@ -176,6 +176,16 @@ layout_header('ছাত্র-তালিকা', $user);
   <?php if ($q !== '' || $class !== '' || $docStat !== '' || $missing): ?>
     <a class="btn ghost" href="students.php">রিসেট</a>
   <?php endif; ?>
+  <?php
+    $exportQuery = http_build_query(array_filter([
+        'class'   => $class,
+        'missing' => $missingKey !== '' ? $missingKey : '',
+        'docs'    => $docStat,
+        'q'       => $q,
+        'format'  => 'csv',
+    ]));
+  ?>
+  <a class="btn ghost" href="report.php?<?= $exportQuery ?>" title="বর্তমান তালিকার ফিল্টার অনুযায়ী Excel/CSV এক্সপোর্ট">📥 Excel/CSV এক্সপোর্ট</a>
   <span class="muted" style="margin-left:auto">
     <?php if ($missingLbl !== ''): ?>
       <b><?= h($missingLbl) ?></b> নেই এমন <?= $total ?> জন ·

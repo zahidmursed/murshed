@@ -39,9 +39,30 @@ if ($docStat === 'done') {
     $where[] = '(s.total_docs > 0 AND s.total_docs < 3)';
 } elseif ($docStat === 'none') {
     $where[] = 's.total_docs = 0';
+} elseif ($docStat === 'edited') {
+    $where[] = 's.is_edited = 1';
 }
-if ($missing) {
-    $where[] = 's.total_docs < 3';
+
+$MISSING_REPORT = [
+    'class'   => "s.class_name = '' OR s.class_name IS NULL",
+    'father'  => "s.father_name = '' OR s.father_name IS NULL",
+    'mother'  => "s.mother_name = '' OR s.mother_name IS NULL",
+    'mobile'  => "s.guardian_mobile = '' OR s.guardian_mobile IS NULL",
+    'birth'   => "s.birth_date = '' OR s.birth_date IS NULL",
+    'addr'    => "s.address_vill = '' OR s.address_vill IS NULL",
+    'en'      => "s.stu_name_en = '' OR s.stu_name_en IS NULL",
+    'ar'      => "s.stu_name_ar = '' OR s.stu_name_ar IS NULL",
+    'result'  => "s.avg_num_final = '' OR s.avg_num_final IS NULL",
+    'photo'   => "s.is_captured = 0",
+    'doc'     => "s.total_docs < 3",
+];
+$rawMissing = (string)($_GET['missing'] ?? '');
+if ($rawMissing !== '' && $rawMissing !== '0') {
+    if (isset($MISSING_REPORT[$rawMissing])) {
+        $where[] = '(' . $MISSING_REPORT[$rawMissing] . ')';
+    } else {
+        $where[] = 's.total_docs < 3';
+    }
 }
 $w = implode(' AND ', $where);
 
@@ -166,6 +187,20 @@ $csvQuery = http_build_query(array_filter([
     'format'  => 'csv',
 ]));
 
+$zipQueryPhotos = http_build_query(array_filter([
+    'class' => $class,
+    'type'  => 'PHOTO',
+    'docs'  => $docStat,
+    'q'     => $search,
+]));
+
+$zipQueryAll = http_build_query(array_filter([
+    'class' => $class,
+    'type'  => 'ALL',
+    'docs'  => $docStat,
+    'q'     => $search,
+]));
+
 layout_header('রিপোর্ট', $user);
 ?>
 <form class="filters" method="get">
@@ -187,7 +222,9 @@ layout_header('রিপোর্ট', $user);
   <?php if ($search !== '' || $class !== '' || $docStat !== '' || $missing): ?>
     <a class="btn ghost" href="report.php">ফিল্টার মুছুন</a>
   <?php endif; ?>
-  <a class="btn" href="report.php?<?= h($csvQuery) ?>">⬇ CSV নামান (সব কলাম)</a>
+  <a class="btn" href="report.php?<?= h($csvQuery) ?>">⬇ CSV নামান</a>
+  <a class="btn ghost" href="download_zip.php?<?= h($zipQueryPhotos) ?>" title="বর্তমান তালিকার শিক্ষার্থীদের পাসপোর্ট ছবি এক জিপ ফাইলে নামান">🖼️ ছবি (ZIP)</a>
+  <a class="btn ghost" href="download_zip.php?<?= h($zipQueryAll) ?>" title="সব ধরনের ডকুমেন্ট (ছবি, জন্মনিবন্ধন, ফরম) এক জিপে নামান">📁 সব ডক (ZIP)</a>
 </form>
 
 <div class="cards">
