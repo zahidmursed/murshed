@@ -55,6 +55,11 @@ app.*.map.json
 /*.apk
 /*.aab
 
+# সার্ভারে বিতরণের APK — এটি বিল্ড আর্টিফ্যাক্ট, প্রতি রিলিজে ২২MB+ বদলায়।
+# গিটে রাখার দরকার নেই (কোডেই থাকে, এবং `.gitignore`-এ APK আগে থেকেই আছে)।
+/updates/
+/server/updates/
+
 # local JDK copy (jvm.cfg fix)
 .jdk-jbr/
 

@@ -283,4 +283,70 @@ class SyncApi {
       client.close(force: true);
     }
   }
+
+  /// সার্ভারে নতুন সংস্করণ আছে কি না যাচাই করে।
+  Future<AppUpdateInfo> checkVersion() async {
+    final m = await _json('GET', 'version.php', timeoutMs: 12000);
+    return AppUpdateInfo.fromJson(m);
+  }
+
+  /// APK ফাইল ডাউনলোড করে এবং প্রগ্রেস রিপোর্ট করে।
+  Future<File> downloadApk({
+    required String downloadPath,
+    required String savePath,
+    void Function(int received, int total)? onProgress,
+    int timeoutMs = 300000,
+  }) async {
+    if (baseUrl.isEmpty) {
+      throw const SyncApiException(0, 'NO_SERVER', 'সার্ভারের ঠিকানা দেওয়া হয়নি');
+    }
+    final cleanPath = downloadPath.startsWith('/')
+        ? downloadPath.substring(1)
+        : downloadPath;
+    final fileUrl = downloadPath.startsWith('http://') || downloadPath.startsWith('https://')
+        ? Uri.parse(downloadPath)
+        : Uri.parse('$baseUrl/$cleanPath');
+
+    final client = _client(timeoutMs);
+    final limit = Duration(milliseconds: timeoutMs);
+    final destFile = File(savePath);
+    if (await destFile.exists()) {
+      await destFile.delete();
+    }
+    await destFile.parent.create(recursive: true);
+
+    try {
+      final req = await client.getUrl(fileUrl).timeout(limit);
+      final res = await req.close().timeout(limit);
+      if (res.statusCode >= 400) {
+        throw SyncApiException(res.statusCode, 'HTTP_${res.statusCode}', 'ডাউনলোড ব্যর্থ (${res.statusCode})');
+      }
+
+      final total = res.contentLength;
+      var received = 0;
+      final sink = destFile.openWrite();
+      try {
+        await for (final chunk in res) {
+          received += chunk.length;
+          sink.add(chunk);
+          if (onProgress != null) {
+            onProgress(received, total);
+          }
+        }
+        await sink.flush();
+      } finally {
+        // স্ট্রিম ব্যর্থ হলেও sink বন্ধ — ফাইল-হ্যান্ডেল লিক নয়
+        await sink.close();
+      }
+      return destFile;
+    } on SocketException catch (e) {
+      throw SyncApiException(
+          0, 'NETWORK', 'ডাউনলোড সংযোগ ব্যর্থ: ${e.osError?.message ?? e.message}');
+    } catch (e) {
+      if (e is SyncApiException) rethrow;
+      throw SyncApiException(0, 'DOWNLOAD_FAILED', 'APK ডাউনলোড ব্যর্থ: $e');
+    } finally {
+      client.close(force: true);
+    }
+  }
 }

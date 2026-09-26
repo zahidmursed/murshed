@@ -3,6 +3,8 @@ import 'package:provider/provider.dart';
 
 import '../services/sync_api.dart';
 import '../services/sync_service.dart';
+import '../utils/gallery_saver.dart';
+import '../widgets/update_flow.dart';
 
 /// S2: ক্লাউড সিঙ্ক স্ক্রিন — লগইন, অবস্থা, ম্যানুয়াল সি্ক ও admin-তালিকা আপলোড।
 ///
@@ -15,7 +17,7 @@ class SyncScreen extends StatefulWidget {
   State<SyncScreen> createState() => _SyncScreenState();
 }
 
-class _SyncScreenState extends State<SyncScreen> {
+class _SyncScreenState extends State<SyncScreen> with WidgetsBindingObserver {
   final _urlCtrl = TextEditingController();
   final _emailCtrl = TextEditingController();
   final _passCtrl = TextEditingController();
@@ -31,13 +33,40 @@ class _SyncScreenState extends State<SyncScreen> {
   @override
   void initState() {
     super.initState();
+    // লাইফসাইকেল শুনতে হলে অবজার্ভার রেজিস্টার করতে হয়
+    WidgetsBinding.instance.addObserver(this);
     final s = context.read<SyncService>().settings;
     _urlCtrl.text = s.serverUrl;
-    _emailCtrl.text = s.email;
+    // শেষ সফল লগইনের ইমেইল অটো-ফিল (সংরক্ষিত থাকে)
+    _emailCtrl.text = s.savedEmail.isNotEmpty ? s.savedEmail : s.email;
+    _restorePassword(s.savedPasswordCipher);
+  }
+
+  /// পাসওয়ার্ড Keystore-এ এনক্রিপ্ট করা অবস্থায় থাকে — এখানে ডিকোড করে বসানো হয়।
+  /// Keystore না থাকলে বা ট্যাগ না মিললে ফাঁকা থাকে (নিরাপদ)।
+  Future<void> _restorePassword(String cipher) async {
+    if (cipher.isEmpty) return;
+    final plain = await GallerySaver.secureRead(cipher);
+    if (plain == null || plain.isEmpty) return;
+    if (!mounted) return;
+    setState(() => _passCtrl.text = plain);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // নিরাপত্তা: অ্যাপ ব্যাকগ্রাউন্ডে গেলে মেমরি থেকে পাসওয়ার্ড মুছে ফেলি —
+    // অ্যাপ-সুইচার/মাল্টিটাস্কিং থেকে ফিরে পাসওয়ার্ড দেখা যাবে না।
+    // শুধু মুছি; ডিকোড কিন্তু ব্যবহারকারী ফিরে এলে লগইন বাটনে চাপ দিলে
+    // (সেখানে `_restorePassword`) আবার বসানো হয়।
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden) {
+      _passCtrl.clear();
+    }
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _urlCtrl.dispose();
     _emailCtrl.dispose();
     _passCtrl.dispose();
@@ -74,6 +103,12 @@ class _SyncScreenState extends State<SyncScreen> {
   }
 
   Future<void> _login() async {
+    // ব্যাকগ্রাউন্ডে গেলে ফিল্ড মুছে গিয়েছিল — চাপ দিলে সাইফার থেকে ফেরাই
+    final s = context.read<SyncService>().settings;
+    if (_passCtrl.text.isEmpty && s.savedPasswordCipher.isNotEmpty) {
+      await _restorePassword(s.savedPasswordCipher);
+      if (!mounted) return;
+    }
     if (_urlCtrl.text.trim().isEmpty ||
         _emailCtrl.text.trim().isEmpty ||
         _passCtrl.text.isEmpty) {
@@ -140,6 +175,8 @@ class _SyncScreenState extends State<SyncScreen> {
                 _logsCard(sync),
               ],
               const SizedBox(height: 12),
+              _updateCard(),
+              const SizedBox(height: 12),
               _helpCard(),
             ],
           );
@@ -183,7 +220,7 @@ class _SyncScreenState extends State<SyncScreen> {
               const Text(
                 'স্কুলের কম্পিউটারে XAMPP চালু থাকতে হবে (Apache + MySQL)। '
                 'একই ওয়াইফাইতে থাকলে সার্ভারের ঠিকানা দিন — যেমন '
-                'http://192.168.0.10/dakhila',
+                'http://192.168.100.119/dakhila_camera',
                 style: TextStyle(fontSize: 11, color: Colors.black54),
               ),
               const SizedBox(height: 10),
@@ -192,7 +229,7 @@ class _SyncScreenState extends State<SyncScreen> {
                 keyboardType: TextInputType.url,
                 decoration: const InputDecoration(
                   labelText: 'সার্ভারের ঠিকানা',
-                  hintText: 'http://192.168.0.10/dakhila',
+                  hintText: 'http://192.168.100.119/dakhila_camera',
                   border: OutlineInputBorder(),
                   isDense: true,
                 ),
@@ -477,6 +514,35 @@ class _SyncScreenState extends State<SyncScreen> {
       ),
     );
   }
+
+  /// অ্যাপ-আপডেট কার্ড — লগইন ছাড়াই (শুধু সার্ভার-ঠিকানা থাকলেই চলে)।
+  Widget _updateCard() => Card(
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              _sectionTitle(
+                  Icons.system_update, 'অ্যাপ আপডেট', Colors.indigo),
+              const SizedBox(height: 6),
+              const Text(
+                'সার্ভারে নতুন ভার্সন থাকলে সেখান থেকেই নামিয়ে ইনস্টল করা '
+                'যাবে — ইন্টারনেট নয়, একই ওয়াইফাই থাকলেই হবে।',
+                style: TextStyle(fontSize: 11, color: Colors.black54),
+              ),
+              const SizedBox(height: 8),
+              SizedBox(
+                width: double.infinity,
+                child: FilledButton.tonalIcon(
+                  onPressed: () => runAppUpdateFlow(context),
+                  icon: const Icon(Icons.cloud_download_outlined),
+                  label: const Text('আপডেট যাচাই করুন'),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
 
   /// সাধারণ ব্যাখ্যা — ইউজার যেন কখনো বিভ্রান্ত না হন।
   Widget _helpCard() => Card(

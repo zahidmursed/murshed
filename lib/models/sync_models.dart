@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math';
 
 import 'package:shared_preferences/shared_preferences.dart';
@@ -7,7 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 /// অ্যাপ কখনো ইন্টারনেট-বাধ্য নয় — এই সেটিংস খালি থাকলে অ্যাপ আগের মতোই
 /// ১০০% অফলাইনে চলে, শুধু "সিঙ্ক" অংশটি নিষ্ক্রিয় থাকে।
 class SyncSettings {
-  /// সার্ভারের হোস্ট-রুট — যেমন `http://192.168.0.10/dakhila`
+  /// সার্ভারের হোস্ট-রুট — যেমন `http://192.168.100.119/dakhila_camera`
   /// (শেষে `/api` দিলেও চলে; নরমালাইজ করে নেওয়া হয়)।
   String serverUrl;
 
@@ -15,6 +16,14 @@ class SyncSettings {
   String email;
   String token;
   String teacherName;
+
+  /// শেষ সফল লগইনের ইমেইল — ফর্মে অটো-ফিলের জন্য (লগআউটেও থাকে)।
+  String savedEmail;
+
+  /// শেষ সফল লগইনের পাসওয়ার্ড — **Android Keystore-এ এনক্রিপ্ট করা** অবস্থায়।
+  /// প্লেইনটেক্সট কখনো prefs-এ লেখা হয় না; ফাইল চুরি হলেও পড়া যায় না।
+  /// পড়তে [decryptSavedPassword] ব্যবহার করুন।
+  String savedPasswordCipher;
 
   /// 'admin' হলে তালিকা আপলোড/যাচাইয়ের অনুমতি।
   String role;
@@ -32,10 +41,12 @@ class SyncSettings {
   bool wifiOnly;
 
   SyncSettings({
-    this.serverUrl = '',
+    this.serverUrl = 'http://192.168.100.119/dakhila_camera',
     this.email = '',
     this.token = '',
     this.teacherName = '',
+    this.savedEmail = '',
+    this.savedPasswordCipher = '',
     this.role = 'teacher',
     this.deviceId = '',
     this.lastSyncAt,
@@ -49,11 +60,17 @@ class SyncSettings {
   bool get isAdmin => role == 'admin';
 
   factory SyncSettings.load(SharedPreferences prefs) {
+    // নিরাপত্তা-মাইগ্রেশন: আগের সংস্করণে raw পাসওয়ার্ড prefs-এ লেখা হত।
+    // অ্যাপ চালু হওয়ামাত্র সেটি মুছে ফেলি — `save()` শুধু লগইনের সময় চলে,
+    // তাই শুধু ওখানে মুছলে না-লগইন করা ফোনে প্লেইনটেক্সট থেকে যেত।
+    unawaited(prefs.remove('sync.savedPassword'));
     return SyncSettings(
-      serverUrl: prefs.getString(_kServerUrl) ?? '',
+      serverUrl: prefs.getString(_kServerUrl) ?? 'http://192.168.100.119/dakhila_camera',
       email: prefs.getString(_kEmail) ?? '',
       token: prefs.getString(_kToken) ?? '',
       teacherName: prefs.getString(_kTeacherName) ?? '',
+      savedEmail: prefs.getString(_kSavedEmail) ?? '',
+      savedPasswordCipher: prefs.getString(_kSavedPasswordCipher) ?? '',
       role: prefs.getString(_kRole) ?? 'teacher',
       deviceId: prefs.getString(_kDeviceId) ?? '',
       lastSyncAt: prefs.getString(_kLastSyncAt),
@@ -67,6 +84,13 @@ class SyncSettings {
     await prefs.setString(_kEmail, email);
     await prefs.setString(_kToken, token);
     await prefs.setString(_kTeacherName, teacherName);
+    // অটো-ফিল পরিচয় — লগআউটেও টিকে থাকে
+    await prefs.setString(_kSavedEmail, savedEmail);
+    await prefs.setString(_kSavedPasswordCipher, savedPasswordCipher);
+    // মাইগ্রেশন: আগের সংস্করণে raw পাসওয়ার্ড prefs-এ লেখা হত (অসুরক্ষিত)।
+    // এখন Keystore-সাইফার ব্যবহার করি — তাই পুরনো key মুছে ফেলি, যাতে
+    // অ্যাপ আপডেটের পরেও ফোনে প্লেইনটেক্সট না থাকে।
+    await prefs.remove('sync.savedPassword');
     await prefs.setString(_kRole, role);
     await prefs.setString(_kDeviceId, deviceId);
     if (lastSyncAt != null) await prefs.setString(_kLastSyncAt, lastSyncAt!);
@@ -104,6 +128,8 @@ class SyncSettings {
   static const _kEmail = 'sync.email';
   static const _kToken = 'sync.token';
   static const _kTeacherName = 'sync.teacherName';
+  static const _kSavedEmail = 'sync.savedEmail';
+  static const _kSavedPasswordCipher = 'sync.savedPasswordCipher';
   static const _kRole = 'sync.role';
   static const _kDeviceId = 'sync.deviceId';
   static const _kLastSyncAt = 'sync.lastSyncAt';
@@ -123,6 +149,65 @@ class PingResult {
     required this.students,
     required this.time,
   });
+}
+
+/// version.php-এর রেসপন্স — অ্যাপের আপডেট তথ্য।
+class AppUpdateInfo {
+  final bool ok;
+  final String version;
+  final int buildNumber;
+  final String releaseDate;
+  final String releaseNotes;
+  final String downloadPath;
+  final int apkSize;
+  final String sha256;
+
+  const AppUpdateInfo({
+    required this.ok,
+    required this.version,
+    required this.buildNumber,
+    required this.releaseDate,
+    required this.releaseNotes,
+    required this.downloadPath,
+    required this.apkSize,
+    required this.sha256,
+  });
+
+  factory AppUpdateInfo.fromJson(Map<String, dynamic> json) {
+    return AppUpdateInfo(
+      ok: json['ok'] == true,
+      version: '${json['version'] ?? ''}',
+      buildNumber: _toInt(json['build_number']),
+      releaseDate: '${json['release_date'] ?? ''}',
+      releaseNotes: '${json['release_notes'] ?? ''}',
+      downloadPath: '${json['download_path'] ?? ''}',
+      apkSize: _toInt(json['apk_size']),
+      sha256: '${json['sha256'] ?? ''}',
+    );
+  }
+
+  /// PHP কোনো সময় "33"/"23670716" (String) পাঠালেও ক্র্যাশ না হয়।
+  static int _toInt(Object? v) {
+    if (v is num) return v.toInt();
+    return int.tryParse('$v') ?? 0;
+  }
+
+  /// **ABI-অফসেট-সহ** build number থেকে আসল (base) build number।
+  ///
+  /// `flutter build --split-per-abi` দিলে Android প্রতিটি ABI-র versionCode-এ
+  /// `1000 × abi_index` যোগ করে (armeabi-v7a=1, arm64-v8a=2, x86_64=3)।
+  /// ফলে build 32-এর arm64 APK-এর versionCode = **2032**, armv7 = **1032** —
+  /// অথচ `pubspec.yaml`/`version.php`-এ লেখা থাকে **32**।
+  ///
+  /// তাই কাঁচা versionCode সরাসরি তুলনা করলে আপডেট কখনোই দেখায় না
+  /// (অথবা ভুলভাবে সবসময় দেখায়)। এখানে অফসেট খুঁজে বাদ দেওয়া হচ্ছে।
+  ///
+  /// অফসেট ছাড়ার সঠিক নিয়ম: অফসেট সবসময় 1000-এর গুণ, তাই
+  /// `(code % 1000 + 1000) % 1000` হলে সবসময় `0..999` রেঞ্জে base পাওয়া যায়
+  /// (build number 1000+ হলে এটি ভুল হবে — তাই [buildNumber] ছোট রাখতে হবে;
+  /// প্রকল্পে সর্বোচ্চ কয়েকশোর মধ্যেই থাকে)।
+  static int normalizeBuildCode(int versionCode) =>
+      ((versionCode % 1000) + 1000) % 1000;
 }
 
 /// login.php-এর রেসপন্স।

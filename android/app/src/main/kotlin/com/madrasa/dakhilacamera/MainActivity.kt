@@ -8,6 +8,9 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.provider.DocumentsContract
 import android.provider.MediaStore
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
 import androidx.core.app.ActivityCompat
 import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterActivity
@@ -16,6 +19,11 @@ import io.flutter.plugin.common.MethodChannel
 import android.util.Log
 import java.io.File
 import java.io.FileInputStream
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
 
 class MainActivity : FlutterActivity() {
 
@@ -24,6 +32,58 @@ class MainActivity : FlutterActivity() {
     private val albumName = "DakhilaCamera"
     private var galleryReadResult: MethodChannel.Result? = null
     private var folderStageResult: MethodChannel.Result? = null
+
+    companion object {
+        /// Keystore-এ থাকা AES-256/GCM কীর alias। কী কখনো অ্যাপের বাইরে
+        /// আসে না — তাই root করা ফোনেও SharedPreferences-এর সাইফারটেক্সট পড়া যায় না।
+        private const val KEY_ALIAS = "dakhila_secure_prefs"
+        private const val KEYSTORE = "AndroidKeyStore"
+        private const val TRANSFORM = "AES/GCM/NoPadding"
+        private const val GCM_TAG_BITS = 128
+    }
+
+    /// Keystore থেকে AES কী নেয় (না থাকলে তৈরি করে)।
+    private fun secretKey(): SecretKey {
+        val ks = KeyStore.getInstance(KEYSTORE).apply { load(null) }
+        (ks.getEntry(KEY_ALIAS, null) as? KeyStore.SecretKeyEntry)?.let {
+            return it.secretKey
+        }
+        val gen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE)
+        gen.init(
+            KeyGenParameterSpec.Builder(
+                KEY_ALIAS,
+                KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
+            )
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setKeySize(256)
+                // ব্যাকআপে কী যাবে না — অন্য ফোনে একই prefs দিয়ে ডিকোড হবে না
+                .setUserAuthenticationRequired(false)
+                .build()
+        )
+        return gen.generateKey()
+    }
+
+    /// স্ট্রিং → base64(iv ‖ ciphertext)। doFinal একবারই কল হয় (GCM-এ
+    /// প্রতিবার কল করলে ভিন্ন ciphertext পাওয়া যায়)।
+    private fun encryptSecret(plain: String): String {
+        val c = Cipher.getInstance(TRANSFORM)
+        c.init(Cipher.ENCRYPT_MODE, secretKey())
+        val iv = c.iv
+        val ct = c.doFinal(plain.toByteArray(Charsets.UTF_8))
+        return Base64.encodeToString(iv + ct, Base64.NO_WRAP)
+    }
+
+    /// base64(iv ‖ ciphertext) → স্ট্রিং। অথেনটিকেশন ট্যাগ মিললে মাত্রই।
+    private fun decryptSecret(payload: String): String {
+        val raw = Base64.decode(payload, Base64.NO_WRAP)
+        val c = Cipher.getInstance(TRANSFORM)
+        c.init(
+            Cipher.DECRYPT_MODE, secretKey(),
+            GCMParameterSpec(GCM_TAG_BITS, raw, 0, 12)
+        )
+        return String(c.doFinal(raw, 12, raw.size - 12), Charsets.UTF_8)
+    }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -102,6 +162,66 @@ class MainActivity : FlutterActivity() {
                             result.success(viewFile(path, mime))
                         } catch (e: Exception) {
                             result.error("VIEW_FAILED", e.message, null)
+                        }
+                    }
+                    "getAppVersion" -> {
+                        try {
+                            val pInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                packageManager.getPackageInfo(packageName, PackageManager.PackageInfoFlags.of(0))
+                            } else {
+                                @Suppress("DEPRECATION")
+                                packageManager.getPackageInfo(packageName, 0)
+                            }
+                            val vCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                                pInfo.longVersionCode
+                            } else {
+                                @Suppress("DEPRECATION")
+                                pInfo.versionCode.toLong()
+                            }
+                            result.success(mapOf(
+                                "versionName" to (pInfo.versionName ?: ""),
+                                "versionCode" to vCode
+                            ))
+                        } catch (e: Exception) {
+                            result.error("VERSION_FAILED", e.message, null)
+                        }
+                    }
+                    "installApk" -> {
+                        val path = call.argument<String>("path")
+                        if (path == null) {
+                            result.error("INVALID_ARGS", "path required", null)
+                            return@setMethodCallHandler
+                        }
+                        try {
+                            result.success(installApk(path))
+                        } catch (e: Exception) {
+                            result.error("INSTALL_FAILED", e.message, null)
+                        }
+                    }
+                    "secureStore" -> {
+                        val value = call.argument<String>("value")
+                        if (value == null) {
+                            result.error("INVALID_ARGS", "value required", null)
+                            return@setMethodCallHandler
+                        }
+                        try {
+                            result.success(encryptSecret(value))
+                        } catch (e: Exception) {
+                            result.error("SECURE_STORE_FAILED", e.message, null)
+                        }
+                    }
+                    "secureRead" -> {
+                        val payload = call.argument<String>("value")
+                        if (payload == null) {
+                            result.error("INVALID_ARGS", "value required", null)
+                            return@setMethodCallHandler
+                        }
+                        try {
+                            result.success(decryptSecret(payload))
+                        } catch (e: Exception) {
+                            // কী বদলে গেছে/ভাঙা (যেমন অ্যাপ ডেটা মুছে ফেলা) — শুধু null
+                            Log.w("SecureRead", "decrypt failed: ${e.message}")
+                            result.success(null)
                         }
                     }
                     "shareText" -> {
@@ -300,6 +420,24 @@ class MainActivity : FlutterActivity() {
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         startActivity(Intent.createChooser(intent, "Share"))
+        return true
+    }
+
+    /// ডাউনলোড করা APK ইনস্টলার চালু করে।
+    private fun installApk(path: String): Boolean {
+        val file = File(path)
+        if (!file.exists()) throw IllegalStateException("APK file not found: $path")
+        val uri = FileProvider.getUriForFile(
+            applicationContext,
+            "${applicationContext.packageName}.fileprovider",
+            file
+        )
+        val intent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, "application/vnd.android.package-archive")
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        startActivity(intent)
         return true
     }
 

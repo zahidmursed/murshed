@@ -16,6 +16,7 @@ import '../services/storage_service.dart';
 import '../services/sync_service.dart';
 import '../utils/case_notes_guard.dart';
 import '../utils/image_processor.dart';
+import '../widgets/update_flow.dart';
 import 'sync_screen.dart';
 import 'teacher_manage_screen.dart';
 
@@ -605,6 +606,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         },
                         icon: Icon(loggedIn ? Icons.sync : Icons.login),
                         label: Text(loggedIn ? 'সিঙ্ক' : 'সার্ভারে লগইন'),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: () => runAppUpdateFlow(context),
+                        icon: const Icon(Icons.system_update),
+                        label: const Text('আপডেট'),
                       ),
                     ),
                   ],

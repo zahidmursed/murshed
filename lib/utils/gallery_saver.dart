@@ -130,6 +130,60 @@ class GallerySaver {
     }
   }
 
+  /// অ্যাপের প্যাকেজ তথ্য (সংস্করণ নাম ও বিল্ড কোড)
+  static Future<Map<String, dynamic>?> getAppVersion() async {
+    try {
+      final res = await _channel.invokeMapMethod<String, dynamic>('getAppVersion');
+      return res;
+    } catch (e) {
+      debugPrint('Get app version failed: $e');
+      return null;
+    }
+  }
+
+  /// সংবেদনশীল মান Android Keystore-তে এনক্রিপ্ট করে দেয় (AES-256/GCM)।
+  ///
+  /// কী হার্ডওয়্যার-ব্যাকড Keystore-এ থাকে, অ্যাপের বাইরে আসে না — তাই
+  /// SharedPreferences-এ ফাইল/ডাম্প চুরি হলেও পাসওয়ার্ড পড়া যায় না।
+  /// Keystore অনুপলব্ধ না হলে (টেস্ট/ডেস্কটপ) null — তখন কলার প্লেইনটেক্সটে
+  /// লেখা হয় না, বরং কলার নিজে সিদ্ধান্ত নেয়।
+  static Future<String?> secureStore(String value) async {
+    try {
+      return await _channel.invokeMethod<String>('secureStore', {'value': value});
+    } catch (e) {
+      debugPrint('secureStore unavailable: $e');
+      return null;
+    }
+  }
+
+  /// Keystore-এ রাখা সাইফারটেক্সট আবার পড়ে।
+  /// কী না থাকলে/বদলে গেলে/ট্যাগ না মিললে null (ত্রুটি ছোঁড়ে না)।
+  static Future<String?> secureRead(String payload) async {
+    try {
+      return await _channel.invokeMethod<String>('secureRead', {'value': payload});
+    } catch (e) {
+      debugPrint('secureRead unavailable: $e');
+      return null;
+    }
+  }
+
+  /// ডাউনলোড করা APK ইনস্টলার চালু করে।
+  static Future<bool> installApk({required String path}) async {
+    try {
+      final ok = await _channel.invokeMethod<bool>('installApk', {'path': path});
+      return ok ?? false;
+    } on PlatformException catch (e) {
+      debugPrint('Install APK failed: ${e.code} ${e.message}');
+      return false;
+    } on MissingPluginException {
+      debugPrint('GallerySaver: platform channel not available');
+      return false;
+    } catch (e) {
+      debugPrint('Install APK failed: $e');
+      return false;
+    }
+  }
+
   /// ইউজার একটি ফোল্ডার বাছে (SAF) — নেটিভ সাইড সেই ফোল্ডারের ফাইলগুলো
   /// অ্যাপ ক্যাশের folder_import/ ডিরেক্টরিতে কপি (স্টেজ) করে।
   /// রিটার্ন: null = বাতিল, -1 = ব্যর্থ, অন্যথায় স্টেজ হওয়া ফাইলসংখ্যা।

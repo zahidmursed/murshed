@@ -1,12 +1,15 @@
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart'
     show ChangeNotifier, debugPrint;
+import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../db/database_helper.dart';
 import '../models/document.dart';
 import '../models/sync_models.dart';
+import '../utils/gallery_saver.dart';
 import 'sync_api.dart';
 
 /// সিঙ্ক-ইঞ্জিনের অবস্থা (UI-তে দেখানোর জন্য)।
@@ -143,6 +146,13 @@ class SyncService extends ChangeNotifier {
     _settings.token = res.token;
     _settings.teacherName = res.name;
     _settings.role = res.role;
+    // পরে অটো-ফিলের জন্য পরিচয় সংরক্ষণ (লগআউটেও থাকে)।
+    // পাসওয়ার্ড কখনো প্লেইনটেক্সটে থাকে না — Keystore-তে এনক্রিপ্ট করে রাখা হয়।
+    // Keystore না থাকলে (টেস্ট/ডেস্কটপ) ফাঁকা রাখি — প্লেইনটেক্সট লেখার চেয়ে
+    // "মনে রাখা হয়নি" নিরাপদ।
+    _settings.savedEmail = email.trim();
+    _settings.savedPasswordCipher =
+        await GallerySaver.secureStore(password) ?? '';
     _settings.lastSyncAt = null; // নতুন লগইন = পূর্ণ pull
     await _settings.save(_prefs);
     _lastError = '';
@@ -159,6 +169,68 @@ class SyncService extends ChangeNotifier {
     _lastError = '';
     notifyListeners();
   }
+
+  // ---------------------------------------------------------------------
+  // ইন-অ্যাপ APK আপডেট (server/api/version.php + download_apk.php)
+  // ---------------------------------------------------------------------
+
+  /// বর্তমান ইনস্টল করা অ্যাপের সংস্করণ — `{versionName, versionCode}`।
+  /// চ্যানেল অনুপলব্ধ হলে খালি map (আপডেট অফার করা হবে না — পুনরাবৃত্তি লুপ এড়াতে)।
+  Future<Map<String, dynamic>> currentAppVersion() async =>
+      await GallerySaver.getAppVersion() ?? const <String, dynamic>{};
+
+  /// শুধু তুলনা — সার্ভারের বিল্ড ফোনের বিল্ডের চেয়ে বড় হলেই আপডেট।
+  ///
+  /// **[currentBuild] কাঁচা Android versionCode** হতে হবে (ABI-অফসেটসহ) —
+  /// অফসেট খুঁজে বাদ দিয়ে তুলনা হয়, নইতে split-per-abi বিল্ডে আপডেট কখনোই
+  /// দেখায় না। (পিওর ফাংশন — টেস্ট থেকে সরাসরি ডাকা যায়)।
+  static bool isUpdateAvailable({
+    required int currentBuild,
+    required AppUpdateInfo info,
+  }) {
+    if (!info.ok) return false;
+    final local = AppUpdateInfo.normalizeBuildCode(currentBuild);
+    final remote = AppUpdateInfo.normalizeBuildCode(info.buildNumber);
+    return remote > local;
+  }
+
+  /// সার্ভারে নতুন সংস্করণ আছে কি না যাচাই — আপডেট না থাকলে null।
+  Future<AppUpdateInfo?> checkAppUpdate() async {
+    final info = await _api.checkVersion();
+    final current = await currentAppVersion();
+    if (current.isEmpty) return null; // বর্তমান সংস্করণ অজানা — অফার নয়
+    final build = (current['versionCode'] as num?)?.toInt() ?? 0;
+    return isUpdateAvailable(currentBuild: build, info: info) ? info : null;
+  }
+
+  /// APK ডাউনলোড (অ্যাপ-ক্যাশে) + sha256 যাচাই। মিললে না ফাইল মুছে
+  /// [SyncApiException] ছোঁড়ে। [onProgress] = (received, total) বাইট।
+  Future<File> downloadAppUpdate(
+    AppUpdateInfo info, {
+    void Function(int received, int total)? onProgress,
+  }) async {
+    final dir = await getTemporaryDirectory();
+    final file = await _api.downloadApk(
+      downloadPath: info.downloadPath,
+      savePath: '${dir.path}/dakhila-camera-update.apk',
+      onProgress: onProgress,
+    );
+    if (info.sha256.isNotEmpty) {
+      final digest = await sha256.bind(file.openRead()).first;
+      if (digest.toString().toLowerCase() != info.sha256.toLowerCase()) {
+        try {
+          await file.delete();
+        } catch (_) {/* মুছতে না পারলেও ইনস্টল হবে না */}
+        throw const SyncApiException(
+            0, 'SHA_MISMATCH', 'ডাউনলোড করা ফাইল নষ্ট — আবার চেষ্টা করুন');
+      }
+    }
+    return file;
+  }
+
+  /// ডাউনলোড করা APK সিস্টেম ইনস্টলারে পাঠায় (FileProvider)।
+  Future<bool> installAppUpdate(File apk) =>
+      GallerySaver.installApk(path: apk.path);
 
   /// আগের সব ছবি সার্ভারে যাবে কি না (সংযোগ-স্থাপনের সিদ্ধান্ত)।
   /// [uploadAll] true → সব আপলোড হবে; false → শুধু নতুন ছবি।
