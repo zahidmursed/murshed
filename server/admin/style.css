@@ -85,6 +85,18 @@ dl.kv dd { margin: 0; }
 .editgrid .tr-input.en { text-transform: capitalize; }
 .editgrid .tr-input[dir="rtl"] { text-align: right; font-size: 16px; }
 .editgrid label.ar > input::placeholder { opacity: .6; }
+
+/* অটো-পূরণ বোতাম */
+.editgrid .tr-lbl { display: flex; align-items: center; gap: 8px; }
+.editgrid .tr-auto {
+  font-size: 12px; padding: 2px 8px; border: 1px solid var(--line);
+  border-radius: 999px; background: #fff; cursor: pointer; color: #166534;
+}
+.editgrid .tr-auto:hover { background: #f0fdf4; border-color: #86efac; }
+.editgrid .tr-all { margin: 0 0 10px; }
+.editgrid .tr-auto[disabled] { opacity: .55; cursor: progress; }
+.tr-msg { font-size: 13px; margin: 6px 0 0; color: #166534; }
+.tr-msg.bad { color: #b45309; }
 .cards .card dl.kv { grid-template-columns: 120px 1fr; margin-bottom: 0; }
 .cards .card .k { font-size: 15px; font-weight: 700; margin-bottom: 8px; color: var(--ink); }
 .muted { color: var(--mut); }

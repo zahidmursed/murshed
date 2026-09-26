@@ -30,6 +30,14 @@ $files = @()
 $files += Get-ChildItem (Join-Path $serverDir 'api') -File | ForEach-Object {
   @{ Src = $_.FullName; Rel = "api/$($_.Name)" }
 }
+# api/data/ — ট্রান্সলিটার লুকআপ-টেবিল (নাম → ইংরেজি/আরবি)
+$apiData = Join-Path $serverDir 'api\data'
+if (Test-Path $apiData) {
+  Get-ChildItem $apiData -Recurse -File -Force | ForEach-Object {
+    $rel = $_.FullName.Substring($apiData.Length + 1) -replace '\\', '/'
+    $files += @{ Src = $_.FullName; Rel = "api/data/$rel" }
+  }
+}
 foreach ($f in @('schema.sql', 'smoke-test.ps1', 'SETUP-XAMPP.md')) {
   $p = Join-Path $serverDir $f
   if (Test-Path $p) { $files += @{ Src = $p; Rel = $f } }

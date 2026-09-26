@@ -279,16 +279,26 @@ foreach (['PHOTO', 'BIRTH', 'FORM'] as $t) {
   ?>
   <fieldset>
     <legend>নাম — ইংরেজি ও আরবী (রিপোর্ট ফরমের জন্য, ঐচ্ছিক)</legend>
+    <p class="tr-all">
+      <button type="button" class="tr-auto" data-src="__ALL__"
+              title="তিনটি নামের ইংরেজি ও আরবী একসাথে লিখুন">✨ সব অটো-পূরণ (বাংলা থেকে)</button>
+    </p>
     <?php foreach ([
-        ['lbl' => 'ছাত্রের নাম — ইংরেজি', 'col' => 'stu_name_en', 'bn' => 'stu_name'],
+        ['lbl' => 'ছাত্রের নাম — ইংরেজি', 'col' => 'stu_name_en', 'bn' => 'stu_name', 'auto' => 'stu_name'],
         ['lbl' => 'ছাত্রের নাম — আরবী',    'col' => 'stu_name_ar', 'bn' => 'stu_name', 'rtl' => true],
-        ['lbl' => 'পিতার নাম — ইংরেজি',   'col' => 'father_name_en', 'bn' => 'father_name'],
+        ['lbl' => 'পিতার নাম — ইংরেজি',   'col' => 'father_name_en', 'bn' => 'father_name', 'auto' => 'father_name'],
         ['lbl' => 'পিতার নাম — আরবী',      'col' => 'father_name_ar', 'bn' => 'father_name', 'rtl' => true],
-        ['lbl' => 'মাতার নাম — ইংরেজি',   'col' => 'mother_name_en', 'bn' => 'mother_name'],
+        ['lbl' => 'মাতার নাম — ইংরেজি',   'col' => 'mother_name_en', 'bn' => 'mother_name', 'auto' => 'mother_name'],
         ['lbl' => 'মাতার নাম — আরবী',      'col' => 'mother_name_ar', 'bn' => 'mother_name', 'rtl' => true],
     ] as $nf): ?>
       <label class="tr<?= !empty($nf['rtl']) ? ' ar' : ' en' ?>">
-        <?= h($nf['lbl']) ?>
+        <span class="tr-lbl">
+          <?= h($nf['lbl']) ?>
+          <?php if (!empty($nf['auto'])): ?>
+            <button type="button" class="tr-auto" data-src="<?= h($nf['auto']) ?>"
+                    title="বাংলা থেকে ইংরেজি ও আরবী লিখুন">✨ অটো</button>
+          <?php endif; ?>
+        </span>
         <input type="text" name="<?= h($nf['col']) ?>" maxlength="190"
                class="tr-input <?= !empty($nf['rtl']) ? 'ar' : 'en' ?>"
                <?php if (!empty($nf['rtl'])): ?>dir="rtl"<?php endif; ?>
@@ -316,8 +326,96 @@ foreach (['PHOTO', 'BIRTH', 'FORM'] as $t) {
   <?php endforeach; ?>
   <p class="hint">* বাংলা নাম খালি রাখলে ছাত্র চেনা যাবে না। সংরক্ষণের পর ফোনে
     সিঙ্ক করলে নতুন মান নেমে যাবে — ফোনের সিঙ্ক-করা ডেটা মুছে যাবে না।</p>
+  <p id="trMsg" class="tr-msg" role="status" aria-live="polite"></p>
   <button type="submit">সংরক্ষণ করুন ✓</button>
 </form>
+
+<script>
+/* বাংলা → ইংরেজি/আরবী — মোবাইলের NameTransliterator-এর হুবহু ফল,
+   ওয়েবে /api/translit.php থেকে (সার্ভারে নাম-ভান্ডার + ICU নিয়ম)। */
+(function () {
+  'use strict';
+  var API = '../api/translit.php';
+  // বাংলা ফিল্ড → [ইংরেজি ফিল্ড, আরবি ফিল্ড]
+  var MAP = {
+    stu_name:    ['stu_name_en',    'stu_name_ar'],
+    father_name: ['father_name_en', 'father_name_ar'],
+    mother_name: ['mother_name_en', 'mother_name_ar']
+  };
+  var NOTE = {
+    exact: 'ফোনের হুবহু',
+    root:  'শব্দ ধরে',
+    rules: 'নিয়ম অনুযায়ী (ফোনে নেই)',
+    none:  'পাওয়া যায়নি — হাতে লিখুন'
+  };
+
+  function say(msg, bad) {
+    var el = document.getElementById('trMsg');
+    if (!el) { return; }
+    el.textContent = msg;
+    el.className = 'tr-msg' + (bad ? ' bad' : '');
+  }
+
+  function put(el, v) {
+    if (!el) { return; }
+    el.value = v;
+    // ক্যাপিটালাইজ শুধু প্রদর্শনের (CSS) — এখানে মানই বদলাচ্ছি না,
+    // সেভের সময় সার্ভারই mb_convert_case করে।
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+  }
+
+  function call(name) {
+    return fetch(API, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json; charset=utf-8' },
+      body: JSON.stringify({ name: name })
+    }).then(function (r) {
+      if (!r.ok) { throw new Error('HTTP ' + r.status); }
+      return r.json();
+    });
+  }
+
+  function fill(srcField) {
+    var src = document.querySelector('[name="' + srcField + '"]');
+    var bn  = src ? src.value.trim() : '';
+    if (!bn) { say('আগে বাংলা নাম লিখুন।', true); return; }
+
+    var pairs = srcField === '__ALL__'
+      ? Object.keys(MAP)
+      : [srcField];
+
+    var jobs = pairs.map(function (k) {
+      var b = document.querySelector('[name="' + k + '"]');
+      return call(b && b.value.trim() ? b.value.trim() : '').then(function (d) {
+        if (d.hit === 'none' || !d.en) { return { k: k, ok: false, note: NOTE.none }; }
+        put(document.querySelector('[name="' + MAP[k][0] + '"]'), d.en);
+        put(document.querySelector('[name="' + MAP[k][1] + '"]'), d.ar);
+        return { k: k, ok: true, note: NOTE[d.hit] || d.hit };
+      });
+    });
+
+    say('যাচাই হচ্ছে…');
+    Promise.all(jobs).then(function (rs) {
+      var ok = rs.filter(function (r) { return r.ok; }).length;
+      var bad = rs.length - ok;
+      var kinds = {};
+      rs.forEach(function (r) { kinds[r.note] = 1; });
+      var tag = Object.keys(kinds).join(', ');
+      say(ok + '/' + rs.length + ' পূরণ হয়েছে' + (tag ? ' (' + tag + ')' : '')
+          + (bad ? ' · ' + bad + 'টি হাতে লিখুন' : ''), bad > 0);
+    }).catch(function () {
+      say('সার্ভারে সমস্যা — পরে আবার চেষ্টা করুন।', true);
+    });
+  }
+
+  document.addEventListener('click', function (e) {
+    var b = e.target.closest('.tr-auto');
+    if (!b) { return; }
+    e.preventDefault();
+    fill(b.getAttribute('data-src'));
+  });
+})();
+</script>
 
 <h2>ছাত্রের তথ্য (মোবাইলের রিপোর্ট ফরমের মতো — সব ফিল্ড)</h2>
 <div class="cards">

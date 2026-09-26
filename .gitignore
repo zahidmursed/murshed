@@ -87,3 +87,5 @@ android/app/*.jks
 # Kotlin/Gradle সেশন-ক্যাশ (বিল্ড-আর্টিফ্যাক্ট)
 /android/.kotlin/
 
+tool/_names.txt
+tool/_corpus_copy.txt
