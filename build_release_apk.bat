@@ -42,13 +42,27 @@ call flutter build apk --release --split-per-abi --build-number=%BUILD_NUMBER%
 if errorlevel 1 goto :failed
 
 echo.
-echo সফলভাবে নতুন APK তৈরি হয়েছে:
+echo [5/5] সার্ভার আপডেটের জন্য APK কপি করা হচ্ছে...
+if not exist "updates" mkdir "updates"
+if not exist "server\updates" mkdir "server\updates"
+
+copy /Y "build\app\outputs\flutter-apk\app-arm64-v8a-release.apk" "updates\dakhila-camera-latest.apk" >nul
+copy /Y "build\app\outputs\flutter-apk\app-arm64-v8a-release.apk" "server\updates\dakhila-camera-latest.apk" >nul
+if exist "updates\.apk_hash.json" del "updates\.apk_hash.json" >nul 2>nul
+if exist "server\updates\.apk_hash.json" del "server\updates\.apk_hash.json" >nul 2>nul
+echo সার্ভারের updates\ ফোল্ডারে dakhila-camera-latest.apk আপডেট সম্পন্ন!
+
+echo.
+echo সফলভাবে নতুন APK তৈরি ও সার্ভারে আপডেট হয়েছে:
 echo build\app\outputs\flutter-apk\app-armeabi-v7a-release.apk  ^(বেশিরভাগ 32-bit ফোন^)
 echo build\app\outputs\flutter-apk\app-arm64-v8a-release.apk    ^(বেশিরভাগ নতুন ফোন^)
 echo build\app\outputs\flutter-apk\app-x86_64-release.apk       ^(emulator^)
 echo.
-echo নতুন Android ফোনের জন্য সাধারণত app-arm64-v8a-release.apk ব্যবহার করুন।
-echo আগের APK-এর চেয়ে বড় build number ব্যবহার করুন, নইলে update install হবে না।
+echo সার্ভার আপডেট পাথ:
+echo updates\dakhila-camera-latest.apk
+echo server\updates\dakhila-camera-latest.apk
+echo.
+echo এখন মোবাইল থেকে সেটিংস ^> সার্ভার সিঙ্ক ^> অ্যাপস আপডেট দিলে সরাসরি আপডেট হবে!
 goto :end
 
 :failed
