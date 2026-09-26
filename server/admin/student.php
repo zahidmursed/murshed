@@ -30,11 +30,18 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
         $sets = [];
         $types = '';
         $vals  = [];
+        // ইংরেজি-নামের ফিল্ড — মোবাইলের মতো প্রতিটি শব্দের প্রথম অক্ষর বড় হয়
+        $capFields = [
+            'stu_name_en' => 1, 'father_name_en' => 1, 'mother_name_en' => 1,
+        ];
         foreach ($F as $col => $max) {
             if (!array_key_exists($col, $_POST)) {
                 continue;   // পাঠানো হয়নি — অপরিবর্তিত রাখি
             }
             $val = trim((string)$_POST[$col]);
+            if (isset($capFields[$col])) {
+                $val = mb_convert_case($val, MB_CASE_TITLE, 'UTF-8');
+            }
             if (mb_strlen($val) > $max) {
                 $val = mb_substr($val, 0, $max);
             }
@@ -267,7 +274,37 @@ foreach (['PHOTO', 'BIRTH', 'FORM'] as $t) {
       'নম্বর'   => ['avg_num_month', 'avg_num_1st', 'avg_num_2nd', 'avg_num_final'],
       'ঠিকানা'   => ['address_vill', 'address_po', 'address_ps', 'address_dist'],
   ];
-  foreach ($groups as $gname => $cols): ?>
+  // ইংরেজি/আরবি নাম-ফিল্ডগুলো আলাদা ব্লকে — প্রতিটির নিচে তার বাংলা-উৎস
+  // দেখানো হয় (মোবাইলের helper-টেক্সটের সমান)।
+  ?>
+  <fieldset>
+    <legend>নাম — ইংরেজি ও আরবী (রিপোর্ট ফরমের জন্য, ঐচ্ছিক)</legend>
+    <?php foreach ([
+        ['lbl' => 'ছাত্রের নাম — ইংরেজি', 'col' => 'stu_name_en', 'bn' => 'stu_name'],
+        ['lbl' => 'ছাত্রের নাম — আরবী',    'col' => 'stu_name_ar', 'bn' => 'stu_name', 'rtl' => true],
+        ['lbl' => 'পিতার নাম — ইংরেজি',   'col' => 'father_name_en', 'bn' => 'father_name'],
+        ['lbl' => 'পিতার নাম — আরবী',      'col' => 'father_name_ar', 'bn' => 'father_name', 'rtl' => true],
+        ['lbl' => 'মাতার নাম — ইংরেজি',   'col' => 'mother_name_en', 'bn' => 'mother_name'],
+        ['lbl' => 'মাতার নাম — আরবী',      'col' => 'mother_name_ar', 'bn' => 'mother_name', 'rtl' => true],
+    ] as $nf): ?>
+      <label class="tr<?= !empty($nf['rtl']) ? ' ar' : ' en' ?>">
+        <?= h($nf['lbl']) ?>
+        <input type="text" name="<?= h($nf['col']) ?>" maxlength="190"
+               class="tr-input <?= !empty($nf['rtl']) ? 'ar' : 'en' ?>"
+               <?php if (!empty($nf['rtl'])): ?>dir="rtl"<?php endif; ?>
+               value="<?= h((string)($s[$nf['col']] ?? '')) ?>"
+               placeholder="<?= !empty($nf['rtl']) ? 'اكتب الاسم هنا' : 'Not required' ?>">
+        <small class="tr-hint">বাংলা: <?= h((string)($s[$nf['bn']] ?? '—')) ?></small>
+      </label>
+    <?php endforeach; ?>
+  </fieldset>
+  <?php foreach ($groups as $gname => $cols):
+      // ছয়টি নাম-ফিল্ড আগের ব্লকে দেখানো হয়েছে
+      $cols = array_values(array_diff($cols, [
+          'stu_name_en', 'stu_name_ar', 'father_name_en', 'father_name_ar',
+          'mother_name_en', 'mother_name_ar',
+      ]));
+      if (!$cols) { continue; } ?>
     <fieldset>
       <legend><?= h($gname) ?></legend>
       <?php foreach ($cols as $col): ?>

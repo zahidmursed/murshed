@@ -77,6 +77,14 @@ dl.kv dd { margin: 0; }
 .editgrid input { width: 100%; margin-top: 2px; }
 .editgrid .hint, .editgrid > button { grid-column: 1 / -1; }
 .editgrid .hint { color: var(--mut); font-size: 13px; margin: 4px 0 10px; }
+
+/* নাম-ফিল্ড (মোবাইলের student_edit_screen-এর মতো)
+   - ইংরেজি: প্রতিটি শব্দের প্রথম অক্ষর বড় হয় (অটো-ক্যাপিটালাইজ)
+   - আরবি:  dir="rtl" — ডান দিক থেকে বাঁ দিকে লেখা হয় */
+.editgrid .tr-hint { display: block; color: var(--mut); font-size: 12px; margin-top: 2px; }
+.editgrid .tr-input.en { text-transform: capitalize; }
+.editgrid .tr-input[dir="rtl"] { text-align: right; font-size: 16px; }
+.editgrid label.ar > input::placeholder { opacity: .6; }
 .cards .card dl.kv { grid-template-columns: 120px 1fr; margin-bottom: 0; }
 .cards .card .k { font-size: 15px; font-weight: 700; margin-bottom: 8px; color: var(--ink); }
 .muted { color: var(--mut); }
