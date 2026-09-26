@@ -54,8 +54,23 @@ copy /Y "build\app\outputs\flutter-apk\app-arm64-v8a-release.apk" "%OUTPUT_DIR%\
 copy /Y "build\app\outputs\flutter-apk\app-x86_64-release.apk" "%OUTPUT_DIR%\dakhila-camera-trial-%TRIAL_DAYS%-days-x86_64.apk" >nul
 
 echo.
-echo সফলভাবে Trial APK তৈরি হয়েছে:
+echo [5/5] সার্ভার আপডেটের জন্য Trial APK কপি করা হচ্ছে...
+if not exist "updates" mkdir "updates"
+if not exist "server\updates" mkdir "server\updates"
+
+copy /Y "build\app\outputs\flutter-apk\app-arm64-v8a-release.apk" "updates\dakhila-camera-latest.apk" >nul
+copy /Y "build\app\outputs\flutter-apk\app-arm64-v8a-release.apk" "server\updates\dakhila-camera-latest.apk" >nul
+if exist "updates\.apk_hash.json" del "updates\.apk_hash.json" >nul 2>nul
+if exist "server\updates\.apk_hash.json" del "server\updates\.apk_hash.json" >nul 2>nul
+echo সার্ভারের updates\ ফোল্ডারে Trial APK (latest) হিসেবে আপডেট সম্পন্ন!
+
+echo.
+echo সফলভাবে Trial APK তৈরি ও সার্ভারে আপডেট হয়েছে:
 echo %OUTPUT_DIR%
+echo.
+echo সার্ভার আপডেট পাথ:
+echo updates\dakhila-camera-latest.apk
+echo server\updates\dakhila-camera-latest.apk
 echo.
 echo নতুন Android ফোনের জন্য arm64-v8a APK পাঠান।
 echo ট্রায়াল প্রথমবার অ্যাপ চালু হওয়ার দিন থেকে গণনা শুরু হবে।

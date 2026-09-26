@@ -57,8 +57,23 @@ set OUTPUT_FILE=build\app\outputs\flutter-apk\dakhila-camera-trial-%TRIAL_DAYS%-
 copy /Y "build\app\outputs\flutter-apk\app-release.apk" "%OUTPUT_FILE%" >nul
 
 echo.
-echo সফলভাবে Universal Trial APK তৈরি হয়েছে:
+echo [5/5] সার্ভার আপডেটের জন্য Universal Trial APK কপি করা হচ্ছে...
+if not exist "updates" mkdir "updates"
+if not exist "server\updates" mkdir "server\updates"
+
+copy /Y "build\app\outputs\flutter-apk\app-release.apk" "updates\dakhila-camera-latest.apk" >nul
+copy /Y "build\app\outputs\flutter-apk\app-release.apk" "server\updates\dakhila-camera-latest.apk" >nul
+if exist "updates\.apk_hash.json" del "updates\.apk_hash.json" >nul 2>nul
+if exist "server\updates\.apk_hash.json" del "server\updates\.apk_hash.json" >nul 2>nul
+echo সার্ভারের updates\ ফোল্ডারে Universal Trial APK (latest) হিসেবে আপডেট সম্পন্ন!
+
+echo.
+echo সফলভাবে Universal Trial APK তৈরি ও সার্ভারে আপডেট হয়েছে:
 echo %OUTPUT_FILE%
+echo.
+echo সার্ভার আপডেট পাথ:
+echo updates\dakhila-camera-latest.apk
+echo server\updates\dakhila-camera-latest.apk
 echo.
 echo এই এক ফাইলই সব Android ফোনে (32-bit, 64-bit) ইনস্টল হবে।
 echo ট্রায়াল প্রথমবার অ্যাপ চালু হওয়ার দিন থেকে গণনা শুরু হবে।
