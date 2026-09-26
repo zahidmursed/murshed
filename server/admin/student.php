@@ -346,7 +346,8 @@ foreach (['PHOTO', 'BIRTH', 'FORM'] as $t) {
     exact: 'ফোনের হুবহু',
     root:  'শব্দ ধরে',
     rules: 'নিয়ম অনুযায়ী (ফোনে নেই)',
-    none:  'পাওয়া যায়নি — হাতে লিখুন'
+    none:  'পাওয়া যায়নি — হাতে লিখুন',
+    skip:  'বাংলা নাম খালি'
   };
 
   function say(msg, bad) {
@@ -376,17 +377,17 @@ foreach (['PHOTO', 'BIRTH', 'FORM'] as $t) {
   }
 
   function fill(srcField) {
-    var src = document.querySelector('[name="' + srcField + '"]');
-    var bn  = src ? src.value.trim() : '';
-    if (!bn) { say('আগে বাংলা নাম লিখুন।', true); return; }
-
     var pairs = srcField === '__ALL__'
       ? Object.keys(MAP)
       : [srcField];
 
+    // "সব অটো-পূরণ" বোতামের নিজস্ব ফিল্ড নেই — তাই প্রতিটি বাংলা
+    // ফিল্ড আলাদা করে দেখি, আর খালি থাকলে সেটিকে বাদ দিই।
     var jobs = pairs.map(function (k) {
       var b = document.querySelector('[name="' + k + '"]');
-      return call(b && b.value.trim() ? b.value.trim() : '').then(function (d) {
+      var bn = b ? b.value.trim() : '';
+      if (!bn) { return Promise.resolve({ k: k, skip: true, note: NOTE.skip }); }
+      return call(bn).then(function (d) {
         if (d.hit === 'none' || !d.en) { return { k: k, ok: false, note: NOTE.none }; }
         put(document.querySelector('[name="' + MAP[k][0] + '"]'), d.en);
         put(document.querySelector('[name="' + MAP[k][1] + '"]'), d.ar);
@@ -396,12 +397,19 @@ foreach (['PHOTO', 'BIRTH', 'FORM'] as $t) {
 
     say('যাচাই হচ্ছে…');
     Promise.all(jobs).then(function (rs) {
-      var ok = rs.filter(function (r) { return r.ok; }).length;
-      var bad = rs.length - ok;
+      var tried = rs.filter(function (r) { return !r.skip; });
+      var ok    = rs.filter(function (r) { return r.ok; }).length;
+      if (!tried.length) {
+        say('আগে অন্তত একটি বাংলা নাম লিখুন।', true);
+        return;
+      }
+      var bad = tried.length - ok;
+      // শুধু যেগুলো চেষ্টা করেছি, তার ধরনই দেখাই — খালি ফিল্ডের
+      // কারণ দেখিয়ে হিসাব নষ্ট করি না।
       var kinds = {};
-      rs.forEach(function (r) { kinds[r.note] = 1; });
+      tried.forEach(function (r) { kinds[r.note] = 1; });
       var tag = Object.keys(kinds).join(', ');
-      say(ok + '/' + rs.length + ' পূরণ হয়েছে' + (tag ? ' (' + tag + ')' : '')
+      say(ok + '/' + tried.length + ' পূরণ হয়েছে' + (tag ? ' (' + tag + ')' : '')
           + (bad ? ' · ' + bad + 'টি হাতে লিখুন' : ''), bad > 0);
     }).catch(function () {
       say('সার্ভারে সমস্যা — পরে আবার চেষ্টা করুন।', true);
