@@ -11,7 +11,6 @@ $user = require_admin_panel();
 
 $q       = trim((string)($_GET['q'] ?? ''));
 $class   = trim((string)($_GET['class'] ?? ''));
-$missing = ((string)($_GET['missing'] ?? '')) === '1';
 $per     = 50;
 $page    = max(1, (int)($_GET['page'] ?? 1));
 
@@ -35,7 +34,7 @@ if ($q !== '' && mb_strlen($q) <= 64) {
     $types .= str_repeat('s', 10);
     array_push($params, $like, $like, $like, $like, $like, $like, $like, $like, $like, $like);
 }
-// ডক-স্ট্যাটাস ফিল্টার (মোবাইলের ৩/৩ ধারণা)
+// --- ডক-স্ট্যাটাস ফিল্টার (মোবাইলের ৩/৩ ধারণা) ---
 $docStat = (string)($_GET['docs'] ?? '');
 if ($docStat === 'done') {
     $where[] = 'total_docs >= 3';
@@ -46,9 +45,34 @@ if ($docStat === 'done') {
 } elseif ($docStat === 'edited') {
     $where[] = 'is_edited = 1';
 }
-if ($missing) {
-    $where[] = 'total_docs < 3';
+
+// --- কোন তথ্য খালি (ড্যাশবোর্ডের "তথ্য-স্বাস্থ্য" লিংক) ---
+// ফিল্টার-বক্সের নাম → SQL শর্ত। কী-গুলো কঠোরভাবে এখানেই
+// সংজ্ঞায়িত, তাই ইউজার-ইনপুট কখনো কলাম-নামে প্রবেশ করতে পারে না।
+$MISSING = [
+    'class'   => ['ক্লাস',       "class_name = '' OR class_name IS NULL"],
+    'father'  => ['পিতার নাম',  "father_name = '' OR father_name IS NULL"],
+    'mother'  => ['মাতার নাম',  "mother_name = '' OR mother_name IS NULL"],
+    'mobile'  => ['মোবাইল',     "guardian_mobile = '' OR guardian_mobile IS NULL"],
+    'birth'   => ['জন্ম তারিখ',  "birth_date = '' OR birth_date IS NULL"],
+    'addr'    => ['ঠিকানা',      "address_vill = '' OR address_vill IS NULL"],
+    'en'      => ['ইংরেজি নাম', "stu_name_en = '' OR stu_name_en IS NULL"],
+    'ar'      => ['আরবি নাম',   "stu_name_ar = '' OR stu_name_ar IS NULL"],
+    'result'  => ['ফলাফল',      "avg_num_final = '' OR avg_num_final IS NULL"],
+    // ছবি/ডক-ঘাটতির লিংক
+    'photo'   => ['ছবি তোলা বাকি', 'is_captured = 0'],
+    'doc'     => ['ডক আংশিক/নেই', 'total_docs < 3'],
+];
+$missingKey = (string)($_GET['missing'] ?? '');
+$missingLbl = '';
+if ($missingKey !== '1' && isset($MISSING[$missingKey])) {
+    $where[]    = '(' . $MISSING[$missingKey][1] . ')';
+    $missingLbl = $MISSING[$missingKey][0];
+} elseif ($missingKey === '1') {
+    $where[]    = 'total_docs < 3';
+    $missingLbl = '৩ ডকের কম';
 }
+$missing = $missingLbl !== '';
 $w = implode(' AND ', $where);
 
 $stmt = db()->prepare("SELECT COUNT(*) AS c FROM students WHERE $w");
@@ -141,12 +165,21 @@ layout_header('ছাত্র-তালিকা', $user);
     <option value="none"<?= $docStat === 'none' ? ' selected' : '' ?>>কোনো ডক নেই</option>
     <option value="edited"<?= $docStat === 'edited' ? ' selected' : '' ?>>সম্পাদিত</option>
   </select>
-  <label><input type="checkbox" name="missing" value="1"<?= $missing ? ' checked' : '' ?>> শুধু বাকিরা (৩ ডকের কম)</label>
+  <select name="missing" onchange="this.form.submit()">
+    <option value="">সবাই</option>
+    <option value="1"<?= $missingKey === '1' ? ' selected' : '' ?>>৩ ডকের কম</option>
+    <?php foreach ($MISSING as $k => [$lbl, $cond]): ?>
+      <option value="<?= h($k) ?>"<?= $missingKey === $k ? ' selected' : '' ?>><?= h($lbl) ?> নেই</option>
+    <?php endforeach; ?>
+  </select>
   <button type="submit">খুঁজুন</button>
   <?php if ($q !== '' || $class !== '' || $docStat !== '' || $missing): ?>
     <a class="btn ghost" href="students.php">রিসেট</a>
   <?php endif; ?>
   <span class="muted" style="margin-left:auto">
+    <?php if ($missingLbl !== ''): ?>
+      <b><?= h($missingLbl) ?></b> নেই এমন <?= $total ?> জন ·
+    <?php endif; ?>
     মোট <?= $total ?> · পেজ <?= $page ?>/<?= $pages ?>
   </span>
 </form>
@@ -183,6 +216,8 @@ layout_header('ছাত্র-তালিকা', $user);
   <?php if ($page < $pages): ?>
     <a href="<?= h(page_link(['page' => (string)($page + 1)])) ?>">পরের →</a>
   <?php endif; ?>
-  <a class="btn ghost" href="report.php?class=<?= urlencode($class) ?>&amp;missing=<?= $missing ? '1' : '' ?>">CSV রিপোর্ট</a>
+  <a class="btn ghost" href="report.php?class=<?= urlencode($class) ?><?= $docStat !== ''
+      ? '&amp;docs=' . urlencode($docStat) : '' ?><?= $missingKey !== ''
+      ? '&amp;missing=' . urlencode($missingKey) : '' ?>">CSV রিপোর্ট →</a>
 </div>
 <?php layout_footer(); ?>

@@ -80,6 +80,22 @@ $dl = static fn($v) => (trim((string)$v) === '' ? '—' : h((string)$v));
   .rf-head { display: flex; justify-content: space-between; align-items: flex-start;
     border-bottom: 2px solid var(--teal-2); padding-bottom: 10px; margin-bottom: 14px; }
   .rf-head h1 { margin: 0; font-size: 20px; }
+  /* --- প্রতিষ্ঠান-ব্র্যান্ডিং (প্রিন্টেও থাকে) --- */
+  .rf-brand { display: flex; align-items: center; gap: 12px; }
+  .rf-logo { width: 58px; height: 58px; flex: 0 0 58px; border-radius: 12px;
+    display: flex; align-items: center; justify-content: center; font-size: 30px;
+    background: linear-gradient(140deg, #e0f2f1, #b2dfdb);
+    border: 1px solid #80cbc4; }
+  .rf-brand-t h1 { font-size: 19px; line-height: 1.25; }
+  .rf-brand-t .rf-sub { color: var(--teal-2); font-size: 13px; font-weight: 600; }
+  .rf-brand-t .rf-meta { color: var(--mut); font-size: 12px; margin-top: 2px; }
+  .rf-id { text-align: right; }
+  .rf-id .rf-no { font-size: 19px; font-weight: 700; }
+  .rf-id .rf-lbl { color: var(--mut); font-size: 12px; }
+  /* ছোট প্রিন্টে লোগো-টেক্সট ঠিক থাকে */
+  @media print {
+    .rf-logo { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  }
   .rf-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
     gap: 10px; margin-bottom: 14px; }
   .rf-box { border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; }
@@ -110,13 +126,22 @@ $dl = static fn($v) => (trim((string)$v) === '' ? '—' : h((string)$v));
 
 <div class="sheet">
   <div class="rf-head">
-    <div>
-      <h1>📋 শিক্ষার্থী রিপোর্ট ফরম</h1>
-      <div style="color:var(--mut);font-size:13px">তৈরি: <?= $e(date('Y-m-d H:i')) ?></div>
+    <div class="rf-brand">
+      <span class="rf-logo" aria-hidden="true">📸</span>
+      <div class="rf-brand-t">
+        <h1>শিক্ষার্থী রিপোর্ট ফরম</h1>
+        <div class="rf-sub">দাখিলা ক্যাম্পাস · ছাত্র তথ্য ও ডকুমেন্ট</div>
+        <div class="rf-meta">
+          <?= $e($s['class_name'] !== '' ? (string)$s['class_name'] : 'ক্লাস উল্লেখ নেই') ?>
+          <?= trim((string)$s['marhala']) !== '' ? ' · ' . $e((string)$s['marhala']) : '' ?>
+        </div>
+      </div>
     </div>
-    <div style="text-align:right">
-      <div style="font-size:19px;font-weight:700">দাখিলা: <?= $e($dakhila) ?></div>
-      <div class="badge b-<?= $docCount >= 3 ? 'ok' : 'wait' ?>">ডক <?= $docCount ?>/3</div>
+    <div class="rf-id">
+      <div class="rf-lbl">দাখিলা নম্বর</div>
+      <div class="rf-no"><?= $e($dakhila) ?></div>
+      <span class="badge b-<?= $docCount >= 3 ? 'ok' : 'wait' ?>">ডক <?= $docCount ?>/3</span>
+      <div class="rf-lbl" style="margin-top:4px">তৈরি: <?= $e(date('Y-m-d')) ?></div>
     </div>
   </div>
 

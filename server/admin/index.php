@@ -142,20 +142,20 @@ layout_header('ড্যাশবোর্ড', $user);
     <span class="ks"><?= h(pct((int)$tot['captured'], $totalStudents)) ?> সম্পন্ন</span>
     <span class="kbar"><i style="width:<?= $totalStudents > 0 ? (int)round((int)$tot['captured'] * 100 / $totalStudents) : 0 ?>%"></i></span>
   </a>
-  <a class="kpi" href="students.php?doc=none">
+  <a class="kpi" href="students.php?docs=none">
     <span class="ki">📄</span>
     <span class="kv"><?= max(0, $totalStudents - (int)$tot['captured']) ?></span>
     <span class="kk">ছবি বাকি</span>
     <span class="ks">এখনই তুলতে পারেন</span>
   </a>
-  <a class="kpi" href="report.php?doc=complete">
+  <a class="kpi" href="report.php?docs=done">
     <span class="ki">✅</span>
     <span class="kv"><?= (int)$tot['complete'] ?></span>
     <span class="kk">সম্পূর্ণ (৩/৩ ডক)</span>
     <span class="ks"><?= h(pct((int)$tot['complete'], $totalStudents)) ?></span>
     <span class="kbar"><i style="width:<?= $totalStudents > 0 ? (int)round((int)$tot['complete'] * 100 / $totalStudents) : 0 ?>%"></i></span>
   </a>
-  <a class="kpi" href="report.php?doc=none">
+  <a class="kpi" href="report.php?docs=none">
     <span class="ki">🗂️</span>
     <span class="kv"><?= $docsTotal ?></span>
     <span class="kk">সার্ভারে ডকুমেন্ট</span>
@@ -174,10 +174,10 @@ layout_header('ড্যাশবোর্ড', $user);
 <div class="quick">
   <span class="ql">দ্রুত কাজ</span>
   <a href="students.php?missing=photo">📷 ছবি বাকিরা</a>
-  <a href="report.php?doc=partial">⚠️ আংশিক ডক</a>
-  <a href="report.php?doc=none">❌ কোনো ডক নেই</a>
+  <a href="report.php?docs=partial">⚠️ আংশিক ডক</a>
+  <a href="report.php?docs=none">❌ কোনো ডক নেই</a>
   <a href="report.php&amp;format=csv">⬇️ সব ডাটা CSV</a>
-  <a href="students.php?edited=1">✏️ সম্পাদিত ছাত্র</a>
+  <a href="students.php?docs=edited">✏️ সম্পাদিত ছাত্র</a>
   <a href="sync_log.php">🔄 সিঙ্ক লগ</a>
 </div>
 
