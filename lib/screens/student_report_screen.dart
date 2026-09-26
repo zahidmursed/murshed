@@ -15,6 +15,8 @@ import '../utils/report_pdf.dart';
 import 'case_notes_screen.dart';
 import 'student_edit_screen.dart';
 
+import '../widgets/whatsapp_notice_dialog.dart';
+
 /// ছাত্র-প্রতি "রিপোর্ট ফরম" ভিউ — লোড করা সব ডেটা এক নজরে:
 /// শিক্ষার্থীর তথ্য + ডকুমেন্ট স্ট্যাটাস + অভিভাবক যোগাযোগ (কল/হোয়াটসঅ্যাপ)
 /// + স্বাক্ষর ঘর। টেক্সট আকারে শেয়ারও করা যায় (WhatsApp/SMS)।
@@ -332,19 +334,11 @@ class StudentReportScreen extends StatelessWidget {
                     ),
                     IconButton(
                       visualDensity: VisualDensity.compact,
-                      tooltip: 'হোয়াটসঅ্যাপ (কল/মেসেজ)',
+                      tooltip: 'হোয়াটসঅ্যাপ নোটিশ / চ্যাট',
                       icon: const Icon(Icons.chat, color: Colors.green),
-                      onPressed: () async {
-                        final intl = ContactHelper.normalizeBdMobile(mobile);
-                        final ok = intl == null
-                            ? false
-                            : await ContactHelper.openWhatsAppChat(intl);
-                        if (context.mounted && !ok) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(
-                                content: Text('হোয়াটসঅ্যাপ খোলা যায়নি')),
-                          );
-                        }
+                      onPressed: () {
+                        WhatsAppNoticeDialog.show(context, s,
+                            overrideMobile: mobile);
                       },
                     ),
                   ],

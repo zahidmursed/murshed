@@ -45,12 +45,15 @@ class ContactHelper {
     }
   }
 
-  /// হোয়াটসঅ্যাপ চ্যাট খোলে (আন্তর্জাতিক নম্বর সহ)। false = খোলা যায়নি।
-  static Future<bool> openWhatsAppChat(String intlNumber) async {
+  /// হোয়াটসঅ্যাপ চ্যাট খোলে (আন্তর্জাতিক নম্বর সহ ও ঐচ্ছিক প্রি-ফিল টেক্সট)। false = খোলা যায়নি।
+  static Future<bool> openWhatsAppChat(String intlNumber, {String? text}) async {
     try {
+      final uri = (text != null && text.trim().isNotEmpty)
+          ? 'https://wa.me/$intlNumber?text=${Uri.encodeComponent(text.trim())}'
+          : 'https://wa.me/$intlNumber';
       await AndroidIntent(
         action: 'android.intent.action.VIEW',
-        data: 'https://wa.me/$intlNumber',
+        data: uri,
       ).launch();
       return true;
     } catch (e) {

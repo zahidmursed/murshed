@@ -17,6 +17,8 @@ import 'settings_screen.dart';
 import 'student_edit_screen.dart';
 import 'student_report_screen.dart';
 import 'sync_screen.dart';
+import '../widgets/whatsapp_notice_dialog.dart';
+
 
 enum _AppBarAction { autoFillNames, batchScan, gallery, export, settings }
 
@@ -367,12 +369,10 @@ class _ListScreenState extends State<ListScreen> {
                             _contactIcon(
                                 context,
                                 Icons.chat,
-                                'হোয়াটসঅ্যাপ (কল/মেসেজ)',
-                                () async {
-                                  final intl = ContactHelper.normalizeBdMobile(
-                                      s.guardianMobile.trim());
-                                  if (intl == null) return false;
-                                  return ContactHelper.openWhatsAppChat(intl);
+                                'হোয়াটসঅ্যাপ নোটিশ / চ্যাট',
+                                () {
+                                  WhatsAppNoticeDialog.show(context, s);
+                                  return Future.value(true);
                                 }),
                           ]),
                         ],
@@ -557,6 +557,17 @@ class _ListScreenState extends State<ListScreen> {
                 _confirmDeletePhoto(context, provider, s);
               },
             ),
+            if (s.guardianMobile.trim().isNotEmpty)
+              ListTile(
+                leading: const Icon(Icons.mark_chat_unread, color: Colors.green),
+                title: const Text('হোয়াটসঅ্যাপ নোটিশ পাঠান'),
+                subtitle: Text(s.guardianMobile.trim()),
+                onTap: () {
+                  Navigator.pop(sheet);
+                  WhatsAppNoticeDialog.show(context, s);
+                },
+              ),
+
           ],
         ),
       ),
