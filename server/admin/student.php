@@ -21,6 +21,63 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
     $action = (string)($_POST['action'] ?? '');
     $docId  = (int)($_POST['doc_id'] ?? 0);
 
+    // ---- ছাত্রের তথ্য সম্পাদনা (মোবাইলের ফরমের মতো সব ফিল্ড) ----
+    if ($action === 'save_student') {
+        $F = student_editable_fields();
+        // পোস্টে না-থাকা ফিল্ড যেন ভুলে ডেটা মুছে না যায়: শুধু পাওয়া
+        // ফিল্ডগুলোই আপডেট করি (partial update)। অ্যাপের ফর্ম সব পাঠায়,
+        // তবু কোনো কারণে কম এলেও পুরনো মান অক্ষত থাকবে।
+        $sets = [];
+        $types = '';
+        $vals  = [];
+        foreach ($F as $col => $max) {
+            if (!array_key_exists($col, $_POST)) {
+                continue;   // পাঠানো হয়নি — অপরিবর্তিত রাখি
+            }
+            $val = trim((string)$_POST[$col]);
+            if (mb_strlen($val) > $max) {
+                $val = mb_substr($val, 0, $max);
+            }
+            $sets[] = "$col = ?";
+            $types .= 's';
+            $vals[] = $val;
+        }
+        if (!$sets) {
+            flash('কোনো নতুন মান পাওয়া যায়নি।', 'err');
+            redirect('student.php?dakhila=' . urlencode($dakhila));
+        }
+        $up = db()->prepare(
+            'UPDATE students SET ' . implode(', ', $sets) . ' WHERE dakhila = ?');
+        $types .= 's';
+        $vals[]  = $dakhila;
+        $up->bind_param($types, ...$vals);
+        $up->execute();
+
+        // ফোনে পাঠানোর জন্য: মালিক-সম্পাদিত হিসেবে চিহ্নিত করি, যাতে
+        // push_students.php এই সার্ভার-মানকে কখনো ফোনের ডেটা দিয়ে মুছে না দেয়।
+        $mk = db()->prepare('UPDATE students SET is_edited = 1 WHERE dakhila = ?');
+        $mk->bind_param('s', $dakhila);
+        $mk->execute();
+
+        flash(count($sets) . 'টি তথ্য সংরক্ষিত হলো ✓ '
+            . '(ফোনে সিঙ্কের সময় নতুন মান নেমে যাবে)');
+        redirect('student.php?dakhila=' . urlencode($dakhila));
+    }
+
+    // ---- ছাত্রকে মুছে ফেলা / ফিরিয়ে আনা (নরম মুছা) ----
+    if ($action === 'delete_student' || $action === 'restore_student') {
+        $del = $action === 'delete_student';
+        $st = $del
+            ? db()->prepare('UPDATE students SET deleted_at = NOW() WHERE dakhila = ?')
+            : db()->prepare('UPDATE students SET deleted_at = NULL WHERE dakhila = ?');
+        $st->bind_param('s', $dakhila);
+        $st->execute();
+        flash($del
+            ? 'ছাত্র নিষ্ক্রিয় করা হলো (তথ্য ডিস্কে আছে; ফিরিয়ে আনা যাবে)'
+            : 'ছাত্র ফিরিয়ে আনা হলো');
+        redirect('student.php?dakhila=' . urlencode($dakhila));
+    }
+
     $chk = db()->prepare('SELECT id FROM documents WHERE id = ? AND dakhila = ? LIMIT 1');
     $chk->bind_param('is', $docId, $dakhila);
     $chk->execute();
@@ -98,22 +155,188 @@ $st->execute();
 $noteCount = (int)($st->get_result()->fetch_assoc()['c'] ?? 0);
 
 layout_header('ছাত্র: ' . $dakhila, $user);
+$isDeletedStudent = $s['deleted_at'] !== null;
+$docCount = 0;
+foreach (['PHOTO', 'BIRTH', 'FORM'] as $t) {
+    if (isset($docs[$t]) && $docs[$t]['deleted_at'] === null) {
+        $docCount++;
+    }
+}
 ?>
-<dl class="kv">
-  <dt>দাখিলা</dt><dd><b><?= h($dakhila) ?></b></dd>
-  <dt>নাম</dt><dd><?= h((string)$s['stu_name']) ?> <?= ((int)$s['is_edited'] === 1) ? '<span class="badge b-mut">ফোনে সম্পাদিত</span>' : '' ?></dd>
-  <dt>ক্লাস / ফরিক</dt><dd><?= h((string)$s['class_name']) ?> · <?= h((string)$s['forik_no']) ?>
-      <?= $s['class_level'] !== null && $s['class_level'] !== '' ? ' (লেভেল ' . h((string)$s['class_level']) . ')' : '' ?></dd>
-  <dt>পিতা / মাতা</dt><dd><?= h((string)$s['father_name']) ?> / <?= h((string)$s['mother_name']) ?></dd>
-  <dt>অভিভাবকের মোবাইল</dt><dd><?= h((string)$s['guardian_mobile']) ?></dd>
-  <dt>জন্ম তারিখ / সনদ</dt><dd><?= h((string)$s['birth_date']) ?> · <?= h((string)$s['birth_certificate_no']) ?></dd>
-  <dt>ঠিকানা</dt><dd><?= h(trim((string)$s['address_vill'] . ' ' . (string)$s['address_po'] . ' ' . (string)$s['address_ps'] . ' ' . (string)$s['address_dist'])) ?></dd>
-  <dt>ডক-অবস্থা</dt><dd>
-    <?= ((int)$s['is_captured'] === 1) ? '<span class="badge b-ok">ছবি আছে</span>' : '<span class="badge b-no">ছবি নেই</span>' ?>
-    · মোট <?= (int)$s['total_docs'] ?>/3 স্লট
-    <?= $noteCount > 0 ? ' · কেস-নোট: ' . $noteCount : '' ?>
-  </dd>
-</dl>
+<?php if ($isDeletedStudent): ?>
+  <div class="flash err">এই ছাত্র নিষ্ক্রিয় (deleted) — ডকুমেন্ট ও তথ্য অক্ষত আছে।
+    <form method="post" style="display:inline"><?= csrf_field() ?>
+      <input type="hidden" name="action" value="restore_student">
+      <button class="tiny" type="submit">ফিরিয়ে আনুন</button></form></div>
+<?php endif; ?>
+
+<div class="cardbar">
+  <span class="badge b-<?= $docCount >= 3 ? 'ok' : 'wait' ?>">ডক <?= $docCount ?>/3</span>
+  <?= ((int)$s['is_edited'] === 1) ? '<span class="badge b-mut">ফোনে সম্পাদিত</span>' : '' ?>
+  <a class="btn ghost" href="report_form.php?dakhila=<?= urlencode($dakhila) ?>"
+     target="_blank" rel="noopener">🖨 রিপোর্ট ফরম (প্রিন্ট)</a>
+  <a class="btn ghost" href="#edit">✎ তথ্য সম্পাদনা</a>
+  <?php if (!$isDeletedStudent): ?>
+  <form method="post" style="display:inline"><?= csrf_field() ?>
+    <input type="hidden" name="action" value="delete_student">
+    <button class="tiny danger" type="submit"
+      onclick="return confirm('ছাত্রকে নিষ্ক্রিয় করবেন? তথ্য ডিস্কে থাকবে — পরে ফিরিয়ে আনা যাবে।')">নিষ্ক্রিয় করুন</button>
+  </form>
+  <?php endif; ?>
+</div>
+
+<h2>ছাত্রের তথ্য (মোবাইলের রিপোর্ট ফরমের মতো)</h2>
+<div class="cards">
+  <div class="card">
+    <div class="k">👤 পরিচয়</div>
+    <dl class="kv">
+      <dt>দাখিলা</dt><dd><b><?= h($dakhila) ?></b></dd>
+      <dt>নাম (বাংলা)</dt><dd><?= dv($s['stu_name']) ?></dd>
+      <dt>নাম (English)</dt><dd><?= dv($s['stu_name_en']) ?></dd>
+      <dt>নাম (عربي)</dt><dd><?= dv($s['stu_name_ar']) ?></dd>
+      <dt>ক্লাস</dt><dd><?= dv($s['class_name']) ?></dd>
+      <dt>লেভেল</dt><dd><?= dv($s['class_level']) ?></dd>
+      <dt>ফরিক</dt><dd><?= dv($s['forik_no']) ?></dd>
+    </dl>
+  </div>
+  <div class="card">
+    <div class="k">👨‍👩‍👧 পরিবার</div>
+    <dl class="kv">
+      <dt>পিতা</dt><dd><?= dv($s['father_name']) ?></dd>
+      <dt>পিতা (English)</dt><dd><?= dv($s['father_name_en']) ?></dd>
+      <dt>পিতা (عربي)</dt><dd><?= dv($s['father_name_ar']) ?></dd>
+      <dt>মাতা</dt><dd><?= dv($s['mother_name']) ?></dd>
+      <dt>মাতা (English)</dt><dd><?= dv($s['mother_name_en']) ?></dd>
+      <dt>মাতা (عربي)</dt><dd><?= dv($s['mother_name_ar']) ?></dd>
+      <dt>অভিভাবক</dt><dd><?= dv($s['guardian_mobile']) ?></dd>
+    </dl>
+  </div>
+  <div class="card">
+    <div class="k">🎂 জন্ম ও পরীক্ষা</div>
+    <dl class="kv">
+      <dt>জন্ম তারিখ</dt><dd><?= dv($s['birth_date']) ?></dd>
+      <dt>জন্মসনদ নং</dt><dd><?= dv($s['birth_certificate_no']) ?></dd>
+      <dt>দাখিলা বছর</dt><dd><?= dv($s['dakhila_year']) ?></dd>
+      <dt>মারহালা</dt><dd><?= dv($s['marhala']) ?></dd>
+      <dt>পরীক্ষার বছর</dt><dd><?= dv($s['exam_year']) ?></dd>
+    </dl>
+  </div>
+  <div class="card">
+    <div class="k">📊 নম্বর</div>
+    <dl class="kv">
+      <dt>মাসিক</dt><dd><?= dv($s['avg_num_month']) ?></dd>
+      <dt>প্রথম সাময়িক</dt><dd><?= dv($s['avg_num_1st']) ?></dd>
+      <dt>দ্বিতীয় সাময়িক</dt><dd><?= dv($s['avg_num_2nd']) ?></dd>
+      <dt>বার্ষিক</dt><dd><?= dv($s['avg_num_final']) ?></dd>
+    </dl>
+  </div>
+  <div class="card">
+    <div class="k">🏠 ঠিকানা</div>
+    <dl class="kv">
+      <dt>গ্রাম</dt><dd><?= dv($s['address_vill']) ?></dd>
+      <dt>পোস্ট</dt><dd><?= dv($s['address_po']) ?></dd>
+      <dt>থানা</dt><dd><?= dv($s['address_ps']) ?></dd>
+      <dt>জেলা</dt><dd><?= dv($s['address_dist']) ?></dd>
+    </dl>
+  </div>
+</div>
+
+<h2 id="edit">✎ তথ্য সম্পাদনা (মোবাইলের এডিট স্ক্রিনের মতো)</h2>
+<form method="post" class="editgrid">
+  <?= csrf_field() ?>
+  <input type="hidden" name="action" value="save_student">
+  <?php
+  $labels = [
+      'stu_name' => 'নাম (বাংলা) *', 'stu_name_en' => 'নাম (English)', 'stu_name_ar' => 'নাম (عربي)',
+      'class_name' => 'ক্লাস', 'class_level' => 'লেভেল', 'forik_no' => 'ফরিক নং',
+      'father_name' => 'পিতার নাম', 'father_name_en' => 'পিতা (English)', 'father_name_ar' => 'পিতা (عربي)',
+      'mother_name' => 'মাতার নাম', 'mother_name_en' => 'মাতা (English)', 'mother_name_ar' => 'মাতা (عربي)',
+      'guardian_mobile' => 'অভিভাবকের মোবাইল',
+      'birth_date' => 'জন্ম তারিখ', 'birth_certificate_no' => 'জন্মসনদ নং',
+      'dakhila_year' => 'দাখিলা বছর', 'marhala' => 'মারহালা', 'exam_year' => 'পরীক্ষার বছর',
+      'avg_num_month' => 'মাসিক নম্বর', 'avg_num_1st' => 'প্রথম সাময়িক',
+      'avg_num_2nd' => 'দ্বিতীয় সাময়িক', 'avg_num_final' => 'বার্ষিক',
+      'address_vill' => 'গ্রাম', 'address_po' => 'পোস্ট অফিস',
+      'address_ps' => 'থানা', 'address_dist' => 'জেলা',
+  ];
+  $groups = [
+      'পরিচয়'   => ['stu_name', 'stu_name_en', 'stu_name_ar', 'class_name', 'class_level', 'forik_no'],
+      'পরিবার'  => ['father_name', 'father_name_en', 'father_name_ar', 'mother_name',
+                  'mother_name_en', 'mother_name_ar', 'guardian_mobile'],
+      'জন্ম ও পরীক্ষা' => ['birth_date', 'birth_certificate_no', 'dakhila_year', 'marhala', 'exam_year'],
+      'নম্বর'   => ['avg_num_month', 'avg_num_1st', 'avg_num_2nd', 'avg_num_final'],
+      'ঠিকানা'   => ['address_vill', 'address_po', 'address_ps', 'address_dist'],
+  ];
+  foreach ($groups as $gname => $cols): ?>
+    <fieldset>
+      <legend><?= h($gname) ?></legend>
+      <?php foreach ($cols as $col): ?>
+        <label><?= h($labels[$col] ?? $col) ?>
+          <input type="text" name="<?= h($col) ?>" maxlength="190"
+                 value="<?= h((string)($s[$col] ?? '')) ?>"></label>
+      <?php endforeach; ?>
+    </fieldset>
+  <?php endforeach; ?>
+  <p class="hint">* বাংলা নাম খালি রাখলে ছাত্র চেনা যাবে না। সংরক্ষণের পর ফোনে
+    সিঙ্ক করলে নতুন মান নেমে যাবে — ফোনের সিঙ্ক-করা ডেটা মুছে যাবে না।</p>
+  <button type="submit">সংরক্ষণ করুন ✓</button>
+</form>
+
+<h2>ছাত্রের তথ্য (মোবাইলের রিপোর্ট ফরমের মতো — সব ফিল্ড)</h2>
+<div class="cards">
+  <div class="card">
+    <div class="k">👤 পরিচয়</div>
+    <dl class="kv">
+      <dt>দাখিলা</dt><dd><b><?= h($dakhila) ?></b></dd>
+      <dt>নাম (বাংলা)</dt><dd><?= h((string)$s['stu_name']) ?></dd>
+      <dt>নাম (English)</dt><dd><?= dv($s['stu_name_en']) ?></dd>
+      <dt>নাম (عربي)</dt><dd><?= dv($s['stu_name_ar']) ?></dd>
+      <dt>ক্লাস</dt><dd><?= h((string)$s['class_name']) ?></dd>
+      <dt>লেভেল</dt><dd><?= dv($s['class_level']) ?></dd>
+      <dt>ফরিক</dt><dd><?= h((string)$s['forik_no']) ?></dd>
+    </dl>
+  </div>
+  <div class="card">
+    <div class="k">👨‍👩‍👧 পরিবার</div>
+    <dl class="kv">
+      <dt>পিতা</dt><dd><?= h((string)$s['father_name']) ?></dd>
+      <dt>পিতা (English)</dt><dd><?= dv($s['father_name_en']) ?></dd>
+      <dt>পিতা (عربي)</dt><dd><?= dv($s['father_name_ar']) ?></dd>
+      <dt>মাতা</dt><dd><?= dv($s['mother_name']) ?></dd>
+      <dt>মাতা (English)</dt><dd><?= dv($s['mother_name_en']) ?></dd>
+      <dt>মাতা (عربي)</dt><dd><?= dv($s['mother_name_ar']) ?></dd>
+      <dt>অভিভাবক</dt><dd><?= h((string)$s['guardian_mobile']) ?></dd>
+    </dl>
+  </div>
+  <div class="card">
+    <div class="k">🎂 জন্ম ও পরীক্ষা</div>
+    <dl class="kv">
+      <dt>জন্ম তারিখ</dt><dd><?= dv($s['birth_date']) ?></dd>
+      <dt>জন্মসনদ নং</dt><dd><?= dv($s['birth_certificate_no']) ?></dd>
+      <dt>দাখিলা বছর</dt><dd><?= dv($s['dakhila_year']) ?></dd>
+      <dt>মারহালা</dt><dd><?= dv($s['marhala']) ?></dd>
+      <dt>পরীক্ষার বছর</dt><dd><?= dv($s['exam_year']) ?></dd>
+    </dl>
+  </div>
+  <div class="card">
+    <div class="k">📊 নম্বর</div>
+    <dl class="kv">
+      <dt>মাসিক</dt><dd><?= dv($s['avg_num_month']) ?></dd>
+      <dt>প্রথম সাময়িক</dt><dd><?= dv($s['avg_num_1st']) ?></dd>
+      <dt>দ্বিতীয় সাময়িক</dt><dd><?= dv($s['avg_num_2nd']) ?></dd>
+      <dt>বার্ষিক</dt><dd><?= dv($s['avg_num_final']) ?></dd>
+    </dl>
+  </div>
+  <div class="card">
+    <div class="k">🏠 ঠিকানা</div>
+    <dl class="kv">
+      <dt>গ্রাম</dt><dd><?= dv($s['address_vill']) ?></dd>
+      <dt>পোস্ট</dt><dd><?= dv($s['address_po']) ?></dd>
+      <dt>থানা</dt><dd><?= dv($s['address_ps']) ?></dd>
+      <dt>জেলা</dt><dd><?= dv($s['address_dist']) ?></dd>
+    </dl>
+  </div>
+</div>
 
 <h2>ডকুমেন্ট স্লট</h2>
 <div class="docs">

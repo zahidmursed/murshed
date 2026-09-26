@@ -172,6 +172,54 @@ function pct(int $part, int $total): string
     return $total > 0 ? round($part * 100 / $total, 1) . '%' : '—';
 }
 
+// ---------------------------------------------------------- ছাত্রের ফিল্ড ----
+/**
+ * ওয়েব-অ্যাডমিন থেকে সম্পাদনা-যোগ্য ছাত্রের ফিল্ড → [কলাম => সর্বোচ্চ দৈর্ঘ্য]।
+ *
+ * একটাই তালিকা ব্যবহার করি ফর্ম রেন্ডার ও POST সেভ — তাই যোগ/বাদ দেওয়া
+ * এক জায়গা। মোবাইলের `student_edit_screen.dart`-এর হেডার-ফিল্ডের সাথে মিলিয়ে।
+ *
+ * নিরাপত্তা: কলাম-নাম ডাটাবেস থেকে আসা allow-list, কখনো ইউজার ইনপুট নয়।
+ */
+function student_editable_fields(): array
+{
+    return [
+        'stu_name'          => 190,
+        'stu_name_en'       => 190,
+        'stu_name_ar'       => 190,
+        'father_name'       => 190,
+        'father_name_en'    => 190,
+        'father_name_ar'    => 190,
+        'mother_name'       => 190,
+        'mother_name_en'    => 190,
+        'mother_name_ar'    => 190,
+        'class_name'        => 190,
+        'class_level'       => 64,
+        'forik_no'          => 32,
+        'dakhila_year'      => 16,
+        'marhala'           => 190,
+        'exam_year'         => 16,
+        'birth_date'        => 32,
+        'birth_certificate_no' => 64,
+        'guardian_mobile'   => 32,
+        'address_vill'      => 190,
+        'address_po'        => 190,
+        'address_ps'        => 190,
+        'address_dist'      => 190,
+        'avg_num_month'     => 32,
+        'avg_num_1st'       => 32,
+        'avg_num_2nd'       => 32,
+        'avg_num_final'     => 32,
+    ];
+}
+
+/** ফাঁকা মান ড্যাশ দেখায় (মোবাইলের `_d()`-এর সমান)। */
+function dv($v): string
+{
+    $s = trim((string)$v);
+    return $s === '' ? '—' : h($s);
+}
+
 // ------------------------------------------------------------ throttle ------
 /** IP+ইমেইল ভিত্তিক ভুল-লগইনের হিসাব (schema বদল ছাড়াই, temp-এ ফাইল)। */
 function throttle_file(string $bucket): string

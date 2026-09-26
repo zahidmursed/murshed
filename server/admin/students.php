@@ -23,13 +23,28 @@ if ($class !== '') {
     $params[] = $class;
     $types .= 's';
 }
-if ($q !== '') {
-    $where[] = '(dakhila LIKE ? OR stu_name LIKE ? OR father_name LIKE ?)';
-    $like = '%' . $q . '%';
-    $params[] = $like;
-    $params[] = $like;
-    $params[] = $like;
-    $types .= 'sss';
+// সার্চ — মোবাইলের ছাত্র-তালিকার মতো বহু-ফিল্ডে খোঁজে
+// (দাখিলা/নাম/ইংরেজি/আরবি/ফরিক/মোবাইল/পিতা/মাতা/ঠিকানা)
+if ($q !== '' && mb_strlen($q) <= 64) {
+    $where[] = '(dakhila LIKE ? OR stu_name LIKE ? OR stu_name_en LIKE ?'
+             . ' OR stu_name_ar LIKE ? OR forik_no LIKE ? OR guardian_mobile LIKE ?'
+             . ' OR father_name LIKE ? OR mother_name LIKE ?'
+             . ' OR address_vill LIKE ? OR address_dist LIKE ?)';
+    // LIKE-এর % ও _ ইউজারই ইনপুট — ইজিন্সেপ হিসেবে ধরা যাবে না
+    $like = '%' . str_replace(['%', '_'], ['\%', '\_'], $q) . '%';
+    $types .= str_repeat('s', 10);
+    array_push($params, $like, $like, $like, $like, $like, $like, $like, $like, $like, $like);
+}
+// ডক-স্ট্যাটাস ফিল্টার (মোবাইলের ৩/৩ ধারণা)
+$docStat = (string)($_GET['docs'] ?? '');
+if ($docStat === 'done') {
+    $where[] = 'total_docs >= 3';
+} elseif ($docStat === 'partial') {
+    $where[] = '(total_docs > 0 AND total_docs < 3)';
+} elseif ($docStat === 'none') {
+    $where[] = 'total_docs = 0';
+} elseif ($docStat === 'edited') {
+    $where[] = 'is_edited = 1';
 }
 if ($missing) {
     $where[] = 'total_docs < 3';
@@ -84,6 +99,7 @@ function page_link(array $over): string
     $base = [
         'q' => (string)($_GET['q'] ?? ''),
         'class' => (string)($_GET['class'] ?? ''),
+        'docs' => (string)($_GET['docs'] ?? ''),
         'missing' => (string)($_GET['missing'] ?? ''),
         'page' => (string)($_GET['page'] ?? '1'),
     ];
@@ -110,16 +126,24 @@ function doc_badge(array $docMap, string $dakhila, string $type): string
 layout_header('ছাত্র-তালিকা', $user);
 ?>
 <form class="filters" method="get">
-  <input type="text" name="q" value="<?= h($q) ?>" placeholder="দাখিলা / নাম / পিতার নাম" style="min-width:230px">
+  <input type="text" name="q" value="<?= h($q) ?>"
+         placeholder="🔍 দাখিলা/নাম/ফরিক/মোবাইল/ঠিকানা…" style="min-width:250px">
   <select name="class">
     <option value="">সব ক্লাস</option>
     <?php foreach ($classes as $c): $cn = (string)$c['class_name']; ?>
       <option value="<?= h($cn) ?>"<?= $cn === $class ? ' selected' : '' ?>><?= h($cn) ?></option>
     <?php endforeach; ?>
   </select>
+  <select name="docs">
+    <option value="">সব ডক-স্ট্যাটাস</option>
+    <option value="done"<?= $docStat === 'done' ? ' selected' : '' ?>>৩/৩ সম্পূর্ণ</option>
+    <option value="partial"<?= $docStat === 'partial' ? ' selected' : '' ?>>আংশিক (১-২)</option>
+    <option value="none"<?= $docStat === 'none' ? ' selected' : '' ?>>কোনো ডক নেই</option>
+    <option value="edited"<?= $docStat === 'edited' ? ' selected' : '' ?>>সম্পাদিত</option>
+  </select>
   <label><input type="checkbox" name="missing" value="1"<?= $missing ? ' checked' : '' ?>> শুধু বাকিরা (৩ ডকের কম)</label>
   <button type="submit">খুঁজুন</button>
-  <?php if ($q !== '' || $class !== '' || $missing): ?>
+  <?php if ($q !== '' || $class !== '' || $docStat !== '' || $missing): ?>
     <a class="btn ghost" href="students.php">রিসেট</a>
   <?php endif; ?>
   <span class="muted" style="margin-left:auto">

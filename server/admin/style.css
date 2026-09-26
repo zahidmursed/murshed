@@ -63,6 +63,22 @@ button.tiny { padding: 3px 9px; font-size: 13px; }
 dl.kv { display: grid; grid-template-columns: 150px 1fr; gap: 4px 10px; margin: 0 0 14px; }
 dl.kv dt { color: var(--mut); }
 dl.kv dd { margin: 0; }
+
+/* ছাত্র-পাতার অ্যাকশন বার ও সম্পাদনা-ফর্ম (মোবাইলের মতো কার্ড-ভিত্তিক) */
+.cardbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+  background: var(--card); border: 1px solid var(--line); border-radius: 10px;
+  padding: 10px 12px; margin-bottom: 14px; }
+.editgrid fieldset { border: 1px solid var(--line); border-radius: 10px;
+  background: var(--card); padding: 10px 12px 12px; margin: 0 0 12px; }
+.editgrid legend { padding: 0 6px; font-weight: 700; color: var(--teal-2); }
+.editgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: 0 14px; }
+.editgrid label { display: block; margin: 0 0 8px; font-size: 13px; color: #33463f; }
+.editgrid input { width: 100%; margin-top: 2px; }
+.editgrid .hint, .editgrid > button { grid-column: 1 / -1; }
+.editgrid .hint { color: var(--mut); font-size: 13px; margin: 4px 0 10px; }
+.cards .card dl.kv { grid-template-columns: 120px 1fr; margin-bottom: 0; }
+.cards .card .k { font-size: 15px; font-weight: 700; margin-bottom: 8px; color: var(--ink); }
 .muted { color: var(--mut); }
 .foot { max-width: 1180px; margin: 0 auto; padding: 14px 16px 30px; color: var(--mut); font-size: 13px; }
 .login-wrap { max-width: 380px; margin: 60px auto; background: var(--card); border: 1px solid var(--line);
