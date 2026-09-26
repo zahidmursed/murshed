@@ -141,132 +141,15 @@ class _StudentEditScreenState extends State<StudentEditScreen> {
     if (picked != null && mounted) _class.text = picked;
   }
 
-  // --- অটো-ফিল: বাংলা নাম থেকে ইংরেজি/আরবী (NameTransliterator) ---
+  // --- অটো-ফিল সহায়ক কোড বাদ দেওয়া হয়েছে ---
+  // ইংরেজি/আরবী নাম এখন হাতে বা ওয়েব-অ্যাডমিনের "অটো-পূরণ"
+  // বোতাম থেকে লেখা হয়। সেই কারণে এই স্ক্রিনে আর ✨ বোতাম
+  // থাকে না — কোডও অপ্রয়োজনীয় না রাখতে মুছে ফেলা হয়েছে।
+  // (NameTransliterator ও নাম-ক্যাশ সেভ-পথে ব্যবহৃত, তাই সেগুলো আছে।)
 
-  /// ইংরেজি নাম-ঘরের পাশে ✨ বাটন — ট্যাপে ওই ব্যক্তির ইংরেজি+আরবী দুটোই ভরে।
-  Widget _autoSuffix(String who) {
-    return IconButton(
-      visualDensity: VisualDensity.compact,
-      tooltip: 'বাংলা থেকে অটো-পূরণ',
-      icon: const Icon(Icons.auto_awesome, size: 18, color: Colors.teal),
-      onPressed: () => _autoFill(who),
-    );
-  }
-
-  Future<void> _autoFill(String who) async {
-    final messenger = ScaffoldMessenger.of(context);
-    final (String bn, TextEditingController en, TextEditingController ar,
-            String label) =
-        switch (who) {
-      'stu' => (
-          widget.student.stuName,
-          _stuEn,
-          _stuAr,
-          'ছাত্র',
-        ),
-      'father' => (
-          widget.student.fatherName,
-          _fatherEn,
-          _fatherAr,
-          'পিতা',
-        ),
-      _ => (
-          widget.student.motherName,
-          _motherEn,
-          _motherAr,
-          'মাতা',
-        ),
-    };
-    if (bn.trim().isEmpty) {
-      messenger.showSnackBar(
-          SnackBar(content: Text('$label: বাংলা নাম আগে লিখুন')));
-      return;
-    }
-    // স্তর ১: নাম-ক্যাশ — আগে নিশ্চিত করা পূর্ণনাম-জোড়া (১০০% নির্ভুল)
-    final cached = await DatabaseHelper.instance
-        .lookupNameCache(NameTransliterator.cacheKey(bn));
-    if (!mounted) return;
-    if (cached != null) {
-      setState(() {
-        if (cached.english.isNotEmpty) en.text = cached.english;
-        if (cached.arabic.isNotEmpty) ar.text = cached.arabic;
-      });
-      messenger.showSnackBar(SnackBar(
-          content: Text('✨ $label: আগে নিশ্চিত করা নাম থেকে পূরণ — সেভ করুন')));
-      return;
-    }
-    // স্তর ২: ডিকশনারি/নিয়ম
-    final r = NameTransliterator.transliterate(bn);
-    setState(() {
-      en.text = r.english;
-      ar.text = r.arabic;
-    });
-    messenger.showSnackBar(SnackBar(content: Text(_resultMessage(label, r))));
-  }
-
-  Future<void> _autoFillAll() async {
-    final messenger = ScaffoldMessenger.of(context);
-    final rows = [
-      ('ছাত্র', widget.student.stuName, _stuEn, _stuAr),
-      ('পিতা', widget.student.fatherName, _fatherEn, _fatherAr),
-      ('মাতা', widget.student.motherName, _motherEn, _motherAr),
-    ];
-    var filled = 0, empty = 0, cacheHits = 0, tokens = 0, unknown = 0;
-    for (final (_, bn, en, ar) in rows) {
-      if (bn.trim().isEmpty) {
-        empty++;
-        continue;
-      }
-      // স্তর ১: ক্যাশ — আগে নিশ্চিত করা পূর্ণনাম
-      final cached = await DatabaseHelper.instance
-          .lookupNameCache(NameTransliterator.cacheKey(bn));
-      if (!mounted) return;
-      setState(() {
-        if (cached != null) {
-          if (cached.english.isNotEmpty) en.text = cached.english;
-          if (cached.arabic.isNotEmpty) ar.text = cached.arabic;
-          cacheHits++;
-          filled++;
-        } else {
-          // স্তর ২: ডিকশনারি/নিয়ম
-          final r = NameTransliterator.transliterate(bn);
-          en.text = r.english;
-          ar.text = r.arabic;
-          filled++;
-          tokens += r.tokens;
-          unknown += r.unknown;
-        }
-      });
-    }
-    if (filled == 0) {
-      messenger.showSnackBar(
-          const SnackBar(content: Text('বাংলা নাম খালি — আগে লিখুন')));
-      return;
-    }
-    final detail = empty > 0 ? ' ($empty জনের বাংলা নাম খালি)' : '';
-    final parts = <String>[];
-    if (cacheHits > 0) parts.add('$cacheHits জন আগের নিশ্চিত নাম থেকে');
-    if (tokens > 0) {
-      parts.add(unknown == 0
-          ? 'ডিকশনারি থেকে সম্পূর্ণ মিল'
-          : '$unknown/$tokens টোকেন অনুমিত');
-    }
-    messenger.showSnackBar(SnackBar(
-      content: Text('✨ $filled জন পূরণ — ${parts.join('; ')} — '
-          'যাচাই করে সেভ করুন$detail'),
-    ));
-  }
-
-  String _resultMessage(String label, TranslitResult r) {
-    if (r.isEmpty) return '$label: বাংলা নাম খালি';
-    return r.allKnown
-        ? '✨ $label: ডিকশনারি থেকে পূরণ — যাচাই করে সেভ করুন'
-        : '⚠️ $label: ${r.unknown}/${r.tokens} টোকেন অনুমিত (ডিকশনারিতে নেই) '
-            '— বানান যাচাই করুন';
-  }
-
-  /// সফল সেভের পরে নাম-জোড়া ক্যাশে লেখা — ব্যবহারের সাথে অটো-ফিল
-  /// আরও নির্ভুল হয় (ইউজার সেভের আগেই মানগুলো দেখে যাচাই করে ফেলে)।
+  /// সফল সেভের পরে নাম-জোড়া ক্যাশে লেখা — ওয়েব-অ্যাডমিনের অটো-পূরণ
+  /// পরেরবার সেই নামটি সঙ্গে সাথে দেখাবে (ফোনের ক্যাশ ও ওয়েব এক
+  /// উৎস, তাই যা এখানে সেভ হবে তা ওয়েবেও কাজ করবে)।
   Future<void> _cacheNames() async {
     final rows = [
       (_name.text.trim(), _stuEn.text.trim(), _stuAr.text.trim()),
@@ -440,31 +323,22 @@ class _StudentEditScreenState extends State<StudentEditScreen> {
               ]),
               const SizedBox(height: 12),
               _section('নাম — ইংরেজি ও আরবী (রিপোর্ট ফরমের জন্য, ঐচ্ছিক)', [
-                FilledButton.tonalIcon(
-                  onPressed: _autoFillAll,
-                  icon: const Icon(Icons.auto_awesome, size: 18),
-                  label: const Text('সব অটো-পূরণ (বাংলা থেকে)'),
-                ),
-                const SizedBox(height: 10),
                 _field('ছাত্রের নাম — ইংরেজি', _stuEn,
-                    helper: 'বাংলা: ${widget.student.stuName}',
-                    suffix: _autoSuffix('stu')),
+                    helper: 'বাংলা: ${widget.student.stuName}'),
                 const SizedBox(height: 10),
                 _field('ছাত্রের নাম — আরবী', _stuAr,
                     rtl: true,
                     helper: 'বাংলা: ${widget.student.stuName}'),
                 const SizedBox(height: 10),
                 _field('পিতার নাম — ইংরেজি', _fatherEn,
-                    helper: 'বাংলা: ${widget.student.fatherName}',
-                    suffix: _autoSuffix('father')),
+                    helper: 'বাংলা: ${widget.student.fatherName}'),
                 const SizedBox(height: 10),
                 _field('পিতার নাম — আরবী', _fatherAr,
                     rtl: true,
                     helper: 'বাংলা: ${widget.student.fatherName}'),
                 const SizedBox(height: 10),
                 _field('মাতার নাম — ইংরেজি', _motherEn,
-                    helper: 'বাংলা: ${widget.student.motherName}',
-                    suffix: _autoSuffix('mother')),
+                    helper: 'বাংলা: ${widget.student.motherName}'),
                 const SizedBox(height: 10),
                 _field('মাতার নাম — আরবী', _motherAr,
                     rtl: true,

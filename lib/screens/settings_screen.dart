@@ -18,6 +18,7 @@ import '../utils/case_notes_guard.dart';
 import '../utils/image_processor.dart';
 import '../widgets/update_flow.dart';
 import 'sync_screen.dart';
+import 'teacher_call_screen.dart';
 import 'teacher_manage_screen.dart';
 
 /// সেটিংস: কাস্টম JSON ইমপোর্ট, ডেটা রিসেট, আউটপুট ফোল্ডার।
@@ -953,6 +954,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
               Card(
                 child: Column(
                   children: [
+                    ListTile(
+                      leading: const Icon(Icons.call, color: Colors.teal),
+                      title: const Text('শিক্ষক তালিকা ও কল'),
+                      subtitle: const Text(
+                          'সব শিক্ষকের সাধারণ কল ও হোয়াটসঅ্যাপ — '
+                          'ক্লাস/নাম দিয়ে খুঁজে সরাসরি কল করা যায়'),
+                      onTap: () => Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                            builder: (_) => const TeacherCallScreen()),
+                      ),
+                    ),
+                    const Divider(height: 1),
                     ListTile(
                       leading: const Icon(Icons.school, color: Colors.teal),
                       title: const Text('শিক্ষক তালিকা সম্পাদনা'),
