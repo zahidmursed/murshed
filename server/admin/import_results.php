@@ -6,6 +6,7 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/_guard.php';
+require_once __DIR__ . '/_xlsx.php';
 require_once __DIR__ . '/_layout.php';
 $user = require_admin_panel();
 
@@ -22,29 +23,49 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
     csrf_verify();
     $action = (string)($_POST['action'] ?? '');
 
-    if ($action === 'import_csv') {
+    if ($action === 'import_csv' || $action === 'import_file') {
         $examType = trim((string)($_POST['exam_type'] ?? ''));
         if (!isset($examCols[$examType])) {
             flash('পরীক্ষার ধরন নির্বাচন সঠিক নয়।', 'err');
             redirect('import_results.php');
         }
 
-        if (!isset($_FILES['csv_file']) || !is_uploaded_file($_FILES['csv_file']['tmp_name'])) {
-            flash('অনুগ্রহ করে একটি বৈধ CSV ফাইল আপলোড করুন।', 'err');
+        $up = $_FILES['csv_file'] ?? $_FILES['sheet_file'] ?? null;
+        if (!$up || !is_uploaded_file($up['tmp_name'])) {
+            flash('অনুগ্রহ করে একটি CSV বা এক্সেল (.xlsx) ফাইল দিন।', 'err');
             redirect('import_results.php');
         }
 
-        $tmpFile = $_FILES['csv_file']['tmp_name'];
-        $handle = fopen($tmpFile, 'r');
-        if (!$handle) {
-            flash('ফাইলটি খোলা যায়নি।', 'err');
-            redirect('import_results.php');
-        }
+        $tmpFile = $up['tmp_name'];
+        $ext = strtolower(pathinfo((string)$up['name'], PATHINFO_EXTENSION));
 
-        // BOM রিমুভ (Excel UTF-8 BOM)
-        $bom = fread($handle, 3);
-        if ($bom !== "\xEF\xBB\xBF") {
-            rewind($handle);
+        // ---- ফাইল → সারি-অ্যারে (CSV ও xlsx, একই ফরম্যাটে) ----
+        $rows = [];
+        if ($ext === 'xlsx' || $ext === 'xlsm') {
+            try {
+                $rows = xlsx_rows($tmpFile, 0);
+            } catch (Throwable $e) {
+                flash('এক্সেল ফাইল পড়া যায়নি: ' . $e->getMessage(), 'err');
+                redirect('import_results.php');
+            }
+        } elseif ($ext === 'csv' || $ext === 'txt') {
+            $handle = fopen($tmpFile, 'r');
+            if (!$handle) {
+                flash('ফাইলটি খোলা যায়নি।', 'err');
+                redirect('import_results.php');
+            }
+            // BOM রিমুভ (Excel UTF-8 BOM)
+            $bom = fread($handle, 3);
+            if ($bom !== "\xEF\xBB\xBF") {
+                rewind($handle);
+            }
+            while (($row = fgetcsv($handle, 1000, ',')) !== false) {
+                $rows[] = $row;
+            }
+            fclose($handle);
+        } else {
+            flash('ফাইলের ধরন বোঝা যায়নি। .csv বা .xlsx দিন (পুরনো .xls নয়)।', 'err');
+            redirect('import_results.php');
         }
 
         $updatedCount = 0;
@@ -55,19 +76,30 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
         $stmtCheck = $db->prepare('SELECT dakhila FROM students WHERE dakhila = ? LIMIT 1');
         $stmtUpdate = $db->prepare("UPDATE students SET $examType = ?, is_edited = 1, updated_at = NOW() WHERE dakhila = ?");
 
-        while (($row = fgetcsv($handle, 1000, ',')) !== false) {
+        foreach ($rows as $row) {
             $rowNum++;
             if (empty($row) || (count($row) === 1 && trim((string)$row[0]) === '')) {
                 continue;
             }
 
+            // এক্সেলে সংখ্যা 281.0 বা 2.81E+02 আসতে পারে → পরিষ্কার করা
             $firstCol = trim((string)$row[0]);
+            if (stripos($firstCol, 'E+') !== false || stripos($firstCol, 'E-') !== false) {
+                $f = (float)$firstCol;
+                if ($f == floor($f)) $firstCol = (string)(int)$f;
+            }
+            if (substr($firstCol, -2) === '.0') {
+                $firstCol = substr($firstCol, 0, -2);
+            }
+
             if ($rowNum === 1 && (
                 stripos($firstCol, 'dakhila') !== false ||
                 stripos($firstCol, 'দাখিলা') !== false ||
-                stripos($firstCol, 'roll') !== false
+                stripos($firstCol, 'roll') !== false ||
+                stripos($firstCol, 'নাম') !== false ||
+                stripos($firstCol, 'নম্বর') !== false
             )) {
-                continue;
+                continue;   // শিরোনাম-সারি
             }
 
             $dakhila = $firstCol;
@@ -94,10 +126,13 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
             $stmtUpdate->execute();
             $updatedCount++;
         }
-        fclose($handle);
-        $msg = "নম্বর ইমপোর্ট সম্পন্ন: $updatedCount জন শিক্ষার্থীর নম্বর আপডেট হয়েছে।";
+        $from = $ext === 'xlsx' || $ext === 'xlsm' ? 'এক্সেল' : 'CSV';
+        $msg = "$from থেকে নম্বর ইমপোর্ট সম্পন্ন: $updatedCount জন শিক্ষার্থীর নম্বর আপডেট হয়েছে।";
         if ($notFoundCount > 0) {
             $msg .= " ($notFoundCount জন দাখিলা নম্বরের ছাত্র ডাটাবেজে পাওয়া যায়নি)";
+        }
+        if ($skippedCount > 0) {
+            $msg .= " ($skippedCount টি সারি বাদ পড়েছে)";
         }
         flash($msg, 'ok');
         redirect('import_results.php');
@@ -147,8 +182,8 @@ layout_header('পরীক্ষার নম্বর ব্যবস্থা
       </div>
 
       <div>
-        <label style="display:block; font-size:12px; font-weight:bold; margin-bottom:4px;">CSV ফাইল (.csv):</label>
-        <input type="file" name="csv_file" accept=".csv,text/csv" required style="padding:6px;">
+        <label style="display:block; font-size:12px; font-weight:bold; margin-bottom:4px;">ফাইল (.xlsx বা .csv):</label>
+        <input type="file" name="csv_file" accept=".xlsx,.xlsm,.csv,text/csv" required style="padding:6px;">
       </div>
 
       <div>
@@ -157,6 +192,15 @@ layout_header('পরীক্ষার নম্বর ব্যবস্থা
         </button>
       </div>
     </form>
+
+    <details style="margin-top:14px;">
+      <summary style="cursor:pointer; font-size:13px; color:var(--mut);">📄 খালি ফাইলের নমুনা (টেমপ্লেট) নামাতে চান</summary>
+      <p style="font-size:12px; color:var(--mut); margin:8px 0;">
+        নিচের লিংক থেকে খালি ফাইল নিয়ে এক্সেলে খুলে নম্বর বসিয়ে আবার আপলোড করুন।
+      </p>
+      <a class="btn" href="results_template.php?f=csv" download>⬇ CSV টেমপ্লেট</a>
+      <a class="btn" href="results_template.php?f=xlsx" download>⬇ এক্সেল টেমপ্লেট</a>
+    </details>
   </div>
 </div>
 
