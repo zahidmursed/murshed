@@ -1,169 +1,261 @@
 <?php
 /**
- * admin/teachers.php — শিক্ষক-তালিকা ও তাঁদের ছবি (v16)।
+ * admin/teachers.php — শিক্ষক-তালিকা (নাম, ছবি, ডকুমেন্ট)।
  *
- * ছবিগুলো অ্যাপের ক্যামেরা থেকে push_teacher.php দিয়ে আসে; এখানে শুধু
- * দেখা/ছবি-হিসাব। ডাউনলোড লিংকটি নিবন্ধিত-ফাইল পাথ ব্যবহার করে
- * (`admin/file.php`), তাই `uploads/`-এর বাইরে যাওয়া অসম্ভব।
+ * * ছবি/ডকুমেন্ট অ্যাপ থেকে সিঙ্ক হয়ে আসে (`push_teacher.php`,
+ *   `push_teacher_doc.php`); এখানে দেখা ও হিসাব।
+ * * **ক্লাস → ফরিক অনুযায়ী গ্রুপ করা** — শ্রেণির ভেতরে কে কোন ফরিকের
+ *   দায়িত্বে এক নজরে বোঝা যায় (`group=0` দিলে সাধারণ তালিকা)।
+ * * থাম্বনেইলে ক্লিক করলে **বড় প্রিভিউ** (লাইটবক্স) খোলে।
+ * * ফিল্টার মেনে **এক্সেল/CSV এক্সপোর্ট** (`teachers_export.php`)।
+ *
+ * সব ডাউনলোড লিংক DB-তে নিবন্ধিত পাথ ব্যবহার করে, তাই `uploads/`-এর বাইরে
+ * যাওয়া অসম্ভব (path-traversal নিরাপদ)।
  */
 declare(strict_types=1);
 
 require_once __DIR__ . '/_guard.php';
+require_once __DIR__ . '/_teachers_query.php';
 require_once __DIR__ . '/_layout.php';
 $user = require_admin_panel();
 
-$q      = trim((string)($_GET['q'] ?? ''));
-$class  = trim((string)($_GET['class'] ?? ''));
-$photos = (string)($_GET['photos'] ?? ''); // all | yes | no
+$f      = teachers_filter($_GET);
+$where  = $f['where'];
 $per    = 60;
 $page   = max(1, (int)($_GET['page'] ?? 1));
+$group  = ((string)($_GET['group'] ?? '1')) !== '0'; // ডিফল্ট: গ্রুপ করা
 
-$where  = ['1=1'];
-$params = [];
-$types  = '';
-if ($class !== '') {
-    $where[] = 'class_name = ?';
-    $params[] = $class;
-    $types .= 's';
-}
-if ($q !== '' && mb_strlen($q) <= 64) {
-    $where[] = '(name_bn LIKE ? OR name_en LIKE ? OR class_name LIKE ?'
-             . ' OR forik LIKE ? OR mobile LIKE ?)';
-    $like = '%' . str_replace(['%', '_'], ['\%', '\_'], $q) . '%';
-    $types .= str_repeat('s', 5);
-    array_push($params, $like, $like, $like, $like, $like);
-}
-if ($photos === 'yes') {
-    $where[] = "photo_path IS NOT NULL AND photo_path != ''";
-} elseif ($photos === 'no') {
-    $where[] = "(photo_path IS NULL OR photo_path = '')";
-}
+$total   = teachers_count($where, $f['params'], $f['types']);
+$rows    = teachers_fetch($where, $f['params'], $f['types'], $per, ($page - 1) * $per);
+$docRows = teachers_docs_map();
+$docLabels = teacher_doc_labels();
+$flat = !$group;   // সাধারণ ভিউ-তে ক্লাস/ফরিক কলাম থাকবে
 
-$whereSql = implode(' AND ', $where);
-$countSql = "SELECT COUNT(*) AS c FROM teachers WHERE $whereSql";
-$st = db()->prepare($countSql);
-if ($params) $st->bind_param($types, ...$params);
-$st->execute();
-$total = (int)($st->get_result()->fetch_assoc()['c'] ?? 0);
+// ক্লাস ও ফরিক-ড্রপডাউন
+$classes = db()->query("SELECT DISTINCT class_name FROM teachers
+                        WHERE class_name <> '' ORDER BY class_name")
+    ->fetch_all(MYSQLI_ASSOC);
+$foriks = db()->query("SELECT DISTINCT forik FROM teachers
+                       WHERE forik IS NOT NULL AND forik <> ''
+                       ORDER BY CAST(forik AS UNSIGNED), forik")
+    ->fetch_all(MYSQLI_ASSOC);
 
-$st = db()->prepare("SELECT t.*, u.full_name AS photo_by_name
-                     FROM teachers t
-                     LEFT JOIN users u ON u.id = t.photo_by
-                     WHERE $whereSql
-                     ORDER BY t.class_name, CAST(NULLIF(t.forik,'') AS INTEGER), t.forik
-                     LIMIT ? OFFSET ?");
-$types2 = $types . 'ii';
-$params2 = array_merge($params, [$per, ($page - 1) * $per]);
-$st->bind_param($types2, ...$params2);
-$st->execute();
-$rows = $st->get_result()->fetch_all(MYSQLI_ASSOC);
-
-// ক্লাস-ড্রপডাউন
-$classes = db()->query('SELECT DISTINCT class_name FROM teachers
-                        ORDER BY class_name')->fetch_all(MYSQLI_ASSOC);
-
-$withPhoto = (int)(db()->query("SELECT COUNT(*) AS c FROM teachers
-    WHERE photo_path IS NOT NULL AND photo_path != ''")
+// সামগ্রিক হিসাব (ফিল্টার-নিরপেক্ষ — উপরের সারাংশের জন্য)
+$sum = db()->query("SELECT COUNT(*) AS total,
+        SUM(photo_path IS NOT NULL AND photo_path <> '') AS with_photo,
+        COUNT(DISTINCT class_name) AS classes
+    FROM teachers")->fetch_assoc();
+$withDocs = (int)(db()->query("SELECT COUNT(*) AS c FROM teachers t
+    WHERE EXISTS (SELECT 1 FROM teacher_docs d
+                  WHERE d.class_name = t.class_name AND d.forik = t.forik
+                    AND d.storage_path IS NOT NULL AND d.storage_path <> '')")
     ->fetch_assoc()['c'] ?? 0);
 
-// প্রতি শিক্ষকের ডকুমেন্ট (ভোটার আইডি/ফরম) — এক কোয়েরিতে সবাই
-$docRows = [];
-$res = db()->query('SELECT class_name, forik, doc_type, storage_path
-                    FROM teacher_docs');
-if ($res) {
-    while ($r = $res->fetch_assoc()) {
-        $docRows[$r['class_name'] . "\x1f" . $r['forik']][$r['doc_type']] = $r;
-    }
-}
-
-$qEsc   = rawurlencode($q);
-$clsEsc = rawurlencode($class);
+/** বর্তমান ফিল্টার ধরে রাখা লিংক-কোয়েরি (এক্সপোর্ট/পেজিং-এর জন্য) */
+$keepQs = function (array $extra = []) use ($f): string {
+    $q = array_merge([
+        'q' => $f['q'], 'class' => $f['class'], 'forik' => $f['forik'],
+        'photos' => $f['photos'],
+    ], $extra);
+    $q = array_filter($q, fn($v) => $v !== '' && $v !== null);
+    return $q ? '?' . http_build_query($q) : '';
+};
 
 layout_header('শিক্ষক তালিকা', $user);
 ?>
 <form method="get" class="filters">
-  <input type="text" name="q" value="<?= h($q) ?>" placeholder="নাম/ক্লাস/মোবাইল">
+  <input type="text" name="q" value="<?= h($f['q']) ?>" placeholder="নাম/ক্লাস/মোবাইল">
   <select name="class">
     <option value="">সব ক্লাস</option>
     <?php foreach ($classes as $c): $cn = (string)$c['class_name']; ?>
-      <option value="<?= h($cn) ?>"<?= $cn === $class ? ' selected' : '' ?>><?= h($cn) ?></option>
+      <option value="<?= h($cn) ?>"<?= $cn === $f['class'] ? ' selected' : '' ?>><?= h($cn) ?></option>
+    <?php endforeach; ?>
+  </select>
+  <select name="forik">
+    <option value="">সব ফরিক</option>
+    <option value="none"<?= $f['forik'] === 'none' ? ' selected' : '' ?>>পুরো ক্লাস</option>
+    <?php foreach ($foriks as $fr): $fn = (string)$fr['forik']; ?>
+      <option value="<?= h($fn) ?>"<?= $fn === $f['forik'] ? ' selected' : '' ?>>ফরিক <?= h($fn) ?></option>
     <?php endforeach; ?>
   </select>
   <select name="photos">
-    <option value=""<?= $photos === '' ? ' selected' : '' ?>>সব</option>
-    <option value="yes"<?= $photos === 'yes' ? ' selected' : '' ?>>ছবি আছে</option>
-    <option value="no"<?= $photos === 'no' ? ' selected' : '' ?>>ছবি নেই</option>
+    <option value=""<?= $f['photos'] === '' ? ' selected' : '' ?>>সব</option>
+    <option value="yes"<?= $f['photos'] === 'yes' ? ' selected' : '' ?>>ছবি আছে</option>
+    <option value="no"<?= $f['photos'] === 'no' ? ' selected' : '' ?>>ছবি নেই</option>
+    <option value="docs"<?= $f['photos'] === 'docs' ? ' selected' : '' ?>>ডকুমেন্ট আছে</option>
+    <option value="nodocs"<?= $f['photos'] === 'nodocs' ? ' selected' : '' ?>>ডকুমেন্ট নেই</option>
+  </select>
+  <select name="group">
+    <option value="1"<?= $group ? ' selected' : '' ?>>ক্লাস/ফরিক অনুযায়ী গ্রুপ</option>
+    <option value="0"<?= !$group ? ' selected' : '' ?>>সাধারণ তালিকা</option>
   </select>
   <button type="submit">ফিল্টার</button>
   <a class="btn" href="teachers.php">রিসেট</a>
 </form>
 
+<div class="toolbar">
+  <a class="btn" href="teachers_export.php<?= h($keepQs(['fmt' => 'xlsx'])) ?>">⬇ এক্সেল (.xlsx)</a>
+  <a class="btn" href="teachers_export.php<?= h($keepQs(['fmt' => 'csv'])) ?>">⬇ CSV</a>
+  <span class="muted" style="font-size:12px;">
+    (বর্তমান ফিল্টার মেনে <b><?= (int)$total ?></b> জন রপ্তানি হবে)
+  </span>
+</div>
+
 <p class="muted">
-  মোট <?= (int)$total ?> জন ·
-  ছবি আছে <b><?= $withPhoto ?></b> জন ·
-  ছবি নেই <b><?= max(0, (int)$total - $withPhoto) ?></b> জন
-  (তালিকা অ্যাপের শিক্ষক-তালিকা থেকে সিঙ্কে আসে; ছবি আলাদা করে ক্যামেরা থেকে তোলা হয়)
+  মোট <b><?= (int)($sum['total'] ?? 0) ?></b> জন ·
+  <b><?= (int)($sum['classes'] ?? 0) ?></b> ক্লাস ·
+  ছবি আছে <b><?= (int)($sum['with_photo'] ?? 0) ?></b> জন ·
+  ডকুমেন্ট আছে <b><?= $withDocs ?></b> জন
+  (তালিকা অ্যাপের শিক্ষক-তালিকা থেকে সিঙ্কে আসে)
 </p>
 
 <?php if (!$rows): ?>
   <p class="muted">
-    এখনো কোনো শিক্ষক এসেনি। অ্যাপে <b>ক্লাউড সিঙ্ক</b> → "এখন সিঙ্ক করুন" চাপলে
-    শিক্ষক-তালিকা (নাম, ক্লাস, ফরিক, মোবাইল) সার্ভারে এসে এই তালিকায় দেখা যাবে —
-    ছবি থাকা বাধ্যতামূলক নয়।
+    এই ফিল্টারে কোনো শিক্ষক পাওয়া যায়নি। অ্যাপে <b>ক্লাউড সিঙ্ক</b> →
+    "এখন সিঙ্ক করুন" চাপলে শিক্ষক-তালিকা (নাম, ক্লাস, ফরিক, মোবাইল) সার্ভারে
+    এসে এখানে দেখা যাবে — ছবি থাকা বাধ্যতামূলক নয়।
   </p>
+  <p><a class="btn" href="teachers.php">ফিল্টার রিসেট করুন</a></p>
 <?php else: ?>
-<table>
-  <tr>
-    <th>ছবি</th><th>নাম</th><th>ক্লাস</th><th>ফরিক</th>
-    <th>মোবাইল</th><th>ডকুমেন্ট</th><th>ছবির সময়</th><th>তুলেছেন</th>
-  </tr>
-  <?php
-  foreach ($rows as $t):
-      $has = !empty($t['photo_path']);
-      $key = $t['class_name'] . "\x1f" . $t['forik'];
-      $docs = $docRows[$key] ?? [];
-      $docBits = [];
-      foreach ([['VOTER_ID', 'ভোটার আইডি'], ['FORM', 'ফরম']] as [$dt, $dl]) {
-          if (!empty($docs[$dt]['storage_path'])) {
-              $q2 = 'teacher_doc.php?class_name=' . rawurlencode((string)$t['class_name'])
-                  . '&forik=' . rawurlencode((string)$t['forik'])
-                  . '&doc_type=' . $dt . '&raw=1';
-              $docBits[] = '<a href="' . $q2 . '" target="_blank">' . h($dl) . '</a>';
-          }
-      }
-  ?>
-  <tr>
-    <td>
-      <?php if ($has): ?>
-        <a href="teacher_photo.php?class_name=<?= rawurlencode((string)$t['class_name']) ?>&amp;forik=<?= rawurlencode((string)$t['forik']) ?>&amp;raw=1" target="_blank">
-          <img class="thumb" alt=""
-               src="teacher_photo.php?class_name=<?= rawurlencode((string)$t['class_name']) ?>&amp;forik=<?= rawurlencode((string)$t['forik']) ?>">
-        </a>
-      <?php else: ?>
-        <span class="muted">—</span>
-      <?php endif; ?>
-    </td>
-    <td><?= h((string)($t['name_bn'] ?: $t['name_en'])) ?></td>
-    <td><?= h((string)$t['class_name']) ?></td>
-    <td><?= $t['forik'] === '' ? '<span class="muted">পুরো ক্লাস</span>' : h((string)$t['forik']) ?></td>
-    <td><?= h((string)($t['mobile'] ?? '')) ?></td>
-    <td><?= $docBits ? implode(' · ', $docBits) : '<span class="muted">—</span>' ?></td>
-    <td><?= h((string)($t['photo_at'] ?? '')) ?></td>
-    <td><?= h((string)($t['photo_by_name'] ?? '')) ?></td>
-  </tr>
-  <?php endforeach; ?>
-</table>
+<?php
+// ---- রেন্ডারিং ----
+// গ্রুপ ভিউ: ক্লাস → ফরিক → শিক্ষক। ক্রম SQL-এ ঠিক এভাবেই, তাই এক পাসেই
+// সব করা যায় (কোনো অতিরিক্ত কোয়েরি লাগে না)।
+$i = 0;
+$n = count($rows);
+$clsNow   = null;
+$forikNow = "\x00";   // প্রথম গ্রুপ-হেডার বসাতে অন্য কিছু দিই
+
+while ($i < $n) {
+    $t = $rows[$i];
+
+    if ($group) {
+        if ((string)$t['class_name'] !== $clsNow) {
+            if ($clsNow !== null) echo '</tbody></table></section>';
+            $clsNow = (string)$t['class_name'];
+            $forikNow = "\x00";
+            echo '<section class="gcard">';
+            echo '<h2 class="gtitle">' . h($clsNow) . '</h2>';
+        }
+        if ((string)$t['forik'] !== $forikNow) {
+            if ($forikNow !== "\x00") echo '</tbody></table>';
+            $forikNow = (string)$t['forik'];
+            $flabel = $forikNow === ''
+                ? '<span class="pill loose">পুরো ক্লাস</span>'
+                : '<span class="pill">ফরিক ' . h($forikNow) . '</span>';
+            echo '<div class="gsub"><h3>' . $flabel . '</h3>'
+               . '<table class="tdocs"><thead><tr>'
+               . '<th>ছবি</th><th>নাম</th><th>মোবাইল</th><th>ডকুমেন্ট</th>'
+               . '<th>ছবির সময়</th><th>তুলেছেন</th></tr></thead><tbody>';
+        }
+    } elseif ($i === 0) {
+        echo '<table class="tdocs"><thead><tr><th>ছবি</th><th>নাম</th>'
+           . '<th>ক্লাস</th><th>ফরিক</th><th>মোবাইল</th><th>ডকুমেন্ট</th>'
+           . '<th>ছবির সময়</th><th>তুলেছেন</th></tr></thead><tbody>';
+    }
+
+    include __DIR__ . '/_teacher_row.php';
+    $i++;
+}
+if ($group) {
+    echo '</tbody></table></section>';
+} else {
+    echo '</tbody></table>';
+}
+
+// ---- পেজিং ----
+$pages = (int)ceil($total / $per);
+if ($pages > 1) {
+    $prevOk = $page > 1;
+    $nextOk = $page < $pages;
+    echo '<p class="pager">';
+    if ($prevOk) {
+        echo '<a href="teachers.php' . h($keepQs(['page' => $page - 1])) . '">‹ আগের</a>';
+    }
+    $from = max(1, $page - 4);
+    $to   = min($pages, $page + 4);
+    if ($from > 1) echo '<span class="muted">…</span>';
+    for ($p = $from; $p <= $to; $p++) {
+        echo '<a' . ($p === $page ? ' class="on"' : '')
+           . ' href="teachers.php' . h($keepQs(['page' => $p])) . '">' . $p . '</a>';
+    }
+    if ($to < $pages) echo '<span class="muted">…</span>';
+    if ($nextOk) {
+        echo '<a href="teachers.php' . h($keepQs(['page' => $page + 1])) . '">পরের ›</a>';
+    }
+    echo '<span class="muted" style="font-size:12px;">'
+       . 'পাতা ' . $page . '/' . $pages . ' · এই পাতায় ' . count($rows) . ' জন'
+       . '</span>';
+    echo '</p>';
+}
+?>
+
+<!-- বড় প্রিভিউ (লাইটবক্স) — কোনো বাইরের লাইব্রেরি ছাড়াই -->
+<div id="tlightbox" class="lightbox" hidden>
+  <div class="lb-box" role="dialog" aria-modal="true" aria-label="শিক্ষকের ছবি">
+    <button type="button" class="lb-close" aria-label="বন্ধ করুন">×</button>
+    <img class="lb-img" alt="">
+    <div class="lb-info">
+      <div class="lb-name"></div>
+      <div class="lb-meta muted"></div>
+      <div class="lb-docs"></div>
+      <div class="lb-acts">
+        <a class="btn lb-dl" href="#" target="_blank" rel="noopener">⬇ ছবি ডাউনলোড</a>
+        <button type="button" class="btn lb-cls">বন্ধ</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+// থাম্বনেইলে ক্লিক → বড় প্রিভিউ
+(function () {
+  var box = document.getElementById('tlightbox');
+  if (!box) return;
+  var img = box.querySelector('.lb-img');
+  var nm  = box.querySelector('.lb-name');
+  var mt  = box.querySelector('.lb-meta');
+  var dc  = box.querySelector('.lb-docs');
+  var dl  = box.querySelector('.lb-dl');
+  var DOC = { VOTER_ID: 'ভোটার আইডি', FORM: 'ফরম' };
+
+  function open(btn) {
+    img.src = btn.dataset.big || btn.dataset.src;
+    nm.textContent = btn.dataset.name || '';
+    var meta = [btn.dataset.class || '', btn.dataset.forik ? 'ফরিক ' + btn.dataset.forik : '',
+                btn.dataset.mobile || ''];
+    meta = meta.filter(function (x) { return x !== ''; });
+    if (btn.dataset.at) meta.push('ছবি: ' + btn.dataset.at);
+    if (btn.dataset.by) meta.push('তুলেছেন: ' + btn.dataset.by);
+    mt.textContent = meta.join(' · ');
+    var docs = (btn.dataset.docs || '').split(',').filter(function (x) { return x; });
+    dc.innerHTML = docs.map(function (d) {
+      return '<a class="dl" target="_blank" rel="noopener" href="teacher_doc.php?class_name='
+        + encodeURIComponent(btn.dataset.class) + '&forik=' + encodeURIComponent(btn.dataset.forik)
+        + '&doc_type=' + d + '&raw=1">' + (DOC[d] || d) + '</a>';
+    }).join(' · ');
+    dl.href = btn.dataset.big || btn.dataset.src;
+    box.hidden = false;
+    document.body.style.overflow = 'hidden';
+  }
+  function close() {
+    box.hidden = true;
+    document.body.style.overflow = '';
+    img.src = '';
+  }
+  document.querySelectorAll('.js-preview').forEach(function (b) {
+    b.addEventListener('click', function () { open(b); });
+  });
+  box.querySelector('.lb-close').addEventListener('click', close);
+  box.querySelector('.lb-cls').addEventListener('click', close);
+  box.addEventListener('click', function (e) { if (e.target === box) close(); });
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape' && !box.hidden) close();
+  });
+})();
+</script>
 
 <?php
-$pages = (int)ceil($total / $per);
-if ($pages > 1):
-    echo '<p class="pager">';
-    for ($i = 1; $i <= $pages; $i++) {
-        $on = $i === $page ? ' class="on"' : '';
-        echo '<a' . $on . ' href="teachers.php?q=' . $qEsc . '&class=' . $clsEsc
-            . '&photos=' . rawurlencode($photos) . '&page=' . $i . '">' . $i . '</a>';
-    }
-    echo '</p>';
-endif;
 endif;
 layout_footer();
+

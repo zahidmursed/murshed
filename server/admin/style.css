@@ -229,3 +229,62 @@ main { max-width: 1280px; }
 /* শিক্ষক-ছবির থাম্বনেইল (teachers.php) */
 img.thumb { width: 44px; height: 44px; object-fit: cover; border-radius: 50%;
   border: 1px solid var(--line); display: block; }
+
+/* ---------- টুলবার (এক্সপোর্ট) ---------- */
+.toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+  padding: 10px 12px; margin: 10px 0; background: var(--card);
+  border: 1px solid var(--line); border-radius: 10px; }
+.toolbar .btn { text-decoration: none; display: inline-block; padding: 7px 13px; }
+
+/* ---------- গ্রুপ ভিউ (ক্লাস → ফরিক) ---------- */
+section.gcard { background: var(--card); border: 1px solid var(--line);
+  border-radius: 14px; margin: 0 0 14px; overflow: hidden; }
+section.gcard h2.gtitle { margin: 0; padding: 11px 14px; font-size: 15px;
+  background: #00897B14; border-bottom: 1px solid var(--line); }
+section.gcard .gsub { padding: 4px 12px 12px; }
+section.gcard .gsub h3 { margin: 12px 0 7px; font-size: 13.5px;
+  display: flex; align-items: center; gap: 8px; }
+.pill { display: inline-block; padding: 2px 10px; font-size: 12px; font-weight: 600;
+  color: #00696b; background: #00897B1E; border-radius: 999px; }
+.pill.loose { color: var(--mut); background: #80808014;
+  border: 1px dashed var(--line); }
+
+/* ---------- ডক-তালিকার ছবি-বোতাম ও খালি-চিহ্ন ---------- */
+.thumbbtn { padding: 0; border: 0; background: none; cursor: zoom-in;
+  line-height: 0; border-radius: 50%; }
+.thumbbtn:hover img.thumb, .thumbbtn:focus-visible img.thumb {
+  box-shadow: 0 0 0 3px #00897B4D; transform: scale(1.06);
+  transition: box-shadow .15s, transform .15s; }
+.thumbempty { color: var(--mut); opacity: .5; }
+a.dl { text-decoration: none; border-bottom: 1px dotted currentColor; }
+a.dl:hover { color: #00897B; }
+table.tdocs { width: 100%; border-collapse: collapse; }
+table.tdocs th, table.tdocs td { padding: 7px 8px; text-align: left;
+  border-bottom: 1px solid var(--line); }
+table.tdocs th { font-size: 12.5px; color: var(--mut); font-weight: 600; }
+table.tdocs tr:last-child td { border-bottom: 0; }
+table.tdocs td.nm { font-weight: 600; }
+table.tdocs td.mono { font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+/* ---------- বড় প্রিভিউ (লাইটবক্স) ---------- */
+.lightbox { position: fixed; inset: 0; z-index: 999; background: rgba(0,0,0,.82);
+  display: flex; align-items: center; justify-content: center; padding: 18px; }
+.lightbox[hidden] { display: none; }
+.lb-box { position: relative; background: var(--card); border-radius: 14px;
+  max-width: min(760px, 96vw); max-height: 94vh; overflow: auto;
+  padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+.lb-img { max-width: min(700px, 92vw); max-height: 58vh; object-fit: contain;
+  background: #0000000D; border-radius: 8px; margin: 0 auto; }
+.lb-name { font-size: 17px; font-weight: 700; text-align: center; }
+.lb-meta { font-size: 13px; text-align: center; }
+.lb-docs { font-size: 13px; text-align: center; min-height: 16px; }
+.lb-acts { display: flex; gap: 8px; justify-content: center; margin-top: 4px; }
+.lb-close { position: absolute; top: 6px; right: 8px; width: 34px; height: 34px;
+  font-size: 22px; line-height: 1; border: 0; border-radius: 50%;
+  background: transparent; color: var(--mut); cursor: pointer; }
+.lb-close:hover { background: #80808014; color: var(--ink); }
+@media (max-width: 560px) {
+  section.gcard .gsub { padding: 4px 6px 10px; }
+  table.tdocs th, table.tdocs td { padding: 6px 5px; font-size: 13px; }
+}
+
