@@ -1,6 +1,31 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!--
+    FileProvider স্কোপ (Phase 3A — নিরাপত্তা)।
+
+    আগে তিনটি রুটেই path="." ছিল, অর্থাৎ files/, external-files/ আর cache/-এর
+    **পুরো ট্রি** (DB, কেস-নোট, ব্যাকআপ, অস্থায়ী ফাইল — সব) যেকোনো গ্রাহক-অ্যাপকে
+    `content://<pkg>.fileprovider/...` URI দিয়ে খুলে দেওয়া যেত
+    (REVIEW-2026-09-18 → SEC; MainActivity.kt-এর shareFile/installApk/viewFile
+    এই তিন channel-ই একমাত্র ব্যবহারকারী)।
+
+    এখন কেবল প্রকৃত শেয়ার/ভিউ-করা ফোল্ডারগুলোই ঘোষিত:
+      • Export/         → ZIP/PDF/CSV এক্সপোর্ট (ExportService.ensureExportDir)
+      • DakhilaCamera/  → v2 ছাত্র-ডকুমেন্ট (viewFile) + branding লোগো
+    Trash/ ইচ্ছাকৃতভাবে বাদ — ওই ফাইল শুধু অ্যাপের ভিতরে ফেরানো হয়, শেয়ার হয় না।
+    APK-আপডেট cache/-এর রুটে নামে (SyncService.downloadAppUpdate) ও অস্থায়ী
+    স্ক্যান-ফাইলও cache/-এ থাকে — তাই cache-path দরকার (এটা Android-নিয়ন্ত্রিত
+    scratch; OS নিজেই যেকোনো সময় মোছে)।
+
+    external-files-path = Android/data/<pkg>/files, files-path = app_flutter —
+    দুটোই অ্যাপ-প্রাইভেট; external storage না থাকলে কোড `_baseDir()` fallback
+    হিসেবে files-path ব্যবহার করে, তাই দুটোই রাখা জরুরি।
+-->
 <paths>
-    <external-files-path name="external_files" path="." />
-    <files-path name="internal_files" path="." />
+    <external-files-path name="external_export" path="Export/" />
+    <external-files-path name="external_docs" path="DakhilaCamera/" />
+
+    <files-path name="internal_export" path="Export/" />
+    <files-path name="internal_docs" path="DakhilaCamera/" />
+
     <cache-path name="cache" path="." />
 </paths>

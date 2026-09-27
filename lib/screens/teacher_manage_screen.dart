@@ -1,10 +1,16 @@
+import 'dart:io';
+
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../models/teacher.dart';
 import '../providers/student_provider.dart';
 import '../providers/teacher_provider.dart';
+import '../services/sync_service.dart';
 import '../services/teacher_directory.dart';
+import '../widgets/teacher_avatar.dart';
+import 'teacher_photo_screen.dart';
 
 /// শিক্ষক-তালিকা ম্যানেজ স্ক্রিন (স্তর ৪) — অ্যাপের ভেতরেই শিক্ষক
 /// যোগ/সম্পাদনা/মুছে ফেলা; DB-র `teachers` টেবিলে সংরক্ষিত।
@@ -104,21 +110,37 @@ class _TeacherManageScreenState extends State<TeacherManageScreen> {
                         itemBuilder: (context, i) {
                           final t = filtered[i];
                           return ListTile(
-                            leading:
-                                const Icon(Icons.school, color: Colors.teal),
+                            leading: TeacherAvatar(t, radius: 22),
                             title: Text(t.displayName,
                                 style: const TextStyle(
                                     fontWeight: FontWeight.w600)),
                             subtitle: Text(
                               'ক্লাস: ${t.className}'
                               '${t.forik.isEmpty ? '' : ' · ফরিক: ${t.forik}'}'
-                              '${t.mobile.isEmpty ? '' : '\nমোবাইল: ${t.mobile}'}',
+                              '${t.mobile.isEmpty ? '' : '\nমোবাইল: ${t.mobile}'}'
+                              '${_photoNote(t)}',
                               style: const TextStyle(fontSize: 12),
                             ),
-                            isThreeLine: t.mobile.isNotEmpty,
+                            isThreeLine:
+                                t.mobile.isNotEmpty || _photoNote(t).isNotEmpty,
+                            onTap: () => _photoSheet(t),
                             trailing: Row(
                               mainAxisSize: MainAxisSize.min,
                               children: [
+                                IconButton(
+                                  tooltip: 'ছবি',
+                                  icon: Icon(
+                                    t.needsPhotoDownload
+                                        ? Icons.cloud_download
+                                        : (t.hasLocalPhoto
+                                            ? Icons.photo_camera
+                                            : Icons.add_a_photo_outlined),
+                                    color: t.needsPhotoDownload
+                                        ? Colors.blue
+                                        : Colors.teal,
+                                  ),
+                                  onPressed: () => _photoSheet(t),
+                                ),
                                 IconButton(
                                   tooltip: 'সম্পাদনা',
                                   icon: const Icon(Icons.edit,
@@ -140,6 +162,180 @@ class _TeacherManageScreenState extends State<TeacherManageScreen> {
         ],
       ),
     );
+  }
+
+  /// ছবি-অবস্থার ছোট নোট (সাব-টাইটেলে) — সার্ভারের অবস্থা বোঝাতে।
+  String _photoNote(TeacherInfo t) {
+    if (t.needsPhotoDownload) return '\n☁️ সার্ভারে নতুন ছবি আছে';
+    if (t.isPhotoPending) return '\n⏳ ছবি সার্ভারে পাঠানোর অপেক্ষায়';
+    return '';
+  }
+
+  /// ছবি-অ্যাকশন শীট — ক্যামেরা / গ্যালারি / সার্ভার থেকে আনুন / মুছুন।
+  Future<void> _photoSheet(TeacherInfo t) async {
+    final hasLocal = t.hasLocalPhoto;
+    final canDownload = t.needsPhotoDownload;
+    final action = await showModalBottomSheet<String>(
+      context: context,
+      builder: (sheetContext) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: TeacherAvatar(t, radius: 22),
+              title: Text(t.displayName,
+                  style: const TextStyle(fontWeight: FontWeight.w600)),
+              subtitle: Text('ক্লাস: ${t.className}'
+                  '${t.forik.isEmpty ? '' : ' · ফরিক: ${t.forik}'}'),
+            ),
+            const Divider(height: 1),
+            ListTile(
+              leading: const Icon(Icons.photo_camera, color: Colors.teal),
+              title: const Text('ক্যামেরায় ছবি তুলুন'),
+              onTap: () => Navigator.pop(sheetContext, 'camera'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.photo_library_outlined),
+              title: const Text('গ্যালারি থেকে ছবি নিন'),
+              onTap: () => Navigator.pop(sheetContext, 'gallery'),
+            ),
+            if (canDownload)
+              ListTile(
+                leading: const Icon(Icons.cloud_download, color: Colors.blue),
+                title: const Text('সার্ভার থেকে ছবি আনুন'),
+                subtitle: Text(t.photoServerAt == null
+                    ? 'সার্ভারে নতুন ছবি আছে'
+                    : 'সার্ভার: ${t.photoServerAt!.substring(0, 16)}'),
+                onTap: () => Navigator.pop(sheetContext, 'download'),
+              ),
+            if (hasLocal)
+              ListTile(
+                leading: const Icon(Icons.open_in_full),
+                title: const Text('ছবি দেখুন'),
+                onTap: () => Navigator.pop(sheetContext, 'view'),
+              ),
+            if (hasLocal)
+              ListTile(
+                leading:
+                    const Icon(Icons.delete_outline, color: Colors.redAccent),
+                title: const Text('ছবি মুছে ফেলুন'),
+                subtitle: t.hasServerPhoto
+                    ? const Text('সার্ভারের ছবি মুছবে না',
+                        style: TextStyle(fontSize: 12))
+                    : null,
+                onTap: () => Navigator.pop(sheetContext, 'delete'),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (action == null || !mounted) return;
+    switch (action) {
+      case 'camera':
+        await _capturePhoto(t);
+        break;
+      case 'gallery':
+        await _pickFromGallery(t);
+        break;
+      case 'download':
+        await _downloadFromServer(t);
+        break;
+      case 'view':
+        _viewPhoto(t);
+        break;
+      case 'delete':
+        await _clearPhoto(t);
+        break;
+    }
+  }
+
+  Future<void> _capturePhoto(TeacherInfo t) async {
+    final path = await Navigator.of(context).push<String>(
+      MaterialPageRoute(builder: (_) => TeacherPhotoScreen(teacher: t)),
+    );
+    if (path == null || !mounted) return;
+    await _applyPhoto(t, path);
+  }
+
+  Future<void> _pickFromGallery(TeacherInfo t) async {
+    final List<PlatformFile> files;
+    try {
+      files = await FilePicker.pickFiles(type: FileType.image);
+    } catch (e) {
+      _toast('গ্যালারি খোলা যায়নি: $e', bad: true);
+      return;
+    }
+    final src = files.isEmpty ? null : files.first.path;
+    if (src == null || !mounted) return;
+    await _applyPhoto(t, src);
+  }
+
+  /// ক্যামেরা/গ্যালারির ছবি ফোনে বসায় (সার্ভারে যাওয়ার অপেক্ষায়)।
+  Future<void> _applyPhoto(TeacherInfo t, String srcPath) async {
+    final ok = await context.read<TeacherProvider>().setPhoto(t, srcPath);
+    // অস্থায়ী ফাইল (ক্যামেরা প্রিভিউ থেকে এসেছে) — কপি হওয়ার পর মুছে ফেলা
+    if (srcPath.contains('teacher_photo')) {
+      try {
+        final f = File(srcPath);
+        if (await f.exists()) await f.delete();
+      } catch (_) {}
+    }
+    if (!mounted) return;
+    _toast(ok ? 'ছবি সেব হয়েছে' : 'ছবি সেব করা যায়নি', bad: !ok);
+  }
+
+  /// সার্ভার থেকে ছবি নামায় (sha যাচাই সহ)।
+  Future<void> _downloadFromServer(TeacherInfo t) async {
+    final report =
+        await context.read<SyncService>().importTeacherPhotos(only: t);
+    if (!mounted) return;
+    final msg = report.note.isNotEmpty
+        ? report.note
+        : 'ছবি আনা হয়েছে ${report.imported}টি'
+            '${report.failed > 0 ? ' · ব্যর্থ ${report.failed}' : ''}';
+    _toast(msg, bad: report.imported == 0);
+  }
+
+  void _viewPhoto(TeacherInfo t) {
+    final path = t.photoPath;
+    if (path == null || path.isEmpty) return;
+    showDialog<void>(
+      context: context,
+      builder: (dialogContext) => Dialog(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Padding(
+              padding: const EdgeInsets.all(12),
+              child: Text(t.displayName,
+                  style: const TextStyle(
+                      fontWeight: FontWeight.bold, fontSize: 16)),
+            ),
+            Flexible(child: Image.file(File(path), fit: BoxFit.contain)),
+            Padding(
+              padding: const EdgeInsets.all(8),
+              child: TextButton(
+                onPressed: () => Navigator.pop(dialogContext),
+                child: const Text('বন্ধ'),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _clearPhoto(TeacherInfo t) async {
+    final ok = await context.read<TeacherProvider>().clearPhoto(t);
+    if (!mounted) return;
+    _toast(ok ? 'ছবি মুছে ফেলা হয়েছে' : 'মুছে ফেলা যায়নি', bad: !ok);
+  }
+
+  void _toast(String msg, {bool bad = false}) {
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(msg),
+      backgroundColor: bad ? Colors.red.shade700 : null,
+    ));
   }
 
   void _confirmDelete(TeacherInfo t) {

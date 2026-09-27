@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
+
 import '../models/sync_models.dart';
 
 /// সার্ভার-কল ব্যর্থ হলে ছোঁড়া হয়। [status] = HTTP কোড (0 = নেটওয়ার্ক/টাইমআউট)।
@@ -181,6 +183,7 @@ class SyncApi {
       now: '${m['now'] ?? ''}',
       students: _rows(m['students']),
       documents: _rows(m['documents']),
+      teachers: _rows(m['teachers']),
     );
   }
 
@@ -204,12 +207,15 @@ class SyncApi {
     );
   }
 
-  /// একটি ডকুমেন্ট (ছবি) আপলোড — multipart/form-data হাতে বানিয়ে।
-  /// সার্ভার নিজেই ফাইলের sha256 হিসাব করে (ক্লায়েন্টের মান বিশ্বাস করে না)।
-  Future<PushDocResult> pushDoc({
-    required String dakhila,
-    required String docType,
+  /// multipart/form-data POST — টেক্সট-ফিল্ড + একটি ফাইল। `push_doc.php`
+  /// ও `push_teacher.php` দুটোই এটা ব্যবহার করে (একই ফরম্যাট-বিল্ডিং)।
+  Future<Map<String, dynamic>> _postFormFile({
+    required String endpoint,
+    required Map<String, String> fields,
     required File file,
+    required String fileField,
+    required String filename,
+    String mime = 'image/jpeg',
     int timeoutMs = 120000,
   }) async {
     if (baseUrl.isEmpty) {
@@ -218,28 +224,19 @@ class SyncApi {
     if (!await file.exists()) {
       throw const SyncApiException(0, 'NO_FILE', 'ফাইল খুঁজে পাওয়া যায়নি');
     }
-    final ext = file.path.contains('.')
-        ? file.path.split('.').last.toLowerCase()
-        : 'jpg';
-    final mime = ext == 'png'
-        ? 'image/png'
-        : (ext == 'pdf' ? 'application/pdf' : 'image/jpeg');
     final bytes = await file.readAsBytes();
     final boundary =
         '----dakhila${DateTime.now().microsecondsSinceEpoch.toRadixString(16)}';
 
     final head = StringBuffer();
-    void field(String name, String value) {
+    fields.forEach((name, value) {
       head.write('--$boundary\r\n');
       head.write('Content-Disposition: form-data; name="$name"\r\n\r\n');
       head.write('$value\r\n');
-    }
-
-    field('dakhila', dakhila);
-    field('doc_type', docType);
+    });
     head.write('--$boundary\r\n');
-    head.write(
-        'Content-Disposition: form-data; name="file"; filename="$dakhila.$ext"\r\n');
+    head.write('Content-Disposition: form-data; name="$fileField"; '
+        'filename="$filename"\r\n');
     head.write('Content-Type: $mime\r\n\r\n');
     final tail = '\r\n--$boundary--\r\n';
 
@@ -252,9 +249,7 @@ class SyncApi {
     final client = _client(timeoutMs);
     final limit = Duration(milliseconds: timeoutMs);
     try {
-      final req = await client
-          .openUrl('POST', _uri('push_doc.php'))
-          .timeout(limit);
+      final req = await client.openUrl('POST', _uri(endpoint)).timeout(limit);
       req.headers.set(HttpHeaders.acceptHeader, 'application/json');
       if (token.isNotEmpty) {
         req.headers.set(HttpHeaders.authorizationHeader, 'Bearer $token');
@@ -265,11 +260,7 @@ class SyncApi {
       req.add(bodyBytes);
       final res = await req.close().timeout(limit);
       final text = await res.transform(utf8.decoder).join().timeout(limit);
-      final map = _decode(res.statusCode, text);
-      return PushDocResult(
-        skipped: map['skipped'] == true,
-        storagePath: '${map['storage_path'] ?? ''}',
-      );
+      return _decode(res.statusCode, text);
     } on SyncApiException {
       rethrow;
     } on TimeoutException {
@@ -278,10 +269,75 @@ class SyncApi {
       throw SyncApiException(
           0, 'NETWORK', 'সংযোগ ব্যর্থ: ${e.osError?.message ?? e.message}');
     } catch (e) {
-      throw SyncApiException(0, 'IO', 'আপলোড ব্যর্থ: $e');
+      if (e is SyncApiException) rethrow;
+      throw SyncApiException(0, 'UPLOAD_FAILED', 'আপলোড ব্যর্থ: $e');
     } finally {
       client.close(force: true);
     }
+  }
+
+  /// একটি ডকুমেন্ট (ছবি) আপলোড — multipart/form-data হাতে বানিয়ে।
+  /// সার্ভার নিজেই ফাইলের sha256 হিসাব করে (ক্লায়েন্টের মান বিশ্বাস করে না)।
+  Future<PushDocResult> pushDoc({
+    required String dakhila,
+    required String docType,
+    required File file,
+    int timeoutMs = 120000,
+  }) async {
+    final ext = file.path.contains('.')
+        ? file.path.split('.').last.toLowerCase()
+        : 'jpg';
+    final mime = ext == 'png'
+        ? 'image/png'
+        : (ext == 'pdf' ? 'application/pdf' : 'image/jpeg');
+    final map = await _postFormFile(
+      endpoint: 'push_doc.php',
+      fields: {'dakhila': dakhila, 'doc_type': docType},
+      file: file,
+      fileField: 'file',
+      filename: '$dakhila.$ext',
+      mime: mime,
+      timeoutMs: timeoutMs,
+    );
+    return PushDocResult(
+      skipped: map['skipped'] == true,
+      storagePath: '${map['storage_path'] ?? ''}',
+    );
+  }
+
+  /// শিক্ষকের ছবি সার্ভারে আপলোড → `{storage_path, skipped}`। একই ছবি আগেই
+  /// থাকলে সার্ভার `skipped:true` দেয় (আবার ব্যান্ডউইথ খরচ হয় না)।
+  Future<PushTeacherResult> pushTeacherPhoto({
+    required String className,
+    required String forik,
+    required File file,
+    String? nameBn,
+    String? nameEn,
+    String? mobile,
+    int timeoutMs = 120000,
+  }) async {
+    final ext = file.path.contains('.')
+        ? file.path.split('.').last.toLowerCase()
+        : 'jpg';
+    final map = await _postFormFile(
+      endpoint: 'push_teacher.php',
+      fields: {
+        'class_name': className,
+        'forik': forik,
+        'name_bn': nameBn ?? '',
+        'name_en': nameEn ?? '',
+        'mobile': mobile ?? '',
+      },
+      file: file,
+      fileField: 'file',
+      filename: 'photo.${ext == 'jpeg' ? 'jpg' : ext}',
+      mime: ext == 'png' ? 'image/png' : 'image/jpeg',
+      timeoutMs: timeoutMs,
+    );
+    return PushTeacherResult(
+      skipped: map['skipped'] == true,
+      storagePath: '${map['storage_path'] ?? ''}',
+    );
   }
 
   /// সার্ভারে নতুন সংস্করণ আছে কি না যাচাই করে।
@@ -321,23 +377,7 @@ class SyncApi {
       if (res.statusCode >= 400) {
         throw SyncApiException(res.statusCode, 'HTTP_${res.statusCode}', 'ডাউনলোড ব্যর্থ (${res.statusCode})');
       }
-
-      final total = res.contentLength;
-      var received = 0;
-      final sink = destFile.openWrite();
-      try {
-        await for (final chunk in res) {
-          received += chunk.length;
-          sink.add(chunk);
-          if (onProgress != null) {
-            onProgress(received, total);
-          }
-        }
-        await sink.flush();
-      } finally {
-        // স্ট্রিম ব্যর্থ হলেও sink বন্ধ — ফাইল-হ্যান্ডেল লিক নয়
-        await sink.close();
-      }
+      await _writeResponse(res, destFile, onProgress: onProgress);
       return destFile;
     } on SocketException catch (e) {
       throw SyncApiException(
@@ -348,5 +388,156 @@ class SyncApi {
     } finally {
       client.close(force: true);
     }
+  }
+
+  /// সার্ভারের ডকুমেন্ট ছবি ডাউনলোড করে [savePath]-এ নামায় (আমদানি-পাইপলাইন)।
+  ///
+  /// কল: `download_file.php?path=<documents.storage_path>` — সার্ভার নিজেই
+  /// টোকেন ও "এই পথটি নিবন্ধিত" যাচাই করে (path-traversal অসম্ভব), আর হেডারে
+  /// ডেটাবেজের `X-File-Sha256`/`X-File-Size` পাঠায়।
+  ///
+  /// যাচাই: [sha256] (pull-এ পাওয়া `cloud_docs.file_sha256`) থাকলে সেটিই,
+  /// না থাকলে হেডারের মান — ডাইজেস্ট না মিললে ফাইল মুছে `SHA_MISMATCH`
+  /// ছোঁড়ে (নষ্ট/অসম্পূর্ণ কোনো ফাইল থেকে যায় না)।
+  Future<File> downloadDocument({
+    required String storagePath,
+    required String savePath,
+    String? sha256,
+    void Function(int received, int total)? onProgress,
+    int timeoutMs = 120000,
+  }) async {
+    if (baseUrl.isEmpty) {
+      throw const SyncApiException(0, 'NO_SERVER', 'সার্ভারের ঠিকানা দেওয়া হয়নি');
+    }
+    final client = _client(timeoutMs);
+    final limit = Duration(milliseconds: timeoutMs);
+    final dest = File(savePath);
+    if (await dest.exists()) {
+      await dest.delete();
+    }
+    await dest.parent.create(recursive: true);
+    try {
+      final req = await client
+          .getUrl(_uri('download_file.php', {'path': storagePath}))
+          .timeout(limit);
+      req.headers.set(HttpHeaders.acceptHeader, '*/*');
+      if (token.isNotEmpty) {
+        req.headers.set(HttpHeaders.authorizationHeader, 'Bearer $token');
+      }
+      final res = await req.close().timeout(limit);
+      if (res.statusCode >= 400) {
+        throw SyncApiException(res.statusCode, 'HTTP_${res.statusCode}',
+            'ডকুমেন্ট ডাউনলোড ব্যর্থ (${res.statusCode})');
+      }
+      // আগে pull-এ পাওয়া মান (পুরনো ফোনে শুধু এটাই থাকে), তাই না-থাকলে হেডার
+      final headerSha = res.headers.value('x-file-sha256');
+      await _writeResponse(res, dest,
+          onProgress: onProgress, expectSha256: sha256 ?? headerSha);
+      return dest;
+    } on SyncApiException {
+      rethrow;
+    } on TimeoutException {
+      throw const SyncApiException(0, 'TIMEOUT', 'ডাউনলোড টাইমআউট');
+    } on SocketException catch (e) {
+      throw SyncApiException(
+          0, 'NETWORK', 'ডাউনলোড সংযোগ ব্যর্থ: ${e.osError?.message ?? e.message}');
+    } catch (e) {
+      if (e is SyncApiException) rethrow;
+      throw SyncApiException(0, 'DOWNLOAD_FAILED', 'ডকুমেন্ট ডাউনলোড ব্যর্থ: $e');
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  /// শিক্ষকের ছবি সার্ভার থেকে ডাউনলোড (`fetch_teacher.php`) — [savePath]-এ নামায়
+  /// এবং [sha256] দিলে ডাইজেস্ট যাচাই করে (না মিললে ফাইল মুছে `SHA_MISMATCH`)।
+  Future<File> downloadTeacherPhoto({
+    required String className,
+    required String forik,
+    required String savePath,
+    String? sha256,
+    void Function(int received, int total)? onProgress,
+    int timeoutMs = 120000,
+  }) async {
+    if (baseUrl.isEmpty) {
+      throw const SyncApiException(0, 'NO_SERVER', 'সার্ভারের ঠিকানা দেওয়া হয়নি');
+    }
+    final client = _client(timeoutMs);
+    final limit = Duration(milliseconds: timeoutMs);
+    final dest = File(savePath);
+    if (await dest.exists()) await dest.delete();
+    await dest.parent.create(recursive: true);
+    try {
+      final req = await client
+          .getUrl(_uri('fetch_teacher.php',
+              {'class_name': className, 'forik': forik}))
+          .timeout(limit);
+      req.headers.set(HttpHeaders.acceptHeader, '*/*');
+      if (token.isNotEmpty) {
+        req.headers.set(HttpHeaders.authorizationHeader, 'Bearer $token');
+      }
+      final res = await req.close().timeout(limit);
+      if (res.statusCode >= 400) {
+        throw SyncApiException(res.statusCode, 'HTTP_${res.statusCode}',
+            'শিক্ষকের ছবি নামানো ব্যর্থ (${res.statusCode})');
+      }
+      final headerSha = res.headers.value('x-file-sha256');
+      await _writeResponse(res, dest,
+          onProgress: onProgress, expectSha256: sha256 ?? headerSha);
+      return dest;
+    } on SyncApiException {
+      rethrow;
+    } on TimeoutException {
+      throw const SyncApiException(0, 'TIMEOUT', 'ডাউনলোড টাইমআউট');
+    } on SocketException catch (e) {
+      throw SyncApiException(
+          0, 'NETWORK', 'সংযোগ ব্যর্থ: ${e.osError?.message ?? e.message}');
+    } catch (e) {
+      if (e is SyncApiException) rethrow;
+      throw SyncApiException(0, 'DOWNLOAD_FAILED', 'ছবি ডাউনলোড ব্যর্থ: $e');
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  /// HTTP রেসপন্সের বডি [dest]-এ স্ট্রিম (প্রগ্রেস-সহ); শেষে [expectSha256]
+  /// থাকলে ডাইজেস্ট মিলিয়ে দেখে — না মিললে ফাইল মুছে দিয়ে ব্যর্থতা ছোঁড়ে।
+  /// APK-আপডেট ও ডকুমেন্ট-আমদানি দুটোই এটাই ব্যবহার করে (একই স্ট্রিমিং-নিয়ম)।
+  Future<File> _writeResponse(
+    HttpClientResponse res,
+    File dest, {
+    void Function(int received, int total)? onProgress,
+    String? expectSha256,
+  }) async {
+    final total = res.contentLength;
+    var received = 0;
+    final sink = dest.openWrite();
+    try {
+      await for (final chunk in res) {
+        received += chunk.length;
+        sink.add(chunk);
+        if (onProgress != null) {
+          onProgress(received, total);
+        }
+      }
+      await sink.flush();
+    } finally {
+      // স্ট্রিম ব্যর্থ হলেও sink বন্ধ — ফাইল-হ্যান্ডেল লিক নয়
+      await sink.close();
+    }
+    final want = (expectSha256 ?? '').trim().toLowerCase();
+    if (want.isNotEmpty) {
+      final digest = await sha256.bind(dest.openRead()).first;
+      if (digest.toString().toLowerCase() != want) {
+        try {
+          await dest.delete();
+        } catch (_) {
+          // মুছতে না-পারলেও ফাইল কখনোই "সফল" হিসেবে ফেরত যাবে না
+        }
+        throw const SyncApiException(
+            0, 'SHA_MISMATCH', 'ফাইল যাচাই ব্যর্থ — আবার চেষ্টা করুন');
+      }
+    }
+    return dest;
   }
 }

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../providers/student_provider.dart';
 import '../services/sync_api.dart';
 import '../services/sync_service.dart';
 import '../utils/gallery_saver.dart';
@@ -171,6 +172,7 @@ class _SyncScreenState extends State<SyncScreen> with WidgetsBindingObserver {
               if (s.isLoggedIn) ...[
                 _statusCard(sync),
                 _uploadCard(sync),
+                _importCard(sync),
                 const SizedBox(height: 12),
                 _logsCard(sync),
               ],
@@ -481,6 +483,60 @@ class _SyncScreenState extends State<SyncScreen> with WidgetsBindingObserver {
                 label: const Text('তালিকা সার্ভারে পাঠান + সিঙ্ক'),
               ),
             ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// সার্ভার থেকে সব ছবি আনুন (সব ছাত্র)। সিঙ্ক-পর্বে শুধু ক্লাউড-রেজিস্ট্রি
+  /// আসে — ফাইল আনা আলাদা ধাপ, তাই এটি ম্যানুয়াল বোতাম (সিংকের মতোই স্পষ্ট
+  /// ইউজার-চাপ, তাই `force: true` — "শুধু ওয়াইফাই" নিয়ম এখানে শিথিল)।
+  Future<void> _importAll(SyncService svc) async {
+    final report = await svc.importCloudDocs(force: true);
+    // নামানো ছবি এখন ফোনের ডকুমেন্ট-লিস্টে — প্রোভাইডারের ক্যাশ না
+    // হালনাগাদ করলে গ্যালারি/ড্যাশবোর্ড পুরনো তালিকা দেখাতে থাকে
+    if (report.imported > 0 && mounted) {
+      await context.read<StudentProvider>().load();
+    }
+    if (!mounted) return;
+    _setMessage(report.summary,
+        ok: report.failed == 0 && report.error == null);
+  }
+
+  /// "সার্ভার থেকে ছবি আনুন" — ক্লাউডে আছে কিন্তু এই ফোনে নেই এমন ছবি।
+  Widget _importCard(SyncService sync) {
+    final busy = sync.isBusy;
+    final total = sync.cloudDocTotal;
+    final parts = <String>[
+      for (final e in sync.cloudStats.entries)
+        if (e.value > 0) '${e.key} ${e.value}',
+    ];
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            _sectionTitle(
+                Icons.cloud_download, 'সার্ভার থেকে ছবি আনুন', Colors.teal),
+            const SizedBox(height: 6),
+            Text(
+              total == 0
+                  ? 'সার্ভারের সব ছবি এই ফোনে আছে — আনার কিছু নেই।'
+                  : 'সার্ভারে $total টি ছবি আছে যা এই ফোনে নেই'
+                      '${parts.isEmpty ? '' : ' (${parts.join(' • ')})'}.\n'
+                      'আনলে ছাত্রের নিজের ফোল্ডারে বসবে — এরপর সাধারণভাবে '
+                      'দেখা/প্রিন্ট/জিপ করা যাবে।',
+              style: const TextStyle(fontSize: 11, color: Colors.black54),
+            ),
+            const SizedBox(height: 10),
+            FilledButton.icon(
+              onPressed: busy || total == 0 ? null : () => _importAll(sync),
+              icon: const Icon(Icons.download),
+              label: Text(total == 0 ? 'আনার কিছু নেই' : 'সব ছবি আনুন ($total)'),
+            ),
           ],
         ),
       ),

@@ -32,8 +32,11 @@ class MyApp extends StatelessWidget {
         ChangeNotifierProvider(create: (_) => CaseNotesProvider()),
         // S2: অফলাইন-ফার্স্ট সিঙ্ক ইঞ্জিন। লগইন না থাকলেও ক্ষতি নেই —
         // ব্যাজ/হিসাব দেখায়, নেটওয়ার্ক-বাধ্যতা কিছুই তৈরি করে না।
+        // `teachers:` দিয়ে শিক্ষক-প্রোভাইডার জুড়ে দেওয়া — pull-এ সার্ভার থেকে
+        // শিক্ষক-ছবির তথ্য এলে তালিকা সঙ্গে সঙ্গে হালনাগাদ হয় (v16)।
         ChangeNotifierProvider(
-            create: (_) => SyncService(prefs: prefs)..init()),
+            create: (ctx) => SyncService(
+                prefs: prefs, teachers: ctx.read<TeacherProvider>())..init()),
       ],
       child: Consumer<StudentProvider>(
         builder: (_, provider, __) => MaterialApp(

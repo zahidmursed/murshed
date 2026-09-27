@@ -9,17 +9,22 @@ dedup, ডাউনলোড hash-মিল, admin পরিসংখ্যা�
 
 | ফাইল | কাজ |
 |---|---|
-| `schema.sql` | ৬টি টেবিল (users, auth_tokens, students, documents, case_notes, sync_log) — **পুনরায় চালানো নিরাপদ** |
+| `schema.sql` | ৭টি টেবিল (users, auth_tokens, students, documents, case_notes, sync_log, **teachers**) — **পুনরায় চালানো নিরাপদ** |
 | `api/config.php` | DB সংযোগ + সাহায্যকারী ফাংশন (এখানেই পাসওয়ার্ড) |
 | `api/login.php` | ইমেইল+পাসওয়ার্ড → ৬০ দিনের টোকেন |
 | `api/pull.php` | ছাত্র/ডক-তালিকা delta (`since` দিলে শুধু বদলানোটা) |
 | `api/push_doc.php` | ছবি-আপলোড (sha256-dedup, jpeg/png ≤১০MB) |
-| `api/download_file.php` | ছবি ফেরত (টোকেন+নিবন্ধন যাচাই, path-traversal নিরাপদ) |
+| `api/download_file.php` | ছবি ফেরত (টোকেন+নিবন্ধন যাচাই, path-traversal নিরাপদ) — **অ্যাপের "সার্ভার থেকে ছবি আনুন"** পথ; `X-File-Sha256`/`X-File-Size` হেডারে ডেটাবেজের হিসাব (ফোন ডাউনলোড-পরে যাচাই করে) |
+| `api/push_teacher.php` | শিক্ষকের ছবি আপলোড (`class_name,forik_no,file`) → `storage_path`; একই ছবি (sha256) আগে থাকলে `{skipped:true}` — **অ্যাপের শিক্ষক-ছবি ক্যামেরা** পথ |
+| `api/fetch_teacher.php` | GET `?class_name=…&forik_no=…` → শিক্ষকের ছবি (টোকেন যাচাই) + `X-File-Sha256` হেডার |
 | `api/admin_stats.php` | admin: ক্লাসভিত্তিক অগ্রগতি + সিঙ্ক-লগ |
 | `api/create_user.php` | CLI-তে admin/শিক্ষক তৈরি (শুধু টার্মিনাল থেকে চলে) |
 | `api/.htaccess` | Authorization হেডার পাস + আপলোড-সীমা |
 | `uploads/.htaccess` | আপলোড করা ফোল্ডারে কোনো স্ক্রিপ্ট চলবে না |
+| `admin/teachers.php` | admin: শিক্ষক-তালিকা (ক্লাস/ফরিক ফিল্টার + সার্চ) ও ছোট থাম্বনেইল |
+| `admin/teacher_photo.php` | admin: শিক্ষকের ছবি দেখানো (টোকেন যাচাই + ডিবিতে নিবন্ধিত পথ মাত্র) |
 | `smoke-test.ps1` | উপরের সব কিছু স্বয়ংক্রিয়ভাবে পরীক্ষা করে |
+| `smoke_teacher_photo.php` | শিক্ষক-ছবির আপলোড→ডাউনলোড→sha-যাচাই→pull→৪০১ পরীক্ষা |
 
 ---
 
@@ -106,6 +111,12 @@ pwsh -File D:\dakhila_camera\server\smoke-test.ps1 `
 ```
 সব ঠিক থাকলে শেষ লাইন: `=== ফল: 17 পাস • 0 ফেল ===`
 
+শিক্ষকের ছবির জন্য আলাদা পরীক্ষা (শুধু বেস-ঠিকানা লাগে — টোকেন DB থেকে নেয়):
+```powershell
+D:\xampp\php\php.exe -S 127.0.0.1:8099 -t D:\dakhila_camera    # আলাদা টার্মিনাল
+D:\xampp\php\php.exe D:\dakhila_camera\server\smoke_teacher_photo.php http://127.0.0.1:8099/api/
+```
+
 Apache ছাড়া দ্রুত পরীক্ষা:
 ```powershell
 D:\xampp\php\php.exe -S 127.0.0.1:8123 -t D:\dakhila_camera\server     # আলাদা টার্মিনাল
@@ -119,12 +130,50 @@ pwsh -File .\server\smoke-test.ps1 -Base http://127.0.0.1:8123/api -Email ... -P
 | `api/login.php` | POST JSON | `{email,password,device_id?}` → `{token, user}` (টোকেন বৈধ ৬০ দিন) |
 | `api/pull.php` | GET | `?since=YYYY-MM-DD HH:MM:SS` → `{students:[], documents:[], now}` |
 | `api/push_doc.php` | POST multipart | `dakhila, doc_type(PHOTO/BIRTH/FORM), file` → `{storage_path}` বা `{skipped:true}` |
-| `api/download_file.php` | GET | `?path=docs/554/BIRTH.jpg` → ছবি (টোকেন প্রয়োজন) |
+| `api/push_teacher.php` | POST multipart | `class_name, forik_no, file, name?` → `{storage_path}` বা `{skipped:true}` (একই sha আগে থাকলে) |
+| `api/fetch_teacher.php` | GET | `?class_name=…&forik_no=…` → শিক্ষকের ছবি + `X-File-Sha256` (ফোন যাচাই করে) |
+| `api/download_file.php` | GET | `?path=docs/554/BIRTH.jpg` → ছবি (টোকেন প্রয়োজন) + `X-File-Sha256`/`X-File-Size` হেডার (ডেটাবেজের হিসাব) |
 | `api/admin_stats.php` | GET | admin: মোট/ছবি-তোলা/ডক + ক্লাসভিত্তিক + শেষ ২০টি সিঙ্ক |
 | `create_user.php` | CLI | ইউজার তৈরি |
 
 প্রত্যেক টোকেন-প্রয়োজনীয় কলে হেডার: `Authorization: Bearer <token>`
 সার্ভারের সময়ই পরের `since` — ডিভাইস ঘড়ির ভুল হলেও sync নষ্ট হয় না।
+
+## শিক্ষকের ছবি (টিচার ফটো)
+
+অ্যাপে **ক্লাস → শিক্ষক → ছবি** থেকে ক্যামেরা/গ্যালারি থেকে ছবি তোলা যায়, যা:
+
+1. ফোনে `DakhilaCamera/teachers/<ক্লাস>/Forik_n/` ফোল্ডারে জমা হয়, আর
+   `teachers.photo_*` কলামে `local` → `pending` হিসেবে চিহ্নিত হয়।
+2. **সিঙ্কের সময়** `push_teacher.php`-এ ওঠে (`uploads/teachers/m/<hash>.jpg`)।
+   একই ছবি (sha256) আগে থাকলে সার্ভার `{skipped:true}` দেয় — ডুপ্লিকেট ব্যান্ডউইথ
+   ও ফাইল লাগে না।
+3. অন্য ফোনে **সিঙ্ক** করলে `pull.php`-এর `teachers`-তে ছবির তথ্য আসে (`cloud`);
+   "সার্ভার থেকে নামান" চাপলে `fetch_teacher.php` থেকে ডাউনলোড হয়, **sha256
+   মিলিয়ে** তবেই ফাইলটি রাখা হয় (না মিললে মুছে `SHA_MISMATCH` — নষ্ট ছবি থাকে না)।
+4. admin প্যানেলের **শিক্ষক** পাতায় একই তালিকা + ছোট থাম্বনেইল দেখা যায়।
+
+## অ্যাপ থেকে ছবি আমদানি (সার্ভার → ফোন)
+
+অফিসের ফোনে তোলা ছবি/জন্মসনদ/ফরম অন্য শিক্ষকের ফোনে বা নতুন ফোনে নামাতে:
+
+1. **সিঙ্ক** (`ক্লাউড সিঙ্ক` স্ক্রিন → "এখন সিঙ্ক করুন") — `pull` সার্ভারের
+   ডক-তালিকা নিয়ে আসে; ফোনে না-থাকা ডকগুলো "ক্লাউড" তালিকায় জমা হয়
+   (`cloud_docs` + `file_sha256`/`file_size`)।
+2. **"সার্ভার থেকে ছবি আনুন"** বোতাম (সিঙ্ক স্ক্রিনে) অথবা ছাত্রের ডক-ড্যাশবোর্ডে
+   সেই স্লটে "সার্ভার থেকে আনুন" — ছবি ডাউনলোড হয় ছাত্রের নিজের `v2` ফোল্ডারে
+   (`DakhilaCamera/v2/<ক্লাস>/Forik_n/<দাখিলা>/<টাইপ>/…`) আর লোকাল DB-তে
+   `documents` রো হিসেবে জমা হয় (`sync_state='synced'`, `storage_path` = সার্ভারের পথ)।
+   এরপর দেখা/প্রিন্ট/গ্যালারি/জিপ এক্সপোর্ট স্বাভাবিকভাবেই কাজ করে।
+3. প্রতিটি ফাইল ডাউনলোডের পর **sha256 যাচাই** হয় (DB-র হিসাবের সাথে মিলিয়ে); না
+   মিললে ফাইল মুছে `SHA_MISMATCH` — নষ্ট ছবি ফোনে থাকে না।
+4. সার্ভারে ফাইল না থাকলে (404) ফোনের পুরনো রেজিস্ট্রি-রো মুছে যায় (বারবার
+   ব্যর্থ হওয়া ঠেকায়)। ছাত্রের তালিকা না থাকলে আগে একবার সিঙ্ক করতে হয়।
+
+সার্ভার-পাশে নতুন কোনো টেবিল বা এন্ডপয়েন্ট লাগে না — `documents`-এ
+`storage_path`, `file_sha256`, `file_size`, `mime_type` আগে থেকেই আছে
+(`pull.php` `SELECT *` দেয়)। শুধু `download_file.php` এখন DB-র হিসাব থেকে
+MIME ও sha256 হেডারে পাঠায়, যাতে ফোন যাচাই করে ফাইল নিতে পারে।
 
 ## ট্রাবলশুটিং (যা যা লাইভে ধরা পড়েছে)
 

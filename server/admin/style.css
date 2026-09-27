@@ -225,3 +225,7 @@ main { max-width: 1280px; }
 .login-wrap label { display: block; margin: 10px 0 4px; font-weight: 600; }
 .login-wrap input { width: 100%; }
 .login-wrap button { width: 100%; margin-top: 14px; }
+
+/* শিক্ষক-ছবির থাম্বনেইল (teachers.php) */
+img.thumb { width: 44px; height: 44px; object-fit: cover; border-radius: 50%;
+  border: 1px solid var(--line); display: block; }

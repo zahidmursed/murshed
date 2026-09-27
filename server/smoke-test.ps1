@@ -133,6 +133,19 @@ if ($Photo -and $Dakhila) {
     Check 'ডাউনলোড করা ছবি হুবহু একই (sha256)' ($dlHash -eq $localHash)
     Remove-Item $tmp -Force
 
+    # অ্যাপের "সার্ভার থেকে ছবি আনুন" এই হেডার থেকে ডাউনলোড-পরে যাচাই করে
+    $head = $null
+    try {
+      $head = Invoke-WebRequest -Uri "$Base/download_file.php?path=$rel" `
+        -Headers @{ Authorization = "Bearer $token" } -Method Head -ErrorAction Stop
+    } catch {
+      # HEAD সাপোর্ট না-করলে উপেক্ষা (পরীক্ষা উদ্দেশ্যে আবশ্যক নয়)
+    }
+    if ($head) {
+      $hSha = "$($head.Headers['X-File-Sha256'])".ToLower()
+      Check 'X-File-Sha256 হেডার = ফাইলের হিসাব' ($hSha -eq $localHash) "header=$hSha"
+    }
+
     $r = Call 'GET' "$Base/pull.php?since=2000-01-01%2000:00:00" $token
     $doc = $r.data.documents | Where-Object { $_.dakhila -eq $Dakhila -and $_.doc_type -eq $DocType } | Select-Object -First 1
     Check 'push-এর রেকর্ড pull-এ দেখা যাচ্ছে' ($null -ne $doc)

@@ -227,11 +227,22 @@ class PullResult {
   final String now;
   final List<Map<String, dynamic>> students;
   final List<Map<String, dynamic>> documents;
+
+  /// শিক্ষক-তালিকা ও তাঁদের ছবির মেটাডেটা (v16; পুরনো সার্ভারে খালি)।
+  final List<Map<String, dynamic>> teachers;
   const PullResult({
     required this.now,
     required this.students,
     required this.documents,
+    this.teachers = const [],
   });
+}
+
+/// push_teacher.php-এর রেসপন্স। [skipped] = একই ছবি (sha256) আগেই সার্ভারে আছে।
+class PushTeacherResult {
+  final bool skipped;
+  final String storagePath;
+  const PushTeacherResult({required this.skipped, required this.storagePath});
 }
 
 /// push_doc.php-এর রেসপন্স। [skipped] = একই ছবি (sha256) আগেই সার্ভারে আছে।

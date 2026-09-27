@@ -10,6 +10,7 @@ function layout_header(string $title, ?array $user = null): void
     $nav = [
         'index.php'     => 'ড্যাশবোর্ড',
         'students.php'  => 'ছাত্র-তালিকা',
+        'teachers.php'  => 'শিক্ষক তালিকা',
         'import_results.php' => 'নম্বর এন্ট্রি',
         'report.php'    => 'রিপোর্ট',
         'sync_log.php'  => 'সিঙ্ক লগ',

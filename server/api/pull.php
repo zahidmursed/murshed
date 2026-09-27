@@ -12,6 +12,7 @@ $user = require_user();
 $since = $_GET['since'] ?? null;
 $students  = [];
 $documents = [];
+$teachers = []; // v16: শিক্ষক-তালিকা ও তাঁদের ছবি (সবসময় থাকে, খালি হতে পারে)
 
 // সার্ভারের সময় আগে নেওয়া হয়: `since` হিসেবে এটাই ফেরত যায়, আর পরে নিলে
 // কুয়েরির মাঝ-ফাঁকে আপডেট হওয়া রেকর্ড পরের delta-তে চিরকালের মতো বাদ পড়ত
@@ -30,11 +31,19 @@ if ($since && preg_match('/^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}/', $since)) {
     $stmt->bind_param('s', $ts);
     $stmt->execute();
     $documents = $stmt->get_result()->fetch_all(MYSQLI_ASSOC);
+
+    // শিক্ষক-তালিকা + ছবি — একই ডেল্টা নিয়মে
+    $stmt = db()->prepare('SELECT * FROM teachers WHERE updated_at > ? ORDER BY updated_at');
+    $stmt->bind_param('s', $ts);
+    $stmt->execute();
+    $teachers = $stmt->get_result()->fetch_all(MYSQLI_ASSOC);
 } else {
     // প্রথম সিঙ্ক: সব (deleted_at NULL হোক বা না হোক — ফোনে মুছে-ফেলার প্রচার দরকার)
     $students = db()->query('SELECT * FROM students ORDER BY dakhila')
         ->fetch_all(MYSQLI_ASSOC);
     $documents = db()->query('SELECT * FROM documents ORDER BY dakhila, doc_type')
+        ->fetch_all(MYSQLI_ASSOC);
+    $teachers = db()->query('SELECT * FROM teachers ORDER BY class_name, forik')
         ->fetch_all(MYSQLI_ASSOC);
 }
 
@@ -44,4 +53,5 @@ json_out([
     'now'       => $now,
     'students'  => $students,
     'documents' => $documents,
+    'teachers'  => $teachers,
 ]);

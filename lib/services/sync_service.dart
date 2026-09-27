@@ -9,11 +9,14 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../db/database_helper.dart';
 import '../models/document.dart';
 import '../models/sync_models.dart';
+import '../models/teacher.dart';
+import '../providers/teacher_provider.dart';
 import '../utils/gallery_saver.dart';
+import 'storage_service.dart';
 import 'sync_api.dart';
 
 /// সিঙ্ক-ইঞ্জিনের অবস্থা (UI-তে দেখানোর জন্য)।
-enum SyncPhase { notConfigured, offline, idle, pulling, uploading }
+enum SyncPhase { notConfigured, offline, idle, pulling, downloading, uploading }
 
 /// S2: অফলাইন-ফার্স্ট সিঙ্ক ইঞ্জিন।
 ///
@@ -21,18 +24,29 @@ enum SyncPhase { notConfigured, offline, idle, pulling, uploading }
 /// সব কাজ আগের মতোই ফোনে হয়; সুযোগ পেলেই (ওয়াইফাই + অ্যাপ চালু) সার্ভারের
 /// সাথে মিলিয়ে নেয়।
 ///
-/// * **pull** — সার্ভারের ছাত্র-তালিকা/ডক-রেজিস্ট্রি নামায় (delta: `lastSyncAt`)
-/// * **push** — `sync_state != 'synced'` ছবিগুলো সার্ভারে ওঠায় (sha256 dedup)
+/// * **pull** — সার্ভারের ছাত্র-তালিকা/ডক-রেজিস্ট্রি নামায় (delta: `lastSyncAt`),
+///   এখন সঙ্গে **শিক্ষক-তালিকা ও তাঁদের ছবির মেটাডেটাও** (v16)
+/// * **push** — `sync_state != 'synced'` ছবিগুলো সার্ভারে ওঠায় (sha256 dedup),
+///   একইভাবে ক্যামেরায় তোলা **শিক্ষক-ছবি** (`pending`) ওঠে
 /// * **pushStudents** — admin চাইলে পুরো তালিকা সার্ভারে বসায়
 class SyncService extends ChangeNotifier {
-  SyncService({required SharedPreferences prefs, DatabaseHelper? db})
-      : _prefs = prefs,
-        _db = db ?? DatabaseHelper.instance {
+  SyncService({
+    required SharedPreferences prefs,
+    DatabaseHelper? db,
+    TeacherProvider? teachers,
+  })  : _prefs = prefs,
+        _db = db ?? DatabaseHelper.instance,
+        _teachers = teachers {
     _settings = SyncSettings.load(prefs);
   }
 
   final SharedPreferences _prefs;
   final DatabaseHelper _db;
+
+  /// শিক্ষক-তালিকার প্রোভাইডার (ঐচ্ছিক) — pull-এ শিক্ষক-ছবির তথ্য এলে
+  /// ইন-মেমরি তালিকা সঙ্গে সঙ্গে হালনাগাদ হয়, নইলে ডক-লেভেলেই কাজ হয়
+  /// (আগের ফোনে প্রোভাইডার না থাকলেও সিঙ্ক ভাঙবে না)।
+  final TeacherProvider? _teachers;
 
   late SyncSettings _settings;
   SyncSettings get settings => _settings;
@@ -63,6 +77,9 @@ class SyncService extends ChangeNotifier {
 
   int get pendingDocs => _counts['pending'] ?? 0;
   int get syncedDocs => _counts['synced'] ?? 0;
+
+  /// সার্ভারে আছে কিন্তু এই ফোনে নেই — আমদানি-বাটন/ব্যাজের হিসাব।
+  int get cloudDocTotal => _cloud.values.fold<int>(0, (a, b) => a + b);
 
   Map<String, int> _cloud = {};
   Map<String, int> get cloudStats => Map.unmodifiable(_cloud);
@@ -344,6 +361,8 @@ class SyncService extends ChangeNotifier {
     var uploaded = 0, skipped = 0, failed = 0, noStudent = 0;
     var added = 0, updated = 0, conflicts = 0, pulledDocs = 0;
     var pulledStudents = 0;
+    var teacherPhotos = 0; // শিক্ষক-ছবির অবস্থা বদলানো রো
+    var teacherSent = 0, teacherSendFailed = 0;
     var note = '';
 
     try {
@@ -359,6 +378,13 @@ class SyncService extends ChangeNotifier {
         conflicts = st.conflicts;
         pulledStudents = res.students.length;
         pulledDocs = await _db.applyServerDocuments(res.documents);
+        // শিক্ষক-তালিকা + ছবির মেটাডেটা (v16) — সার্ভার থেকে আসা `cloud`
+        // রেকর্ড `download` বাটনে দেখায়, নতুন শিক্ষক তালিকায় জুড়ে যায়
+        if (res.teachers.isNotEmpty) {
+          final t = _teachers;
+          teacherPhotos =
+              t != null ? await t.applyServerTeachers(res.teachers) : 0;
+        }
         if (res.now.isNotEmpty) {
           _settings.lastSyncAt = res.now;
           await _settings.save(_prefs);
@@ -395,6 +421,19 @@ class SyncService extends ChangeNotifier {
       noStudent = up.noStudent;
       note = up.note;
       if (up.error != null) _lastError = up.error!;
+
+      // ক্যামেরায় তোলা শিক্ষক-ছবি সার্ভারে (একই ধাপে, ওয়াইফাই-নিয়ম মানা হয়)
+      if (!_lastError.contains('সেশন শেষ')) {
+        final tp = await _uploadTeacherPhotos(api);
+        teacherSent = tp.sent;
+        teacherSendFailed = tp.failed;
+      }
+    }
+
+    if (teacherPhotos > 0 || teacherSent > 0 || teacherSendFailed > 0) {
+      final info = 'শিক্ষক-ছবি: হালনাগাদ $teacherPhotos · ওঠেছে $teacherSent'
+          '${teacherSendFailed > 0 ? ' · ব্যর্থ $teacherSendFailed' : ''}';
+      note = note.isEmpty ? info : '$note • $info';
     }
 
     try {
@@ -519,6 +558,128 @@ class SyncService extends ChangeNotifier {
         error: error);
   }
 
+  /// ক্যামেরায় তোলা অপেক্ষমাণ **শিক্ষক-ছবি** সার্ভারে পাঠায় (push_teacher.php)।
+  /// সার্ভার একই sha256 দেখে `skipped` জানায় — একই ছবি বারবার ওঠে না।
+  Future<_TeacherUploadResult> _uploadTeacherPhotos(SyncApi api) async {
+    var sent = 0, failed = 0;
+    final attempted = <String>{};
+    var round = 0;
+    while (round++ < 50) {
+      final rows = await _db.pendingTeacherPhotos(limit: 20);
+      final batch = rows
+          .where((t) => attempted.add('${t.className}|${t.forik}'))
+          .toList();
+      if (batch.isEmpty) break;
+      var stop = false;
+      for (final t in batch) {
+        final file = File(t.photoPath ?? '');
+        if (!await file.exists()) {
+          // ফাইল নেই — অপেক্ষা থেকে বাদ (একই ছবি বারবার চেষ্টা না)
+          await _db.clearTeacherPhoto(t.className, t.forik);
+          failed++;
+          continue;
+        }
+        _status = 'শিক্ষকের ছবি পাঠানো হচ্ছে: ${t.displayName}';
+        notifyListeners();
+        try {
+          final res = await api.pushTeacherPhoto(
+            className: t.className,
+            forik: t.forik,
+            file: file,
+            nameBn: t.nameBn,
+            nameEn: t.nameEn,
+            mobile: t.mobile,
+          );
+          await _db.markTeacherPhotoSynced(
+            className: t.className,
+            forik: t.forik,
+            serverPath: res.storagePath,
+            sha256: t.photoSha256,
+          );
+          sent++;
+        } on SyncApiException catch (e) {
+          failed++;
+          if (e.isAuth) {
+            _lastError = 'সেশন শেষ — আবার লগইন করুন';
+            stop = true;
+            break;
+          }
+          if (e.isNetwork) {
+            // নেট গেল — পরের সিঙ্কে আবার চেষ্টা হবে
+            stop = true;
+            break;
+          }
+          debugPrint('শিক্ষক-ছবি আপলোড ব্যর্থ: $e');
+        } catch (e) {
+          failed++;
+          debugPrint('শিক্ষক-ছবি আপলোড ব্যর্থ: $e');
+        }
+      }
+      if (stop) break;
+    }
+    await _teachers?.reload();
+    return _TeacherUploadResult(sent: sent, failed: failed);
+  }
+
+  /// সার্ভার থেকে **শিক্ষকের ছবি** নামায় (`cloud`) — শিক্ষক-তালিকার
+  /// "সার্ভার থেকে আনুন" বাটন থেকে ডাকা হয়। [only] দিলে শুধু ওই শিক্ষক।
+  Future<ImportReport> importTeacherPhotos({TeacherInfo? only}) async {
+    if (!isConfigured) return const ImportReport(note: 'সার্ভারে লগইন করা নেই');
+    if (_busy) return const ImportReport(note: 'সিঙ্ক চলছে…');
+    if (only != null && !only.needsPhotoDownload) {
+      return const ImportReport(note: 'সার্ভারে নতুন ছবি নেই');
+    }
+    _busy = true;
+    var imported = 0, failed = 0;
+    String? error;
+    try {
+      _phase = SyncPhase.downloading;
+      final api = _api;
+      var list = await _db.cloudTeacherPhotos();
+      if (only != null) {
+        list = list
+            .where((t) => t.className == only.className && t.forik == only.forik)
+            .toList();
+      }
+      for (final t in list) {
+        final dest = await StorageService.teacherPhotoPath(t.className, t.forik);
+        _status = 'শিক্ষকের ছবি নামানো হচ্ছে: ${t.displayName}';
+        notifyListeners();
+        try {
+          await api.downloadTeacherPhoto(
+            className: t.className,
+            forik: t.forik,
+            savePath: dest,
+            sha256: t.photoSha256,
+          );
+          await _db.setTeacherPhotoFromServer(
+            className: t.className,
+            forik: t.forik,
+            photoPath: dest,
+            sha256: t.photoSha256,
+            serverPath: t.photoServerPath,
+            serverAt: t.photoServerAt,
+          );
+          imported++;
+        } on SyncApiException catch (e) {
+          failed++;
+          error = e.message;
+          if (e.isAuth) break;
+        } catch (e) {
+          failed++;
+          error = '$e';
+        }
+      }
+      await _teachers?.reload();
+      return ImportReport(imported: imported, failed: failed, error: error);
+    } finally {
+      _busy = false;
+      _phase = SyncPhase.idle;
+      _status = '';
+      notifyListeners();
+    }
+  }
+
   /// বড় তালিকা ৫০০ করে ভাগ করে পাঠানো (টাইমআউট/মেমরি সীমা এড়াতে)।
   Future<PushStudentsResult> _pushStudentsInChunks(
       SyncApi api, List<Map<String, dynamic>> rows, bool replace) async {
@@ -569,6 +730,178 @@ class SyncService extends ChangeNotifier {
     await refresh();
     return ok;
   }
+
+  /// সার্ভার থেকে ছবি আনুন (server → phone আমদানি): `cloud_docs`-এ যেগুলো
+  /// ফোনে নেই, সেগুলো ডাউনলোড করে v2-ফোল্ডারে বসিয়ে `documents`-তে আনা হয়
+  /// (রেজিস্ট্রি-রো মুছে যায়)।
+  ///
+  /// * [dakhila] দিলে শুধু ওই ছাত্রের ৩ ডক, না-দিলে সব (রাউন্ডে ২৫টি; নেট
+  ///   গেলে সেখানেই থামে, পরের সিঙ্কে আবার)।
+  /// * sha256 না-মিললে ফাইল মুছে যায় (নষ্ট ছবি থাকে না); 404 হলে পুরনো
+  ///   রেজিস্ট্রি-রো মুছে দেওয়া হয়। [force] = ওয়াইফাই-নিয়ম উপেক্ষা (ম্যানুয়াল)।
+  Future<ImportReport> importCloudDocs({
+    String? dakhila,
+    bool force = false,
+  }) async {
+    if (!isConfigured) return const ImportReport(note: 'সার্ভারে লগইন করা নেই');
+    if (_busy) return const ImportReport(note: 'সিঙ্ক চলছে…');
+    _busy = true;
+    final startedAt = DateTime.now().toIso8601String();
+    var imported = 0, skipped = 0, failed = 0;
+    String? error;
+    try {
+      final wifiOk = force || !_settings.wifiOnly || await onWifi();
+      if (!wifiOk && cloudDocTotal > 0) {
+        return ImportReport(
+            note: '"শুধু ওয়াইফাই" চালু — $cloudDocTotal টি ছবি আনা বাকি '
+                '(ওয়াইফাই পেলে নিজেই নামবে)');
+      }
+
+      final api = _api;
+      _phase = SyncPhase.downloading;
+      final attempted = <String>{};
+      var round = 0;
+      while (round++ < 200) {
+        final rows =
+            await _db.importableCloudDocs(dakhila: dakhila, limit: 25);
+        final batch =
+            rows.where((r) => !attempted.contains(_cloudKey(r))).toList();
+        if (batch.isEmpty) break;
+        var stopAll = false;
+        for (final row in batch) {
+          attempted.add(_cloudKey(row));
+          final no = '${row['dakhila']}';
+          final typeName = '${row['doc_type']}';
+          DocType? type;
+          for (final t in DocType.values) {
+            if (t.name == typeName) type = t;
+          }
+          if (type == null) {
+            failed++;
+            continue;
+          }
+          final storagePath = '${row['storage_path'] ?? ''}';
+          if (storagePath.isEmpty) {
+            skipped++;
+            continue;
+          }
+          final ext = _extOf(storagePath, '${row['mime_type'] ?? ''}');
+          if (type == DocType.BIRTH && ext == 'pdf') {
+            // অ্যাপ-নীতি: জন্মসনদ কেবল ছবি (assignDocument-এর মতোই)
+            failed++;
+            error = 'দাখিলা $no — সার্ভারে জন্মসনদ PDF, এই ফোনে আনা যায় না';
+            continue;
+          }
+          final student = await _db.getStudentByDakhila(no);
+          if (student == null) {
+            // ফোল্ডার-পাথ বানানো যায় না — তালিকা এখনো আসেনি
+            failed++;
+            error = 'দাখিলা $no এই ফোনের তালিকায় নেই — আগে তালিকা সিঙ্ক করুন';
+            continue;
+          }
+          final dest = await StorageService.documentPath(
+            student.className,
+            student.forikNo,
+            no,
+            type,
+            ext,
+          );
+          _status = 'ছবি নামানো হচ্ছে — দাখিলা $no (${type.label}); '
+              'বাকি প্রায় ${cloudDocTotal - imported} টি';
+          notifyListeners();
+          try {
+            await api.downloadDocument(
+              storagePath: storagePath,
+              savePath: dest,
+              sha256:
+                  row['file_sha256'] == null ? null : '${row['file_sha256']}',
+            );
+            await _db.saveImportedDocument(
+              dakhila: no,
+              type: type,
+              filePath: dest,
+              ext: ext,
+              mimeType: (row['mime_type'] == null ||
+                      '${row['mime_type']}' == '')
+                  ? null
+                  : '${row['mime_type']}',
+              fileSize: (row['file_size'] as num?)?.toInt(),
+              storagePath: storagePath,
+              serverAt:
+                  row['synced_at'] == null ? null : '${row['synced_at']}',
+              capturedBy: row['captured_by'] == null
+                  ? null
+                  : '${row['captured_by']}',
+            );
+            imported++;
+          } on SyncApiException catch (e) {
+            if (e.status == 404) {
+              // সার্ভারে আর নেই (ফাইল মুছেছে/ডক ডিলিট) — পুরনো রেজিস্ট্রি বাদ
+              await _db.deleteCloudDoc(no, type);
+              skipped++;
+            } else if (e.code == 'SHA_MISMATCH') {
+              failed++;
+              error = 'দাখিলা $no — ফাইল যাচাই ব্যর্থ, আবার চেষ্টা করুন';
+            } else if (e.isAuth) {
+              error = 'সেশন শেষ — আবার লগইন করুন';
+              stopAll = true;
+              break;
+            } else if (e.isNetwork) {
+              // নেট গেল — ব্যর্থ নয়, পরের সুযোগে আবার চেষ্টা হবে
+              error = e.message;
+              stopAll = true;
+              break;
+            } else {
+              failed++;
+              error = '${type.label} ($no) আনা গেল না — ${e.message}';
+            }
+          } catch (e) {
+            failed++;
+            error = 'দাখিলা $no: $e';
+          }
+        }
+        if (stopAll) break;
+      }
+
+      if (imported > 0 || failed > 0) {
+        try {
+          await _db.addSyncLog(
+            startedAt: startedAt,
+            uploaded: 0,
+            downloaded: imported,
+            failed: failed,
+            note: 'আমদানি: $imported নামল'
+                '${failed > 0 ? ', ব্যর্থ $failed' : ''}'
+                '${error != null && error.isNotEmpty ? ' | $error' : ''}',
+          );
+        } catch (_) {}
+      }
+      await refresh();
+      return ImportReport(
+          imported: imported, skipped: skipped, failed: failed, error: error);
+    } finally {
+      _busy = false;
+      _phase = SyncPhase.idle;
+      _status = '';
+      notifyListeners();
+    }
+  }
+
+  /// সার্ভারের পথ/মাইম থেকে ফাইল-এক্সটেনশন (StorageService-এর নাম-ধরন মেনে)।
+  static String _extOf(String storagePath, String mime) {
+    var ext = '';
+    final dot = storagePath.lastIndexOf('.');
+    if (dot != -1) ext = storagePath.substring(dot + 1).toLowerCase();
+    if (ext == 'jpeg') ext = 'jpg';
+    if (!const ['jpg', 'png', 'pdf'].contains(ext)) {
+      ext =
+          mime.contains('png') ? 'png' : (mime.contains('pdf') ? 'pdf' : 'jpg');
+    }
+    return ext;
+  }
+
+  static String _cloudKey(Map<String, dynamic> r) =>
+      '${r['dakhila']}|${r['doc_type']}';
 }
 
 /// আপলোড-ধাপের ভেতরের ফল (SyncReport-এ বসিয়ে দেওয়া হয়)।
@@ -587,4 +920,52 @@ class _UploadResult {
     this.note = '',
     this.error,
   });
+}
+
+/// শিক্ষক-ছবি আপলোড-ধাপের ফল (সিঙ্ক-রিপোর্টের নোটে যোগ হয়)।
+class _TeacherUploadResult {
+  final int sent;
+  final int failed;
+  const _TeacherUploadResult({this.sent = 0, this.failed = 0});
+}
+
+/// আমদানি-সেশনের ফল (Sync স্ক্রিন ও ডকুমেন্ট-ড্যাশবোর্ডের SnackBar)।
+class ImportReport {
+  /// সফলভাবে ফোনে আসা ছবি।
+  final int imported;
+
+  /// বাদ পড়েছে (ফোনে আগেই ছিল / সার্ভারে আর নেই)।
+  final int skipped;
+
+  /// ব্যর্থ (ফোনে ছাত্র নেই, যাচাই ব্যর্থ, BIRTH-PDF …)।
+  final int failed;
+
+  /// কারণ — ইউজারকে দেখানো/লগ করার জন্য।
+  final String? error;
+
+  /// নোট (লগইন নেই / ওয়াইফাই-বাধা)।
+  final String note;
+
+  const ImportReport({
+    this.imported = 0,
+    this.skipped = 0,
+    this.failed = 0,
+    this.error,
+    this.note = '',
+  });
+
+  bool get isEmpty =>
+      imported == 0 && skipped == 0 && failed == 0 && note.isEmpty;
+
+  /// এক-লাইন সারাংশ (SnackBar)।
+  String get summary {
+    final parts = <String>[
+      if (imported > 0) 'নামল $imported টি',
+      if (skipped > 0) 'বাদ $skipped',
+      if (failed > 0) 'ব্যর্থ $failed',
+      if (note.isNotEmpty) note,
+      if (error != null && error!.isNotEmpty) error!,
+    ];
+    return parts.isEmpty ? 'আনার মতো কিছু নেই ✓' : parts.join(' • ');
+  }
 }

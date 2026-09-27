@@ -5,6 +5,7 @@ import '../models/teacher.dart';
 import '../providers/teacher_provider.dart';
 import '../services/teacher_directory.dart';
 import '../utils/contact_helper.dart';
+import '../widgets/teacher_avatar.dart';
 
 /// শিক্ষক-তালিকা থেকে সরাসরি সাধারণ কল ও হোয়াটসঅ্যাপ
 /// (Settings → "শিক্ষক তালিকা ও কল")।
@@ -181,10 +182,7 @@ class _TeacherCallScreenState extends State<TeacherCallScreen> {
         final t = all[i];
         final canCall = _hasNumber(t);
         return ListTile(
-          leading: const CircleAvatar(
-            backgroundColor: Color(0xFFE0F2F1),
-            child: Icon(Icons.school, color: Colors.teal, size: 20),
-          ),
+          leading: TeacherAvatar(t, radius: 22),
           title: Text(
             t.displayName,
             style:

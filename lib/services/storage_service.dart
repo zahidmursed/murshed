@@ -224,4 +224,61 @@ class StorageService {
       // নিরীহ — best-effort
     }
   }
+
+  // ------------------------------------------------------------ শিক্ষকের ছবি ---
+
+  /// শিক্ষক-ছবির পথ — `<app-dir>/DakhilaCamera/Teachers/<ক্লাস>/<ফরিক|all>/
+  /// <ক্লাস>_<ফরিক>.jpg` (ফোল্ডার তৈরি করে)।
+  ///
+  /// ফাইলের নাম (class, forik)-কী-এর উপর দাঁড়ানো — শিক্ষকের **নাম বদলালেও
+  /// ছবির পথ অটুট** থাকে, আর একই ক্লাস+ফরিকে দুটি শিক্ষক থাকতে পারে না
+  /// (`teachers` টেবিলের natural key)।
+  static Future<String> teacherPhotoPath(String className, String forik,
+      {String ext = 'jpg'}) async {
+    final appDir = await _baseDir();
+    final cls = _sanitize(className.isEmpty ? 'Unknown' : className);
+    final fr = _sanitize(forik.isEmpty ? 'all' : forik);
+    final dir = Directory(
+        [appDir.path, 'DakhilaCamera', 'Teachers', cls, fr].join('/'));
+    if (!await dir.exists()) await dir.create(recursive: true);
+    return '${dir.path}/${cls}_$fr.$ext';
+  }
+
+  /// ক্যামেরা/গ্যালারি থেকে আসা ফাইল শিক্ষক-ফোল্ডারে **কপি** করে (পুরনো
+  /// ফাইলের বদলে নতুন ছবি বসে)। ব্যর্থ হলে null।
+  static Future<String?> copyToTeacherFolder({
+    required String className,
+    required String forik,
+    required String oldPath,
+  }) async {
+    try {
+      final src = File(oldPath);
+      if (!await src.exists()) return null;
+      var ext = 'jpg';
+      final dot = oldPath.lastIndexOf('.');
+      if (dot != -1 && dot < oldPath.length - 1) {
+        final e = oldPath.substring(dot + 1).toLowerCase();
+        if (e == 'jpg' || e == 'jpeg' || e == 'png') ext = e == 'jpeg' ? 'jpg' : e;
+      }
+      final newPath = await teacherPhotoPath(className, forik, ext: ext);
+      final dest = File(newPath);
+      if (await dest.exists()) await dest.delete();
+      await src.copy(newPath);
+      return newPath;
+    } catch (e) {
+      debugPrint('copyToTeacherFolder failed: $e');
+      return null;
+    }
+  }
+
+  /// শিক্ষকের ছবি-ফাইল মোছা (DB মুছে কলার)। best-effort।
+  static Future<void> deleteTeacherPhotoFile(String path) async {
+    if (path.isEmpty) return;
+    try {
+      final f = File(path);
+      if (await f.exists()) await f.delete();
+    } catch (_) {
+      // নিরীহ
+    }
+  }
 }

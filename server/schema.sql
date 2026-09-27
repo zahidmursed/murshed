@@ -148,3 +148,34 @@ CREATE TABLE IF NOT EXISTS sync_log (
   KEY idx_sync_time (synced_at),
   CONSTRAINT fk_sync_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ---------------------------------------------------------------------------
+-- ৫. teachers — শিক্ষক-তালিকা ও তাঁদের ছবি (অ্যাপ থেকে sync, 2026-09-26)
+--    * কী = (class_name, forik) — অ্যাপের `teachers` টেবিলের natural key-ই
+--      (forik খালি = পুরো ক্লাসের শিক্ষক)।
+--    * ছবি `uploads/teachers/<ক্লাস>/<ফরিক>/photo.jpg`-এ, DB-তে শুধু পথ।
+--    * `photo_sha256` — একই ছবি বারবার আপলোড না হয় (push_doc-এর মতো dedup)
+--      ও অ্যাপের ডাউনলোড-যাচাইয়ের হিসাব।
+--    * টেবিলটি ফোনের বান্ডল এক্সেল-সিড থেকে তৈরি হয় (push/pull দিয়ে)।
+--    * class_name 150 রাখা হয়েছে যাতে utf8mb4-তে কম্পোজিট কী 767 বাইটের
+--      পুরনো InnoDB সীমার মধ্যে থাকে (MariaDB 10.4/XAMPP নিরাপদ)।
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS teachers (
+  class_name   VARCHAR(150) NOT NULL,
+  forik        VARCHAR(32)  NOT NULL DEFAULT '',
+  name_bn      VARCHAR(190) NULL,
+  name_en      VARCHAR(190) NULL,
+  mobile       VARCHAR(32)  NULL,
+  photo_path   VARCHAR(255) NULL,          -- uploads/teachers/…/photo.jpg
+  mime_type    VARCHAR(64)  NULL,
+  file_size    BIGINT       NULL,
+  file_sha256  CHAR(64)     NULL,
+  photo_at     DATETIME     NULL,          -- ছবি কখন তোলা হয়েছে
+  photo_by     CHAR(36)     NULL,          -- কে তুলেছেন (users.id)
+  updated_at   DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP
+               ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (class_name, forik),
+  KEY idx_teacher_photo (file_sha256),
+  CONSTRAINT fk_teacher_photo_user FOREIGN KEY (photo_by) REFERENCES users(id)
+    ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

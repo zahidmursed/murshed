@@ -56,7 +56,26 @@ class DatabaseHelper {
   Future<void> close() async {
     final db = _database;
     _database = null;
+    if (db != null) {
+      // SQLite-এর সুপারিশ: কানেকশন বন্ধ করার আগে `PRAGMA optimize` — যে
+      // টেবিল/ইনডেক্সগুলো কোয়েরিতে ব্যবহৃত হলো, কেবল সেগুলোর পরিসংখ্যান
+      // (sqlite_stat1) দরকারমতো হালনাগাদ করে, যাতে প্ল্যানার নতুন ইনডেক্স
+      // (যেমন idx_students_class_forik) সত্যিই বেছে নেয়। ব্যর্থ হলেও
+      // বন্ধ করা আটকাবে না (পুরনো SQLite-এ অজানা pragma উপেক্ষিত হয়)।
+      await _optimize(db);
+    }
     await db?.close();
+  }
+
+  /// `PRAGMA optimize` — কোয়েরি-প্ল্যানারের পরিসংখ্যান হালনাগাদ
+  /// (SQLite 3.18+, Android 9+)। রো ফেরত দিতে পারে, তাই `execute` নয় —
+  /// `rawQuery`; আর ব্যর্থতা কখনোই কলারের কাজ আটকাবে না।
+  Future _optimize(Database db) async {
+    try {
+      await db.rawQuery('PRAGMA optimize');
+    } catch (e) {
+      debugPrint('PRAGMA optimize skipped: $e');
+    }
   }
 
   /// চলমান DB ফাইল-পাথ (ব্যাকআপ/রিস্টোরের জন্য)।
@@ -68,14 +87,51 @@ class DatabaseHelper {
     final path = join(dbPath, filePath);
     return await openDatabase(
       path,
-      version: 13,
+      version: 16,
       onCreate: _createDB,
       onUpgrade: _upgradeDB,
-      // ইন্টিগ্রিটি ফিক্স: schema-তে documents → students ON DELETE CASCADE লেখা
-      // থাকলেও PRAGMA foreign_keys=ON ছাড়া SQLite সেটা প্রয়োগ করে না — ফলে
-      // students মুছলে documents rows অনাথ (orphan) হয়ে পড়ে থাকত।
-      onConfigure: (db) => db.execute('PRAGMA foreign_keys = ON'),
+      onConfigure: _configureDatabase,
     );
+  }
+
+  /// কানেকশন-লেভেল PRAGMA — `onConfigure` খোলার একেবারে শুরুতে (কোনো
+  /// ট্রানজেকশনের বাইরে) একবার চলে, তাই এটাই WAL-জাতীয় সেটিংয়ের সঠিক জায়গা।
+  ///
+  /// * `foreign_keys = ON` — schema-তে `documents → students ON DELETE
+  ///   CASCADE` লেখা থাকলেও এই pragma ছাড়া SQLite সেটা প্রয়োগ করে না; ফলে
+  ///   students মুছলে documents rows অনাথ (orphan) হয়ে পড়ে থাকত।
+  /// * `journal_mode = WAL` — পড়া ও লেখা পাশাপাশি চলে (UI-থ্রেড ব্লক কমে) ও
+  ///   commit অনেক হালকা হয় (ext4-এ ~৪x দ্রুত লেখা)। Android 9+ (API 28+)
+  ///   framework নিজেই compatibility-WAL চালু করে, কিন্তু পুরনো ডিভাইসে
+  ///   (API ≤ 27) ডিফল্টে rollback-journal থাকে — তাই স্পষ্টভাবে সেট করা দরকার।
+  ///   ব্যাকআপের আগে `BackupService` নিজেই `wal_checkpoint(TRUNCATE)` করে, আর
+  ///   রিস্টোরে `-wal/-shm` ফাইলও স্ন্যাপশট করে সরানো হয় (তাই WAL নিরাপদ)।
+  /// * `synchronous = NORMAL` — WAL-এর সঙ্গেই SQLite-প্রস্তাবিত: অ্যাপ/সিস্টেম
+  ///   ক্র্যাশে কমিট করা ডেটা অটুট থাকে (কেবল OS/power-loss-এ শেষ ট্রানজেকশন
+  ///   হারাতে পারে), বদলে প্রতি commit-এ fsync কমে → ১,৫০০+ রো-র ব্যাচ-ইমপোর্ট
+  ///   বহুগুণ দ্রুত। ⚠️ rollback-journal-এ NORMAL দুর্নীতির ঝুঁকি বাড়ায়, তাই
+  ///   WAL সত্যিই চালু হয়েছে কি না মিলিয়ে দেখে তবেই এটা বসানো হয়।
+  ///
+  /// ⚠️ `PRAGMA journal_mode` কখনো `db.execute()` দিয়ে চালাবেন না — Android-এ
+  /// ওটা প্রায়ই exception ছোড়ে ("Queries can be performed using SQLiteDatabase
+  /// query or rawQuery methods only", sqflite issue #929)। `rawQuery` দুটো
+  /// প্ল্যাটফর্মেই (Android + ffi) নিরাপদ।
+  Future<void> _configureDatabase(Database db) async {
+    await db.execute('PRAGMA foreign_keys = ON');
+    try {
+      final rows = await db.rawQuery('PRAGMA journal_mode = WAL');
+      final mode = rows.isEmpty || rows.first.values.first == null
+          ? ''
+          : '${rows.first.values.first}'.toLowerCase();
+      if (mode == 'wal') {
+        await db.execute('PRAGMA synchronous = NORMAL');
+      } else {
+        // কিছু স্টোরেজ/ডিভাইসে WAL সম্ভব নয় — তখন безопас ডিফল্টই থাকুক
+        debugPrint('WAL চালু হলো না (journal_mode=$mode) — synchronous অপরিবর্তিত');
+      }
+    } catch (e) {
+      debugPrint('PRAGMA journal_mode=WAL ব্যর্থ: $e');
+    }
   }
 
   Future _createDB(Database db, int version) async {
@@ -159,6 +215,79 @@ class DatabaseHelper {
     if (oldVersion < 13) {
       await _upgradeToV13(db);
     }
+    if (oldVersion < 14) {
+      await _upgradeToV14(db);
+    }
+    if (oldVersion < 15) {
+      await _upgradeToV15(db);
+    }
+    if (oldVersion < 16) {
+      await _upgradeToV16(db);
+    }
+  }
+
+  /// v15 → v16: **শিক্ষকের ছবি** (ক্যামেরায় তোলা পোর্ট্রেট)।
+  ///
+  /// * `photo_path` — এই ফোনে সংরক্ষিত ছবির পথ
+  /// * `photo_server_path` — সার্ভারে ছবির পথ (ডাউনলোড না হলেও জানা থাকে)
+  /// * `photo_sha256` — আপলোড-ডেডাপ ও ডাউনলোড-যাচাইয়ের হিসাব
+  /// * `photo_sync_state` — `local`(ছবি নেই) / `pending`(আপলোড বাকি) /
+  ///   `synced`(দুই জায়গায় এক) / `cloud`(সার্ভারে আছে, ফোনে নেই)
+  /// * `photo_server_at` / `photo_by` — কখন ও কে তুলেছেন
+  ///
+  /// শুধু কলাম যোগ হয়, কোনো রো বাদ যায় না — তাই পুরনো ফোনের শিক্ষক-তালিকা ও
+  /// নাম/মোবাইল অপরিবর্তিত থাকে (ছবি না থাকলেও সব আগের মতো চলে)।
+  Future _upgradeToV16(Database db) async {
+    // খুব পুরনো (বা হাতে-বানানো) ডিবিতে `teachers` টেবিল না-ও থাকতে পারে —
+    // তখন আগে টেবিলটি বানাই, তারপর কলামগুলো যোগ করি (নইলে ALTER ব্যর্থ হয়)
+    await _createTeachersTable(db);
+    await _addColumnIfMissing(db, 'teachers', 'photo_path TEXT');
+    await _addColumnIfMissing(db, 'teachers', 'photo_server_path TEXT');
+    await _addColumnIfMissing(db, 'teachers', 'photo_sha256 TEXT');
+    await _addColumnIfMissing(
+        db, 'teachers', "photo_sync_state TEXT DEFAULT 'local'");
+    await _addColumnIfMissing(db, 'teachers', 'photo_server_at TEXT');
+    await _addColumnIfMissing(db, 'teachers', 'photo_by TEXT');
+    await _optimize(db);
+  }
+
+  /// v14 → v15: **সার্ভার থেকে ছবি আনুন** (server → phone আমদানি)।
+  ///
+  /// * `cloud_docs`-এ ফাইল-মেটাডেটা (`file_sha256`/`file_size`) — pull-এ
+  ///   `SELECT *` থেকে আসা এই মানগুলো আগে উপেক্ষিত হতো, ফলে ডাউনলোডের পর
+  ///   ফাইল যাচাই করা যেত না এবং সাইজ-হিসাবও মিলত না।
+  ///
+  /// কোনো টেবিল-স্কিমা বদলায় না — এখনও সেই এক সার্ভারই (কোনো নতুন কলাম
+  /// documents-এ নেই), তাই পুরনো ফোনেও শুধু কলাম যোগ হয়, ডেটা অটুট।
+  Future _upgradeToV15(Database db) async {
+    // কোনো কারণে cloud_docs না-থাকলেও (অসম্পূর্ণ/অর্ধেক-লেখা পুরনো ফাইল)
+    // মাইগ্রেশন থামবে না — পরে pull-এ টেবিলটা `IF NOT EXISTS`-এ তৈরি হবে।
+    final tables = await db.rawQuery(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'cloud_docs'");
+    if (tables.isNotEmpty) {
+      await _addColumnIfMissing(db, 'cloud_docs', 'file_sha256 TEXT');
+      await _addColumnIfMissing(db, 'cloud_docs', 'file_size INTEGER');
+    }
+    await _optimize(db);
+  }
+
+  /// v13 → v14: ক্লাস-ভিত্তিক কোয়েরির জন্য কম্পোজিট ইনডেক্স
+  /// `students(class_name, forik_no)` + প্ল্যানার-পরিসংখ্যান হালনাগাদ।
+  ///
+  /// আগে `students.class_name`-এ কোনো ইনডেক্স ছিল না, অথচ:
+  /// * `getTeachers()` প্রতিটি শিক্ষক-রো-র জন্য সাবকোয়েরি চালায়
+  ///   (`WHERE s.class_name = t.class_name`) → ১,০০০ শিক্ষক × ১,৫০০ ছাত্র
+  ///   ≈ ১.৫ মিলিয়ন রো-ভিজিট;
+  /// * `getForikStats(classFilter:)` / `getAllStudents(classFilter:)` /
+  ///   `getForiksForClass()` / `getDistinctClasses()` — সবই class_name দিয়ে
+  ///   ফিল্টার বা গ্রুপ করে।
+  ///
+  /// একটাই কম্পোজিট ইনডেক্স যথেষ্ট: `class_name` বাঁ-দিকের কলাম হওয়ায়
+  /// শুধু-ক্লাস কোয়েরিও এটাই ব্যবহার করে, তাই আলাদা class_name-only ইনডেক্স
+  /// রাখা হয়নি (নাহলে একই কাজে দুইবার লিখন-খরচ)।
+  Future _upgradeToV14(Database db) async {
+    await _createIndexes(db);
+    await _optimize(db);
   }
 
   /// v12 → v13 (S2: অফলাইন-ফার্স্ট + অনলাইন সিঙ্ক)।
@@ -202,6 +331,8 @@ class DatabaseHelper {
       captured_at TEXT,
       is_verified INTEGER DEFAULT 0,
       synced_at TEXT,
+      file_sha256 TEXT,
+      file_size INTEGER,
       PRIMARY KEY(dakhila, doc_type)
     )
     ''');
@@ -401,6 +532,12 @@ class DatabaseHelper {
       name_bn TEXT,
       name_en TEXT,
       mobile TEXT,
+      photo_path TEXT,
+      photo_server_path TEXT,
+      photo_sha256 TEXT,
+      photo_sync_state TEXT DEFAULT 'local',
+      photo_server_at TEXT,
+      photo_by TEXT,
       PRIMARY KEY(class_name, forik)
     )
     ''');
@@ -458,12 +595,21 @@ class DatabaseHelper {
     return maps.map(TeacherInfo.fromMap).toList();
   }
 
-  /// শিক্ষক যোগ/সম্পাদনা — (class_name, forik) কী-তে replace।
+  /// শিক্ষক যোগ/সম্পাদনা — (class_name, forik) natural key-এ।
+  ///
+  /// ⚠️ v16 থেকে **দুই ধাপে**: আগে UPDATE (শুধু নাম/মোবাইল), না পেলে INSERT।
+  /// `ConflictAlgorithm.replace` করলে রো মুছে নতুন বসত — ফলে ক্যামেরায় তোলা
+  /// `photo_*` কলাম মুছে যেত (ছবির ফাইল অক্ষত থেকেও DB-তে পথ হারাত)।
   Future<bool> upsertTeacher(TeacherInfo t) async {
     try {
       final db = await database;
-      await db.insert('teachers', t.toMap(),
-          conflictAlgorithm: ConflictAlgorithm.replace);
+      final n = await db.update(
+        'teachers',
+        {'name_bn': t.nameBn, 'name_en': t.nameEn, 'mobile': t.mobile},
+        where: 'class_name = ? AND forik = ?',
+        whereArgs: [t.className, t.forik],
+      );
+      if (n == 0) await db.insert('teachers', t.toMap());
       return true;
     } catch (e) {
       debugPrint('upsertTeacher failed: $e');
@@ -476,6 +622,220 @@ class DatabaseHelper {
     final db = await database;
     return await db.delete('teachers',
         where: 'class_name = ? AND forik = ?', whereArgs: [className, forik]);
+  }
+
+  // ------------------------------------------------------------ শিক্ষকের ছবি ---
+
+  /// ফোনে তোলা/বসানো ছবি রেকর্ড করে (`photo_sync_state='pending'` = সার্ভারে
+  /// যাবে)। [sha256] দিলে আপলোড-ডেডাপ ও ডাউনলোড-যাচাইয়ে কাজে লাগে।
+  Future<void> setTeacherPhoto({
+    required String className,
+    required String forik,
+    required String photoPath,
+    String? sha256,
+    String syncState = 'pending',
+  }) async {
+    final db = await database;
+    await db.update(
+      'teachers',
+      {
+        'photo_path': photoPath,
+        'photo_sha256': sha256,
+        'photo_sync_state': syncState,
+      },
+      where: 'class_name = ? AND forik = ?',
+      whereArgs: [className, forik],
+    );
+  }
+
+  /// সার্ভার থেকে নামানো ছবি একসাথে বসায়: `photo_path` (ফোনের ফাইল) +
+  /// `photo_server_path` + `synced` — ডাউনলোড-পরে ডবল-আপলোড হওয়া ঠেকায়।
+  Future<void> setTeacherPhotoFromServer({
+    required String className,
+    required String forik,
+    required String photoPath,
+    String? sha256,
+    String? serverPath,
+    String? serverAt,
+  }) async {
+    final db = await database;
+    await db.update(
+      'teachers',
+      {
+        'photo_path': photoPath,
+        'photo_server_path': serverPath,
+        'photo_sha256': sha256,
+        'photo_sync_state': 'synced',
+        'photo_server_at': serverAt,
+      },
+      where: 'class_name = ? AND forik = ?',
+      whereArgs: [className, forik],
+    );
+  }
+
+  /// আপলোড সফল — সার্ভারের পথ মিলিয়ে `synced`.
+  Future<void> markTeacherPhotoSynced({
+    required String className,
+    required String forik,
+    required String serverPath,
+    String? sha256,
+  }) async {
+    final db = await database;
+    await db.update(
+      'teachers',
+      {
+        'photo_server_path': serverPath,
+        'photo_sha256': sha256,
+        'photo_sync_state': 'synced',
+        'photo_server_at': DateTime.now().toIso8601String(),
+      },
+      where: 'class_name = ? AND forik = ?',
+      whereArgs: [className, forik],
+    );
+  }
+
+  /// সার্ভারে ছবি আছে কিন্তু এই ফোনে নেই (`cloud`) — ডাউনলোড বাটন দেখায়।
+  /// ফোনে ছবি থাকলেও হ্যাশ আলাদা হলে (অন্য ফোনে নতুন ছবি) এটাই হয়।
+  Future<void> markTeacherPhotoCloud({
+    required String className,
+    required String forik,
+    required String serverPath,
+    String? sha256,
+    String? serverAt,
+    String? photoBy,
+  }) async {
+    final db = await database;
+    await db.update(
+      'teachers',
+      {
+        'photo_server_path': serverPath,
+        'photo_sha256': sha256,
+        'photo_sync_state': 'cloud',
+        'photo_server_at': serverAt,
+        'photo_by': photoBy,
+      },
+      where: 'class_name = ? AND forik = ?',
+      whereArgs: [className, forik],
+    );
+  }
+
+  /// ছবি ফাইল মুছে দেওয়ার পর (caller ফাইল মোছে) — সার্ভারে ছবি থাকলে `cloud`,
+  /// না থাকলে `local` (কোনো ছবি নেই)।
+  Future<void> clearTeacherPhoto(String className, String forik) async {
+    final db = await database;
+    final rows = await db.query('teachers',
+        columns: ['photo_server_path'],
+        where: 'class_name = ? AND forik = ?',
+        whereArgs: [className, forik]);
+    final hasServer = rows.isNotEmpty &&
+        (rows.first['photo_server_path'] as String? ?? '').isNotEmpty;
+    await db.update(
+      'teachers',
+      {
+        'photo_path': null,
+        'photo_sync_state': hasServer ? 'cloud' : 'local',
+      },
+      where: 'class_name = ? AND forik = ?',
+      whereArgs: [className, forik],
+    );
+  }
+
+  /// সার্ভারে পাঠানো বাকি শিক্ষক-ছবি (`pending`) — ফাইল না থাকা বাদ।
+  Future<List<TeacherInfo>> pendingTeacherPhotos({int limit = 20}) async {
+    final db = await database;
+    final rows = await db.query(
+      'teachers',
+      where: "photo_path IS NOT NULL AND photo_path != '' "
+          "AND COALESCE(photo_sync_state, 'local') != 'synced'",
+      limit: limit,
+    );
+    return rows.map(TeacherInfo.fromMap).toList();
+  }
+
+  /// ডাউনলোডের অপেক্ষায় থাকা সার্ভার-ছবি (`cloud`)।
+  Future<List<TeacherInfo>> cloudTeacherPhotos() async {
+    final db = await database;
+    final rows = await db.query(
+      'teachers',
+      where: "COALESCE(photo_sync_state, 'local') = 'cloud' "
+          "AND photo_server_path IS NOT NULL AND photo_server_path != ''",
+    );
+    return rows.map(TeacherInfo.fromMap).toList();
+  }
+
+  /// সার্ভারের শিক্ষক-তালিকা (delta, `pull.php` থেকে) বসায় — ছবিসহ।
+  ///
+  /// নিয়ম (documents-এর কনফ্লিক্ট-নীতির মতো):
+  /// * এই ফোনে নতুন ছবি `pending` থাকলে সার্ভার-ছবি তার উপর **লেখে না** (নতুন
+  ///   ছবি হারানোর ভয়) — রোটমোট অপেক্ষা করে;
+  /// * ফোনে ছবি নেই, বা ফোনের হ্যাশ সার্ভারের চেয়ে আলাদা → `cloud` (ডাউনলোড
+  ///   বাটন দেখাবে, সার্ভার-সংস্করণ জেতে);
+  /// * দুই হ্যাশ মিলে → `synced`।
+  /// * সার্ভারের রো এই ফোনে নেই (অন্য ফোনের নতুন শিক্ষক) → তালিকায় বসে।
+  ///
+  /// রিটার্ন: ছবি-সংক্রান্ত অবস্থা বদলানো রো সংখ্যা।
+  Future<int> applyServerTeachers(List<Map<String, dynamic>> rows) async {
+    if (rows.isEmpty) return 0;
+    final db = await database;
+    var touched = 0;
+    await db.transaction((tx) async {
+      for (final raw in rows) {
+        final className = (raw['class_name'] as String? ?? '').trim();
+        if (className.isEmpty) continue;
+        final forik = (raw['forik'] as String? ?? '').trim();
+        final photoPath =
+            (raw['photo_path'] as String? ?? '').trim();
+        final sha = (raw['file_sha256'] as String? ?? '').trim();
+        final serverAt = raw['updated_at'] == null ? null : '${raw['updated_at']}';
+        final photoBy = raw['photo_by'] == null ? null : '${raw['photo_by']}';
+
+        final localRows = await tx.query('teachers',
+            columns: ['photo_path', 'photo_sha256', 'photo_sync_state'],
+            where: 'class_name = ? AND forik = ?',
+            whereArgs: [className, forik]);
+        final local = localRows.isEmpty ? null : localRows.first;
+        if (local == null) {
+          await tx.insert('teachers', {
+            'class_name': className,
+            'forik': forik,
+            'name_bn': raw['name_bn'] as String?,
+            'name_en': raw['name_en'] as String?,
+            'mobile': raw['mobile'] as String?,
+            'photo_path': null,
+            'photo_server_path': photoPath.isEmpty ? null : photoPath,
+            'photo_sha256': sha.isEmpty ? null : sha,
+            'photo_sync_state': photoPath.isEmpty ? 'local' : 'cloud',
+            'photo_server_at': serverAt,
+            'photo_by': photoBy,
+          });
+          touched++;
+          continue;
+        }
+
+        final state = (local['photo_sync_state'] as String?) ?? 'local';
+        if (state == 'pending') continue; // নতুন ফোন-ছবি আগে সার্ভারে যাক
+        if (photoPath.isEmpty) continue; // সার্ভারে ছবি নেই — নতুন তথ্য নেই
+        final localPath = (local['photo_path'] as String?) ?? '';
+        final localSha = (local['photo_sha256'] as String?) ?? '';
+        final same = localPath.isNotEmpty &&
+            localSha.isNotEmpty &&
+            localSha.toLowerCase() == sha.toLowerCase();
+        await tx.update(
+          'teachers',
+          {
+            'photo_server_path': photoPath,
+            'photo_sha256': sha.isEmpty ? null : sha,
+            'photo_sync_state': same ? 'synced' : 'cloud',
+            'photo_server_at': serverAt,
+            'photo_by': photoBy,
+          },
+          where: 'class_name = ? AND forik = ?',
+          whereArgs: [className, forik],
+        );
+        touched++;
+      }
+    });
+    return touched;
   }
 
   /// শিক্ষক-তালিকা মুছে bundled xlsx থেকে নতুন করে সিড (Settings-এর সেফটি নেট)।
@@ -573,10 +933,26 @@ class DatabaseHelper {
     }
   }
 
+  /// ছাত্র-টেবিলের ইনডেক্স — fresh install (`_createDB`), v2 আপগ্রেড ও v14
+  /// আপগ্রেড তিন জায়গা থেকেই ডাকা হয়। `IF NOT EXISTS` থাকায় বারবার চালানো
+  /// নিরাপদ (কোনো ডেটা/স্ট্যাটাস বদলায় না)।
+  ///
+  /// * `idx_students_forik` — শুধু ফরিক দিয়ে ফিল্টার/গ্রুপ (`getForikStats()`)
+  ///   ও `getForiksForClass()`-এর forik_no অংশ।
+  /// * `idx_students_class_forik` — ক্লাস দিয়ে ফিল্টার/গ্রুপ। `class_name`
+  ///   বাঁ-দিকের কলাম হওয়ায় শুধু-ক্লাস কোয়েরিও (getAllStudents(classFilter:),
+  ///   getDistinctClasses(), getTeachers()-এর সাবকোয়েরি) এই ইনডেক্সই ব্যবহার
+  ///   করে — তাই আলাদা class_name-only ইনডেক্স লাগে না।
+  ///
+  /// `stu_name`-এ ইনডেক্স **ইচ্ছাকৃতভাবে নেই**: সার্চ `%term%` (লিডিং
+  /// wildcard) দিয়ে LIKE চালায়, যেখানে ইনডেক্স ব্যবহারই হয় না — শুধু লিখন
+  /// ধীর হতো। (review M6)
   Future _createIndexes(Database db) async {
     await db.execute(
       'CREATE INDEX IF NOT EXISTS idx_students_forik ON students(forik_no)',
     );
+    await db.execute('CREATE INDEX IF NOT EXISTS idx_students_class_forik '
+        'ON students(class_name, forik_no)');
   }
 
   Future<void> importJsonIfEmpty() async {
@@ -740,7 +1116,7 @@ class DatabaseHelper {
     return map;
   }
 
-  Future<void> _recalcTotalDocs(Database db, String dakhila) async {
+  Future<void> _recalcTotalDocs(DatabaseExecutor db, String dakhila) async {
     final count = Sqflite.firstIntValue(await db.rawQuery(
             'SELECT COUNT(*) FROM documents WHERE dakhila = ? AND status = 1',
             [dakhila])) ??
@@ -1150,6 +1526,10 @@ class DatabaseHelper {
                 raw['captured_at'] == null ? null : '${raw['captured_at']}',
             'is_verified': '${raw['is_verified'] ?? '0'}' == '1' ? 1 : 0,
             'synced_at': serverAt,
+            // আমদানি-যাচাই (v15): ডাউনলোডের পর sha256/সাইজ মিলিয়ে দেখতে
+            'file_sha256':
+                raw['file_sha256'] == null ? null : '${raw['file_sha256']}',
+            'file_size': (raw['file_size'] as num?)?.toInt(),
           },
           conflictAlgorithm: ConflictAlgorithm.replace,
         );
@@ -1157,6 +1537,99 @@ class DatabaseHelper {
       }
     });
     return touched;
+  }
+
+  /// আমদানি-তালিকা — সার্ভারে ফাইল আছে কিন্তু এই ফোনে নেই এমন ডক (এক রাউন্ডে
+  /// সর্বোচ্চ [limit] টি, তাই ১৫০০ ছাত্রের ৩-ডকেও মেমরি/সময় কড়া থাকে)।
+  /// ফোনে আগে থেকেই থাকা ডক ইচ্ছাকৃতভাবে বাদ — তাকে নতুন করে নামানো মানে
+  /// লোকাল সংস্করণ (যেটা কেউ হয়তো মেরামত করেছেন) মুছে যাওয়া।
+  Future<List<Map<String, dynamic>>> importableCloudDocs(
+      {String? dakhila, int limit = 25}) async {
+    final db = await database;
+    final where = <String>["c.storage_path IS NOT NULL", "c.storage_path != ''"];
+    final args = <Object?>[];
+    if (dakhila != null && dakhila.isNotEmpty) {
+      where.add('c.dakhila = ?');
+      args.add(dakhila);
+    }
+    return await db.rawQuery('''
+      SELECT c.* FROM cloud_docs c
+      WHERE ${where.join(' AND ')}
+        AND NOT EXISTS (SELECT 1 FROM documents d
+                         WHERE d.dakhila = c.dakhila
+                           AND d.doc_type = c.doc_type)
+      ORDER BY c.dakhila, c.doc_type
+      LIMIT ?''', <Object?>[...args, limit]);
+  }
+
+  /// সার্ভার থেকে আনা ছবি ফোনের রেকর্ডে বসায় — এক ট্রানজেকশনে:
+  /// * `documents`-এ রো (ফাইল ইতিমধ্যে সার্ভারেই আছে তাই `synced` — ফিরে
+  ///   আপলোড হবে না), আগের লোকাল রো থাকলে সেটি replace (সার্ভার-সংস্করণ জিতে);
+  /// * `cloud_docs` রো মুছে দেয় → আর পুনরায় আমদানি-তালিকায় আসে না;
+  /// * PHOTO হলে `students.image_path/is_captured` + `total_docs` হালনাগাদ
+  ///   (ডক-ব্যাজ ও "কতটা তোলা হলো" ঠিক থাকে)।
+  Future<void> saveImportedDocument({
+    required String dakhila,
+    required DocType type,
+    required String filePath,
+    required String ext,
+    String? mimeType,
+    int? fileSize,
+    String? storagePath,
+    String? serverAt,
+    String? capturedBy,
+  }) async {
+    final db = await database;
+    await db.transaction((tx) async {
+      await tx.insert(
+        'documents',
+        {
+          'dakhila': dakhila,
+          'doc_type': type.name,
+          'file_path': filePath,
+          'file_ext': ext,
+          'mime_type': mimeType,
+          'file_size': fileSize,
+          'status': 1,
+          'updated_at': DateTime.now().toIso8601String(),
+          'sync_state': 'synced',
+          'storage_path': storagePath,
+          'server_at': serverAt,
+          'captured_by': capturedBy,
+        },
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+      await tx.delete('cloud_docs',
+          where: 'dakhila = ? AND doc_type = ?',
+          whereArgs: [dakhila, type.name]);
+      if (type == DocType.PHOTO) {
+        await tx.update('students', {'image_path': filePath, 'is_captured': 1},
+            where: 'dakhila = ?', whereArgs: [dakhila]);
+      }
+      await _recalcTotalDocs(tx, dakhila);
+    });
+  }
+
+  /// UI-ব্যাজ: কোন ছাত্রের কোন ডক সার্ভারে আছে কিন্তু ফোনে নেই —
+  /// ডকুমেন্ট-ড্যাশবোর্ডে "সার্ভার থেকে আনুন" বাটন দেখাতে।
+  Future<Map<String, Set<String>>> cloudDocTypesByStudent() async {
+    final db = await database;
+    final rows = await db.query('cloud_docs',
+        columns: ['dakhila', 'doc_type'],
+        where: "storage_path IS NOT NULL AND storage_path != ''");
+    final out = <String, Set<String>>{};
+    for (final r in rows) {
+      out.putIfAbsent('${r['dakhila']}', () => <String>{}).add('${r['doc_type']}');
+    }
+    return out;
+  }
+
+  /// সার্ভারে ডকটি আর নেই (404) — পুরনো রেজিস্ট্রি-রো বাদ, নইলে প্রতিটি
+  /// সিঙ্কে বারবার ব্যর্থ হবে।
+  Future<void> deleteCloudDoc(String dakhila, DocType type) async {
+    final db = await database;
+    await db.delete('cloud_docs',
+        where: 'dakhila = ? AND doc_type = ?', whereArgs: [dakhila, type.name]);
   }
 
   Future<List<StudentDocument>> getPendingDocs({int limit = 25}) async {

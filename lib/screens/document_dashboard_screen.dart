@@ -4,10 +4,12 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../db/database_helper.dart';
 import '../models/document.dart';
 import '../models/student.dart';
 import '../providers/student_provider.dart';
 import '../services/export_service.dart';
+import '../services/sync_service.dart';
 import '../utils/gallery_saver.dart';
 import 'camera_screen.dart';
 import 'document_scanner_screen.dart';
@@ -26,6 +28,48 @@ class DocumentDashboardScreen extends StatefulWidget {
 
 class _DocumentDashboardScreenState extends State<DocumentDashboardScreen> {
   bool _busy = false;
+
+  /// সার্ভারে আছে কিন্তু এই ফোনে নেই — এমন স্লটে "সার্ভার থেকে আনুন" বাটন।
+  Set<String> _cloudTypes = <String>{};
+
+  @override
+  void initState() {
+    super.initState();
+    _loadCloudTypes();
+  }
+
+  Future<void> _loadCloudTypes() async {
+    final types =
+        await DatabaseHelper.instance.cloudDocTypesFor(widget.student.dakhila);
+    if (!mounted) return;
+    setState(() => _cloudTypes = types);
+  }
+
+  /// এই ছাত্রের স্লটের ছবি সার্ভার থেকে নামিয়ে আনে (আমদানি)। ছবি ছাত্রের
+  /// নিজের v2-ফোল্ডারে বসে, তাই এরপর দেখা/প্রিন্ট/এক্সপোর্ট স্বাভাবিকভাবেই চলে।
+  Future<void> _importFromServer(DocType type) async {
+    // অ্যাসিং্ক গ্যাপের আগেই সার্ভিস ধরে নেওয়া — নইলে analyzer
+    // use_build_context_synchronously দেয় (list_screen-এর একই প্যাটার্ন)
+    final sync = context.read<SyncService>();
+    final provider = context.read<StudentProvider>();
+    setState(() => _busy = true);
+    try {
+      final report = await sync
+          .importCloudDocs(dakhila: widget.student.dakhila, force: true);
+      await provider.load();
+      await _loadCloudTypes();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(report.summary)));
+    } catch (e) {
+      debugPrint('Import failed: $e');
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text('আনা ব্যর্থ: $e')));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
 
   Future<void> _pickDocument(DocType type) async {
     final provider = context.read<StudentProvider>();
@@ -353,6 +397,12 @@ class _DocumentDashboardScreenState extends State<DocumentDashboardScreen> {
       }));
       actions.add(
           _btn(Icons.upload_file, 'ফাইল বাছুন', () => _pickDocument(type)));
+    }
+    // সার্ভারে ছবি আছে কিন্তু এই ফোনে নেই → এক ক্লিকে আনা যায়
+    if (!exists && _cloudTypes.contains(type.name)) {
+      actions.add(_btn(Icons.cloud_download, 'সার্ভার থেকে আনুন',
+          () => _importFromServer(type),
+          color: Colors.blue));
     }
     if (exists && doc != null) {
       if (type == DocType.PHOTO) {
