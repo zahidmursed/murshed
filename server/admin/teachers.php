@@ -66,6 +66,16 @@ $withPhoto = (int)(db()->query("SELECT COUNT(*) AS c FROM teachers
     WHERE photo_path IS NOT NULL AND photo_path != ''")
     ->fetch_assoc()['c'] ?? 0);
 
+// প্রতি শিক্ষকের ডকুমেন্ট (ভোটার আইডি/ফরম) — এক কোয়েরিতে সবাই
+$docRows = [];
+$res = db()->query('SELECT class_name, forik, doc_type, storage_path
+                    FROM teacher_docs');
+if ($res) {
+    while ($r = $res->fetch_assoc()) {
+        $docRows[$r['class_name'] . "\x1f" . $r['forik']][$r['doc_type']] = $r;
+    }
+}
+
 $qEsc   = rawurlencode($q);
 $clsEsc = rawurlencode($class);
 
@@ -105,9 +115,23 @@ layout_header('শিক্ষক তালিকা', $user);
 <table>
   <tr>
     <th>ছবি</th><th>নাম</th><th>ক্লাস</th><th>ফরিক</th>
-    <th>মোবাইল</th><th>ছবির সময়</th><th>তুলেছেন</th>
+    <th>মোবাইল</th><th>ডকুমেন্ট</th><th>ছবির সময়</th><th>তুলেছেন</th>
   </tr>
-  <?php foreach ($rows as $t): $has = !empty($t['photo_path']); ?>
+  <?php
+  foreach ($rows as $t):
+      $has = !empty($t['photo_path']);
+      $key = $t['class_name'] . "\x1f" . $t['forik'];
+      $docs = $docRows[$key] ?? [];
+      $docBits = [];
+      foreach ([['VOTER_ID', 'ভোটার আইডি'], ['FORM', 'ফরম']] as [$dt, $dl]) {
+          if (!empty($docs[$dt]['storage_path'])) {
+              $q2 = 'teacher_doc.php?class_name=' . rawurlencode((string)$t['class_name'])
+                  . '&forik=' . rawurlencode((string)$t['forik'])
+                  . '&doc_type=' . $dt . '&raw=1';
+              $docBits[] = '<a href="' . $q2 . '" target="_blank">' . h($dl) . '</a>';
+          }
+      }
+  ?>
   <tr>
     <td>
       <?php if ($has): ?>
@@ -123,6 +147,7 @@ layout_header('শিক্ষক তালিকা', $user);
     <td><?= h((string)$t['class_name']) ?></td>
     <td><?= $t['forik'] === '' ? '<span class="muted">পুরো ক্লাস</span>' : h((string)$t['forik']) ?></td>
     <td><?= h((string)($t['mobile'] ?? '')) ?></td>
+    <td><?= $docBits ? implode(' · ', $docBits) : '<span class="muted">—</span>' ?></td>
     <td><?= h((string)($t['photo_at'] ?? '')) ?></td>
     <td><?= h((string)($t['photo_by_name'] ?? '')) ?></td>
   </tr>

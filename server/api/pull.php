@@ -13,6 +13,14 @@ $since = $_GET['since'] ?? null;
 $students  = [];
 $documents = [];
 $teachers = []; // v16: শিক্ষক-তালিকা ও তাঁদের ছবি (সবসময় থাকে, খালি হতে পারে)
+$teacherDocs = []; // v17: শিক্ষকের ডকুমেন্ট (ভোটার আইডি/ফরম)
+
+// `teacher_docs` টেবিল এখনো না থাকলে (পুরনো স্কিমা) শুধু টেবিলটি বাদ দিই
+// — ফোনের নতুন সিঙ্ক-ক্লায়েন্ট টেবিল না দেখে চুপচাপ চলে।
+$hasTDoc = (int)(db()->query(
+    "SELECT COUNT(*) AS c FROM information_schema.tables
+     WHERE table_schema = DATABASE() AND table_name = 'teacher_docs'"
+)->fetch_assoc()['c'] ?? 0) > 0;
 
 // সার্ভারের সময় আগে নেওয়া হয়: `since` হিসেবে এটাই ফেরত যায়, আর পরে নিলে
 // কুয়েরির মাঝ-ফাঁকে আপডেট হওয়া রেকর্ড পরের delta-তে চিরকালের মতো বাদ পড়ত
@@ -46,6 +54,19 @@ if ($since && preg_match('/^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}/', $since)) {
     $teachers = db()->query('SELECT * FROM teachers ORDER BY class_name, forik')
         ->fetch_all(MYSQLI_ASSOC);
 }
+if ($hasTDoc) {
+    if ($since && preg_match('/^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}/', $since)) {
+        $ts = str_replace('T', ' ', substr($since, 0, 19));
+        $stmt = db()->prepare('SELECT * FROM teacher_docs WHERE updated_at > ? ORDER BY updated_at');
+        $stmt->bind_param('s', $ts);
+        $stmt->execute();
+        $teacherDocs = $stmt->get_result()->fetch_all(MYSQLI_ASSOC);
+    } else {
+        $teacherDocs = db()->query(
+            'SELECT * FROM teacher_docs ORDER BY class_name, forik, doc_type')
+            ->fetch_all(MYSQLI_ASSOC);
+    }
+}
 
 // সার্ভারের সময় — উপরে নেওয়া `$now`-ই ফেরত যায় (delta-র জন্য)
 json_out([
@@ -54,4 +75,5 @@ json_out([
     'students'  => $students,
     'documents' => $documents,
     'teachers'  => $teachers,
+    'teacher_docs' => $teacherDocs,
 ]);

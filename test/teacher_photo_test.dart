@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'package:dakhila_camera/db/database_helper.dart';
 import 'package:dakhila_camera/models/teacher.dart';
+import 'package:dakhila_camera/models/teacher_document.dart';
 import 'package:dakhila_camera/providers/teacher_provider.dart';
 import 'package:dakhila_camera/services/storage_service.dart';
 import 'package:dakhila_camera/services/sync_api.dart';
@@ -490,8 +491,232 @@ void main() {
       );
       await svc.syncNow(pull: false, force: true);
       expect(directoryCalls, 0);
-      // সিংক নিজে ভাঙেনি
-      expect(svc.lastError, isEmpty);
+      expect(svc.lastError, isEmpty, reason: 'সিংক নিজে ভাঙেনি');
+    });
+  });
+
+  group('DB — শিক্ষকের ডকুমেন্ট (v17)', () {
+    late Directory dbDir;
+    late Directory storeDir;
+
+    setUp(() async {
+      dbDir = await Directory.systemTemp.createTemp('tdoc_db');
+      storeDir = await Directory.systemTemp.createTemp('tdoc_files');
+      await databaseFactory.setDatabasesPath(dbDir.path);
+      StorageService.testBaseDir = storeDir;
+      await DatabaseHelper.instance.upsertTeacher(const TeacherInfo(
+        className: 'ক্লাস-ড',
+        forik: '1',
+        nameBn: 'ডক শিক্ষক',
+        nameEn: '',
+        mobile: '',
+      ));
+    });
+
+    tearDown(() async {
+      await DatabaseHelper.instance.resetForTest();
+      StorageService.testBaseDir = null;
+      for (final d in [dbDir, storeDir]) {
+        if (await d.exists()) await d.delete(recursive: true);
+      }
+    });
+
+    test('নতুন ডিবিতে teacher_docs টেবিল আছে ও ভার্সন ১৭', () async {
+      final db = await DatabaseHelper.instance.database;
+      expect(await db.getVersion(), 17);
+      final t = await db.rawQuery("SELECT name FROM sqlite_master "
+          "WHERE type='table' AND name='teacher_docs'");
+      expect(t, isNotEmpty);
+    });
+
+    test('ডক সংরক্ষণ: local → synced, মডেল-ক্ষেত্র ঠিক', () async {
+      await DatabaseHelper.instance.setTeacherDoc(
+        className: 'ক্লাস-ড',
+        forik: '1',
+        type: TeacherDocType.VOTER_ID,
+        filePath: '/tmp/v.jpg',
+        ext: 'jpg',
+        fileSize: 500,
+        sha256: 'a' * 64,
+      );
+      var doc = await DatabaseHelper.instance
+          .getTeacherDoc('ক্লাস-ড', '1', TeacherDocType.VOTER_ID);
+      expect(doc, isNotNull);
+      expect(doc!.type, TeacherDocType.VOTER_ID);
+      expect(doc.syncState, 'local');
+      expect(doc.isPending, isTrue);
+      expect(doc.mimeTypeForView, 'image/jpeg');
+
+      await DatabaseHelper.instance.markTeacherDocSynced(
+        className: 'ক্লাস-ড',
+        forik: '1',
+        type: TeacherDocType.VOTER_ID,
+        serverPath: 'teacher_docs/ক্লাস-ড/1/VOTER_ID.jpg',
+        sha256: 'a' * 64,
+      );
+      doc = await DatabaseHelper.instance
+          .getTeacherDoc('ক্লাস-ড', '1', TeacherDocType.VOTER_ID);
+      expect(doc!.syncState, 'synced');
+      expect(doc.isPending, isFalse);
+      expect(doc.storagePath, 'teacher_docs/ক্লাস-ড/1/VOTER_ID.jpg');
+    });
+
+    test('ডক-ফাইল-পথ: <টাইপ>/ ফোল্ডারে, ছবির পথ থেকে আলাদা', () async {
+      final doc = await StorageService.teacherDocPath(
+          'ক্লাস-ড', '1', TeacherDocType.FORM,
+          ext: 'pdf');
+      final photo = await StorageService.teacherPhotoPath('ক্লাস-ড', '1');
+      expect(doc, contains('Teachers'));
+      expect(doc, contains('FORM'));
+      expect(doc, endsWith('.pdf'));
+      expect(doc, isNot(photo));
+      expect(doc, startsWith(storeDir.path));
+    });
+
+    test('অপেক্ষমাণ-ডক তালিকায় ধরা পড়ে, sync-এর পরে আর নয়', () async {
+      await DatabaseHelper.instance.setTeacherDoc(
+        className: 'ক্লাস-ড',
+        forik: '1',
+        type: TeacherDocType.FORM,
+        filePath: '${storeDir.path}/f.jpg',
+        ext: 'jpg',
+      );
+      var pend = await DatabaseHelper.instance.pendingTeacherDocs();
+      expect(pend.length, 1);
+      expect(pend.first.type, TeacherDocType.FORM);
+
+      await DatabaseHelper.instance.markTeacherDocSynced(
+        className: 'ক্লাস-ড',
+        forik: '1',
+        type: TeacherDocType.FORM,
+        serverPath: 'teacher_docs/x/1/FORM.jpg',
+      );
+      pend = await DatabaseHelper.instance.pendingTeacherDocs();
+      expect(pend, isEmpty);
+    });
+    test('সার্ভার-ডক pull: নতুন → cloud, ডাউনলোডে synced', () async {
+      await DatabaseHelper.instance.applyServerTeacherDocs([
+        {
+          'class_name': 'ক্লাস-ড',
+          'forik': '1',
+          'doc_type': 'VOTER_ID',
+          'storage_path': 'teacher_docs/a/1/VOTER_ID.jpg',
+          'file_sha256': 'b' * 64,
+        }
+      ]);
+      var d = await DatabaseHelper.instance
+          .getTeacherDoc('ক্লাস-ড', '1', TeacherDocType.VOTER_ID);
+      expect(d!.syncState, 'cloud');
+      expect(d.filePath, isEmpty);
+      expect(d.isCloud, isTrue);
+
+      await DatabaseHelper.instance.markTeacherDocDownloaded(
+        className: 'ক্লাস-ড',
+        forik: '1',
+        type: TeacherDocType.VOTER_ID,
+        filePath: '/tmp/v.jpg',
+        ext: 'jpg',
+        fileSize: 900,
+        sha256: 'b' * 64,
+      );
+      d = await DatabaseHelper.instance
+          .getTeacherDoc('ক্লাস-ড', '1', TeacherDocType.VOTER_ID);
+      expect(d!.syncState, 'synced');
+      expect(d.filePath, '/tmp/v.jpg');
+    });
+
+    test('ফোনে local স্ক্যান থাকলে pull সেটির উপর লেখে না', () async {
+      await DatabaseHelper.instance.setTeacherDoc(
+        className: 'ক্লাস-ড',
+        forik: '1',
+        type: TeacherDocType.FORM,
+        filePath: '/tmp/mine.jpg',
+        ext: 'jpg',
+        sha256: 'c' * 64,
+      );
+      await DatabaseHelper.instance.applyServerTeacherDocs([
+        {
+          'class_name': 'ক্লাস-ড',
+          'forik': '1',
+          'doc_type': 'FORM',
+          'storage_path': 'teacher_docs/a/1/FORM.jpg',
+          'file_sha256': 'd' * 64,
+        }
+      ]);
+      final d = await DatabaseHelper.instance
+          .getTeacherDoc('ক্লাস-ড', '1', TeacherDocType.FORM);
+      expect(d!.syncState, 'local', reason: 'নতুন স্ক্যান হারানো উচিত নয়');
+      expect(d.filePath, '/tmp/mine.jpg');
+      expect(d.storagePath, isNull);
+    });
+
+    test('মুছলে: সার্ভারে থাকলে cloud, না থাকলে রো মোছা', () async {
+      await DatabaseHelper.instance.setTeacherDoc(
+        className: 'ক্লাস-ড',
+        forik: '1',
+        type: TeacherDocType.FORM,
+        filePath: '/tmp/f.jpg',
+        ext: 'jpg',
+      );
+      await DatabaseHelper.instance
+          .clearTeacherDoc('ক্লাস-ড', '1', TeacherDocType.FORM);
+      expect(
+          await DatabaseHelper.instance
+              .getTeacherDoc('ক্লাস-ড', '1', TeacherDocType.FORM),
+          isNull);
+
+      await DatabaseHelper.instance.setTeacherDoc(
+        className: 'ক্লাস-ড',
+        forik: '1',
+        type: TeacherDocType.VOTER_ID,
+        filePath: '/tmp/v.jpg',
+        ext: 'jpg',
+      );
+      await DatabaseHelper.instance.markTeacherDocSynced(
+        className: 'ক্লাস-ড',
+        forik: '1',
+        type: TeacherDocType.VOTER_ID,
+        serverPath: 'teacher_docs/a/1/VOTER_ID.jpg',
+      );
+      await DatabaseHelper.instance
+          .clearTeacherDoc('ক্লাস-ড', '1', TeacherDocType.VOTER_ID);
+      final d = await DatabaseHelper.instance
+          .getTeacherDoc('ক্লাস-ড', '1', TeacherDocType.VOTER_ID);
+      expect(d!.syncState, 'cloud');
+      expect(d.filePath, isEmpty, reason: 'ফোনে ফাইল নেই');
+      expect((await DatabaseHelper.instance.cloudTeacherDocs()).length, 1);
+    });
+  });
+
+  group('মডেল — TeacherDocType', () {
+    test('তিনটি স্লট ও লেবেল', () {
+      expect(TeacherDocType.values.length, 3);
+      expect(TeacherDocType.PHOTO.label, 'ছবি');
+      expect(TeacherDocType.VOTER_ID.label, 'ভোটার আইডি');
+      expect(TeacherDocType.FORM.label, 'ফরম');
+    });
+
+    test('ফরমে PDF-ও চলে, ভোটার আইডিতে ছবি-ই', () {
+      expect(TeacherDocType.FORM.allowedExtensions, contains('pdf'));
+      expect(TeacherDocType.VOTER_ID.allowedExtensions, isNot(contains('pdf')));
+      expect(TeacherDocType.PHOTO.isDocument, isFalse);
+      expect(TeacherDocType.FORM.isDocument, isTrue);
+    });
+
+    test('DB থেকে মডেলে গেলে-আসে (round-trip)', () {
+      const d = TeacherDocument(
+        className: 'ক',
+        forik: '1',
+        type: TeacherDocType.FORM,
+        filePath: '/p.pdf',
+        ext: 'pdf',
+        syncState: 'synced',
+      );
+      final back = TeacherDocument.fromRow(d.toRow());
+      expect(back.type, TeacherDocType.FORM);
+      expect(back.filePath, '/p.pdf');
+      expect(back.syncState, 'synced');
+      expect(back.mimeTypeForView, 'application/pdf');
     });
   });
 }

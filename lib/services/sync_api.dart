@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 
 import '../models/sync_models.dart';
+import '../models/teacher_document.dart';
 
 /// সার্ভার-কল ব্যর্থ হলে ছোঁড়া হয়। [status] = HTTP কোড (0 = নেটওয়ার্ক/টাইমআউট)।
 class SyncApiException implements Exception {
@@ -184,6 +185,7 @@ class SyncApi {
       students: _rows(m['students']),
       documents: _rows(m['documents']),
       teachers: _rows(m['teachers']),
+      teacherDocs: _rows(m['teacher_docs']),
     );
   }
 
@@ -361,6 +363,98 @@ class SyncApi {
       saved: (map['saved'] as num?)?.toInt() ?? 0,
       skipped: (map['skipped'] as num?)?.toInt() ?? 0,
     );
+  }
+
+  /// শিক্ষকের **ডকুমেন্ট** (ভোটার আইডি/ফরম) আপলোড → `{storage_path, skipped}`।
+  /// ছবির জন্য [pushTeacherPhoto]।
+  Future<PushTeacherDocResult> pushTeacherDoc({
+    required String className,
+    required String forik,
+    required TeacherDocType type,
+    required File file,
+    int timeoutMs = 120000,
+  }) async {
+    final raw = file.path.contains('.')
+        ? file.path.split('.').last.toLowerCase()
+        : 'jpg';
+    final ext = raw == 'jpeg' ? 'jpg' : raw;
+    final mime = ext == 'png'
+        ? 'image/png'
+        : (ext == 'pdf' ? 'application/pdf' : 'image/jpeg');
+    final map = await _postFormFile(
+      endpoint: 'push_teacher_doc.php',
+      fields: {
+        'class_name': className,
+        'forik': forik,
+        'doc_type': type.name,
+      },
+      file: file,
+      fileField: 'file',
+      filename: '${type.name}.$ext',
+      mime: mime,
+      timeoutMs: timeoutMs,
+    );
+    return PushTeacherDocResult(
+      skipped: map['skipped'] == true,
+      storagePath: '${map['storage_path'] ?? ''}',
+    );
+  }
+
+  /// সার্ভার থেকে শিক্ষকের ডকুমেন্ট নামায় (sha256 যাচাইসহ)।
+  ///
+  /// `expectedSha` দিলে ফোনের DB-র হিসাবের সাথে মিলিয়ে দেখে; না মিললে
+  /// ফাইল **মুছে** `SHA_MISMATCH` ছুঁড়ে দেয় (নষ্ট ফাইল ফোনে থাকে না)।
+  Future<File> downloadTeacherDoc({
+    required String className,
+    required String forik,
+    required TeacherDocType type,
+    required String savePath,
+    String? sha256,
+    void Function(int received, int total)? onProgress,
+    int timeoutMs = 120000,
+  }) async {
+    if (baseUrl.isEmpty) {
+      throw const SyncApiException(0, 'NO_SERVER', 'সার্ভারের ঠিকানা দেওয়া হয়নি');
+    }
+    final client = _client(timeoutMs);
+    final limit = Duration(milliseconds: timeoutMs);
+    final dest = File(savePath);
+    if (await dest.exists()) await dest.delete();
+    await dest.parent.create(recursive: true);
+    try {
+      final req = await client
+          .getUrl(_uri('fetch_teacher_doc.php', {
+            'class_name': className,
+            'forik': forik,
+            'doc_type': type.name,
+          }))
+          .timeout(limit);
+      req.headers.set(HttpHeaders.acceptHeader, '*/*');
+      if (token.isNotEmpty) {
+        req.headers.set(HttpHeaders.authorizationHeader, 'Bearer $token');
+      }
+      final res = await req.close().timeout(limit);
+      if (res.statusCode >= 400) {
+        throw SyncApiException(res.statusCode, 'HTTP_${res.statusCode}',
+            'ডকুমেন্ট নামানো ব্যর্থ (${res.statusCode})');
+      }
+      final headerSha = res.headers.value('x-file-sha256');
+      await _writeResponse(res, dest,
+          onProgress: onProgress, expectSha256: sha256 ?? headerSha);
+      return dest;
+    } on SyncApiException {
+      rethrow;
+    } on TimeoutException {
+      throw const SyncApiException(0, 'TIMEOUT', 'ডাউনলোড টাইমআউট');
+    } on SocketException catch (e) {
+      throw SyncApiException(
+          0, 'NETWORK', 'সংযোগ ব্যর্থ: ${e.osError?.message ?? e.message}');
+    } catch (e) {
+      if (e is SyncApiException) rethrow;
+      throw SyncApiException(0, 'DOWNLOAD_FAILED', 'ডাউনলোড ব্যর্থ: $e');
+    } finally {
+      client.close(force: true);
+    }
   }
 
   /// সার্ভারে নতুন সংস্করণ আছে কি না যাচাই করে।

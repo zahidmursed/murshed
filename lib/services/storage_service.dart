@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart' show debugPrint, visibleForTesting;
 import 'package:path_provider/path_provider.dart';
 
 import '../models/document.dart';
+import '../models/teacher_document.dart';
 
 /// Phase 6: ছাত্র-প্রতি ফোল্ডার স্টোরেজ (v2 লেআউট)।
 /// `<app-dir>/DakhilaCamera/v2/<ক্লাস>/Forik_<n>/<দাখিলা>/PHOTO/<দাখিলা>.jpg`
@@ -267,6 +268,64 @@ class StorageService {
       return newPath;
     } catch (e) {
       debugPrint('copyToTeacherFolder failed: $e');
+      return null;
+    }
+  }
+
+  /// শিক্ষকের ডকুমেন্ট-ফাইলের পথ —
+  /// `<app-dir>/DakhilaCamera/Teachers/<ক্লাস>/<ফরিক|all>/<টাইপ>/<…>.<ext>`
+  /// (ফোল্ডার তৈরি করে)।
+  ///
+  /// ছবির পথ (`teacherPhotoPath`) থেকে আলাদা, যাতে দুই ধরনের ফাইল একটি
+  /// ফোল্ডারে মিশে না যায়।
+  static Future<String> teacherDocPath(
+    String className,
+    String forik,
+    TeacherDocType type, {
+    String ext = 'jpg',
+  }) async {
+    final appDir = await _baseDir();
+    final cls = _sanitize(className.isEmpty ? 'Unknown' : className);
+    final fr = _sanitize(forik.isEmpty ? 'all' : forik);
+    final dir = Directory([
+      appDir.path,
+      'DakhilaCamera',
+      'Teachers',
+      cls,
+      fr,
+      type.name,
+    ].join('/'));
+    if (!await dir.exists()) await dir.create(recursive: true);
+    return '${dir.path}/${cls}_$fr.${type.name}.$ext';
+  }
+
+  /// ক্যামেরা/গ্যালারি থেকে আসা ফাইল শিক্ষক-ডক-ফোল্ডারে **কপি** করে।
+  /// এক্সটেনশন টাইপের গ্রহণযোগ্য তালিকা মেনে হিসাব করা হয় (ফরমে PDF/স্ক্যান
+  /// করা ছবি, ভোটার আইডিতে শুধু ছবি)। ব্যর্থ হলে null।
+  static Future<String?> copyToTeacherDocFolder({
+    required String className,
+    required String forik,
+    required TeacherDocType type,
+    required String oldPath,
+  }) async {
+    try {
+      final src = File(oldPath);
+      if (!await src.exists()) return null;
+      final dot = oldPath.lastIndexOf('.');
+      var ext = 'jpg';
+      if (dot != -1 && dot < oldPath.length - 1) {
+        final e = oldPath.substring(dot + 1).toLowerCase();
+        if (type.allowedExtensions.contains(e)) {
+          ext = e == 'jpeg' ? 'jpg' : e;
+        }
+      }
+      final newPath = await teacherDocPath(className, forik, type, ext: ext);
+      final dest = File(newPath);
+      if (await dest.exists()) await dest.delete();
+      await src.copy(newPath);
+      return newPath;
+    } catch (e) {
+      debugPrint('copyToTeacherDocFolder failed: $e');
       return null;
     }
   }

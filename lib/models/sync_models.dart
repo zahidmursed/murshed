@@ -230,11 +230,16 @@ class PullResult {
 
   /// শিক্ষক-তালিকা ও তাঁদের ছবির মেটাডেটা (v16; পুরনো সার্ভারে খালি)।
   final List<Map<String, dynamic>> teachers;
+
+  /// শিক্ষকের ডকুমেন্ট (ভোটার আইডি/ফরম) — v17; পুরনো সার্ভারে খালি।
+  final List<Map<String, dynamic>> teacherDocs;
+
   const PullResult({
     required this.now,
     required this.students,
     required this.documents,
     this.teachers = const [],
+    this.teacherDocs = const [],
   });
 }
 
@@ -251,6 +256,13 @@ class PushTeachersResult {
   final int saved;
   final int skipped;
   const PushTeachersResult({required this.saved, required this.skipped});
+}
+
+/// push_teacher_doc.php-এর রেসপন্স (ভোটার আইডি/ফরম)।
+class PushTeacherDocResult {
+  final bool skipped;
+  final String storagePath;
+  const PushTeacherDocResult({required this.skipped, required this.storagePath});
 }
 
 /// push_doc.php-এর রেসপন্স। [skipped] = একই ছবি (sha256) আগেই সার্ভারে আছে।

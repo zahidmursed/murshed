@@ -82,7 +82,7 @@ void main() {
       );
     });
 
-    test('v13 ডেটাবেস খুললেই v14+v15+v16 মাইগ্রেশন — ডেটা অটুট, ইনডেক্স/কলাম বসে',
+    test('v13 ডেটাবেস খুললেই v14…v17 মাইগ্রেশন — ডেটা অটুট, ইনডেক্স/কলাম বসে',
         () async {
       final path = p.join(tmpDir.path, 'dakhila.db');
 
@@ -116,9 +116,9 @@ void main() {
           reason: 'পুরনো ফাইল ডিফল্টে rollback-journal-এ থাকে');
       await legacy.close();
 
-      // helper খুললেই onConfigure + onUpgrade → v16
+      // helper খুললেই onConfigure + onUpgrade → v17
       final db = await DatabaseHelper.instance.database;
-      expect(await db.getVersion(), 16);
+      expect(await db.getVersion(), 17);
 
       final indexNames = (await db.rawQuery(
         "SELECT name FROM sqlite_master WHERE type = 'index' "
@@ -150,6 +150,26 @@ void main() {
             'photo_by',
           ]),
           reason: 'v16: শিক্ষকের ছবি');
+
+      // v17: শিক্ষকের ডকুমেন্ট টেবিল
+      final tdoc = await db.rawQuery(
+          "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'teacher_docs'");
+      expect(tdoc, isNotEmpty, reason: 'v17: teacher_docs');
+      final tdocCols = (await db.rawQuery('PRAGMA table_info(teacher_docs)'))
+          .map((r) => r['name'] as String)
+          .toSet();
+      expect(
+          tdocCols,
+          containsAll(<String>[
+            'class_name',
+            'forik',
+            'doc_type',
+            'file_path',
+            'storage_path',
+            'file_sha256',
+            'sync_state',
+          ]),
+          reason: 'v17: ডক-কলাম');
 
       // ডেটা অটুট
       final rows =

@@ -10,6 +10,7 @@ import '../models/case_note.dart';
 import '../models/forik_stat.dart';
 import '../models/student.dart';
 import '../models/teacher.dart';
+import '../models/teacher_document.dart';
 import '../services/teacher_directory.dart';
 
 /// replaceAllStudents()-এর ফল-রিপোর্ট (Phase 1 H2 collision-গার্ড)।
@@ -87,7 +88,7 @@ class DatabaseHelper {
     final path = join(dbPath, filePath);
     return await openDatabase(
       path,
-      version: 16,
+      version: 17,
       onCreate: _createDB,
       onUpgrade: _upgradeDB,
       onConfigure: _configureDatabase,
@@ -173,6 +174,7 @@ class DatabaseHelper {
     await _createIndexes(db);
     await _createDocumentsTable(db);
     await _createTeachersTable(db);
+    await _createTeacherDocsTable(db);
     await _seedTeachersFromAsset(db);
     await _createCaseNotesTable(db);
     await _createNameCacheTable(db);
@@ -224,6 +226,55 @@ class DatabaseHelper {
     if (oldVersion < 16) {
       await _upgradeToV16(db);
     }
+    if (oldVersion < 17) {
+      await _upgradeToV17(db);
+    }
+  }
+
+  /// v16 → v17: **শিক্ষকের ডকুমেন্ট** (ভোটার আইডি, ফরম)।
+  ///
+  /// শিক্ষকের ছবি `teachers` টেবিলেই আছে (v16) — তাই নতুন টেবিলে শুধু বাকি
+  /// দুটো স্লট রাখা হয়েছে, যাতে একই ছবি দুই জায়গায় থাকে না (অসম্পর্কের
+  /// ঝামেলা ও ডাবল-সিঙ্ক এড়ানো)।
+  ///
+  /// * `file_path`/`file_ext`/`mime_type`/`file_size` — এই ফোনে সংরক্ষিত ফাইল
+  /// * `storage_path`/`file_sha256` — সার্ভারের পথ ও হ্যাস (আপলোড-ডেডাপ +
+  ///   ডাউনলোড-যাচাই)
+  /// * `sync_state` — `local` / `pending` / `synced` / `cloud`
+  /// * `captured_at`/`captured_by` — কখন ও কে তুলেছেন
+  ///
+  /// শুধু নতুন টেবিল বাড়ে, কোনো পুরনো রো বদলায় না — সব ডাটা অটুট থাকে।
+  Future _upgradeToV17(Database db) async {
+    await _createTeacherDocsTable(db);
+    await _optimize(db);
+  }
+
+  /// শিক্ষকের ডকুমেন্ট-টেবিল (ভোটার আইডি/ফরম — ছবি `teachers`-এ)।
+  Future _createTeacherDocsTable(DatabaseExecutor db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS teacher_docs(
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        class_name TEXT NOT NULL,
+        forik TEXT NOT NULL,
+        doc_type TEXT NOT NULL CHECK(doc_type IN ('VOTER_ID','FORM')),
+        file_path TEXT,
+        file_ext TEXT,
+        mime_type TEXT,
+        file_size INTEGER,
+        storage_path TEXT,
+        file_sha256 TEXT,
+        sync_state TEXT DEFAULT 'local',
+        captured_at TEXT,
+        captured_by TEXT,
+        updated_at TEXT,
+        FOREIGN KEY(class_name, forik) REFERENCES teachers(class_name, forik)
+          ON DELETE CASCADE,
+        UNIQUE(class_name, forik, doc_type)
+      )
+    ''');
+    await db.execute(
+        'CREATE INDEX IF NOT EXISTS idx_tdoc_key '
+        'ON teacher_docs(class_name, forik, doc_type)');
   }
 
   /// v15 → v16: **শিক্ষকের ছবি** (ক্যামেরায় তোলা পোর্ট্রেট)।
@@ -838,8 +889,274 @@ class DatabaseHelper {
     return touched;
   }
 
-  /// শিক্ষক-তালিকা মুছে bundled xlsx থেকে নতুন করে সিড (Settings-এর সেফটি নেট)।
-  /// রিটার্ন: পুনরুদ্ধারের পরে মোট শিক্ষক সংখ্যা।
+  // ------------------------------------------------ শিক্ষকের ডকুমেন্ট (v17) ---
+
+  /// একজন শিক্ষকের সব ডকুমেন্ট-স্লট (VOTER_ID/FORM) — অস্তিত্ব নেই এমন
+  /// স্লটের জন্য `null`।
+  Future<Map<TeacherDocType, TeacherDocument?>> getTeacherDocs(
+      String className, String forik) async {
+    final db = await database;
+    final rows = await db.query(
+      'teacher_docs',
+      where: 'class_name = ? AND forik = ?',
+      whereArgs: [className, forik],
+    );
+    final map = <TeacherDocType, TeacherDocument?>{
+      for (final t in TeacherDocType.values) t: null,
+    };
+    for (final r in rows) {
+      final d = TeacherDocument.fromRow(r);
+      // PHOTO এই টেবিলে থাকে না (v16-এর teachers টেবিলে) — ঢুকলেও উপেক্ষা
+      if (d.type == TeacherDocType.PHOTO) continue;
+      map[d.type] = d;
+    }
+    return map;
+  }
+
+  /// একটি স্লটের ডকুমেন্ট রো (না থাকলে null)।
+  Future<TeacherDocument?> getTeacherDoc(
+      String className, String forik, TeacherDocType type) async {
+    final db = await database;
+    final rows = await db.query('teacher_docs',
+        where: 'class_name = ? AND forik = ? AND doc_type = ?',
+        whereArgs: [className, forik, type.name]);
+    return rows.isEmpty ? null : TeacherDocument.fromRow(rows.first);
+  }
+
+  /// ক্যামেরা/গ্যালারি থেকে আসা ফাইল সংরক্ষণ করে রো বসায় (নতুন সংস্করণ)।
+  ///
+  /// `sha256` আপলোড-ডেডাপ ও ডাউনলোড-যাচাইয়ের জন্য (ছাত্র-ডকের মতো)।
+  Future<void> setTeacherDoc({
+    required String className,
+    required String forik,
+    required TeacherDocType type,
+    required String filePath,
+    required String ext,
+    String? mimeType,
+    int? fileSize,
+    String? sha256,
+    String? capturedBy,
+  }) async {
+    assert(type != TeacherDocType.PHOTO,
+        'PHOTO teachers টেবিলে — setTeacherPhoto ব্যবহার করুন');
+    final db = await database;
+    await db.insert(
+      'teacher_docs',
+      {
+        'class_name': className,
+        'forik': forik,
+        'doc_type': type.name,
+        'file_path': filePath,
+        'file_ext': ext,
+        'mime_type': mimeType ?? TeacherDocument.mimeTypeForExt(ext),
+        'file_size': fileSize,
+        'file_sha256': sha256,
+        'storage_path': null,
+        'sync_state': 'local',
+        'captured_at': DateTime.now().toIso8601String(),
+        'captured_by': capturedBy,
+        'updated_at': DateTime.now().toIso8601String(),
+      },
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  /// আপলোড সফল — অবস্থা `synced` ও সার্ভারের পথ বসায়।
+  Future<void> markTeacherDocSynced({
+    required String className,
+    required String forik,
+    required TeacherDocType type,
+    required String serverPath,
+    String? sha256,
+  }) async {
+    final db = await database;
+    await db.update(
+      'teacher_docs',
+      {
+        'storage_path': serverPath,
+        'file_sha256': sha256,
+        'sync_state': 'synced',
+        'updated_at': DateTime.now().toIso8601String(),
+      },
+      where: 'class_name = ? AND forik = ? AND doc_type = ?',
+      whereArgs: [className, forik, type.name],
+    );
+  }
+
+  /// ডাউনলোড সফল — ফোনের পথ বসিয়ে `synced` করে।
+  Future<void> markTeacherDocDownloaded({
+    required String className,
+    required String forik,
+    required TeacherDocType type,
+    required String filePath,
+    required String ext,
+    required int fileSize,
+    String? sha256,
+    String? mimeType,
+  }) async {
+    final db = await database;
+    await db.update(
+      'teacher_docs',
+      {
+        'file_path': filePath,
+        'file_ext': ext,
+        'mime_type': mimeType ?? TeacherDocument.mimeTypeForExt(ext),
+        'file_size': fileSize,
+        'file_sha256': sha256,
+        'sync_state': 'synced',
+        'updated_at': DateTime.now().toIso8601String(),
+      },
+      where: 'class_name = ? AND forik = ? AND doc_type = ?',
+      whereArgs: [className, forik, type.name],
+    );
+  }
+
+  /// সার্ভারে ডক আছে কিন্তু ফোনে নেই (`cloud`) — "সার্ভার থেকে নামান" বাটন
+  /// দেখায়।
+  Future<void> markTeacherDocCloud({
+    required String className,
+    required String forik,
+    required TeacherDocType type,
+    required String serverPath,
+    String? sha256,
+  }) async {
+    final db = await database;
+    await db.update(
+      'teacher_docs',
+      {
+        'storage_path': serverPath,
+        'file_sha256': sha256,
+        'sync_state': 'cloud',
+        'updated_at': DateTime.now().toIso8601String(),
+      },
+      where: 'class_name = ? AND forik = ? AND doc_type = ?',
+      whereArgs: [className, forik, type.name],
+    );
+  }
+
+  /// ফাইল মোছার পর (caller ফাইল মোছে) — সার্ভারে থাকলে `cloud`, নইলে রো মুছে।
+  Future<void> clearTeacherDoc(
+      String className, String forik, TeacherDocType type) async {
+    final db = await database;
+    final rows = await db.query('teacher_docs',
+        columns: ['storage_path'],
+        where: 'class_name = ? AND forik = ? AND doc_type = ?',
+        whereArgs: [className, forik, type.name]);
+    final hasServer =
+        rows.isNotEmpty && (rows.first['storage_path'] as String? ?? '') != '';
+    if (hasServer) {
+      await db.update('teacher_docs', {'file_path': null, 'sync_state': 'cloud'},
+          where: 'class_name = ? AND forik = ? AND doc_type = ?',
+          whereArgs: [className, forik, type.name]);
+    } else {
+      await db.delete('teacher_docs',
+          where: 'class_name = ? AND forik = ? AND doc_type = ?',
+          whereArgs: [className, forik, type.name]);
+    }
+  }
+
+  /// সার্ভারে পাঠানো বাকি ডক (`local`) — ফাইল না থাকা বাদ।
+  Future<List<TeacherDocument>> pendingTeacherDocs({int limit = 20}) async {
+    final db = await database;
+    final rows = await db.query(
+      'teacher_docs',
+      where: "COALESCE(sync_state, 'local') != 'synced' "
+          "AND COALESCE(sync_state, 'local') != 'cloud' "
+          "AND file_path IS NOT NULL AND file_path != ''",
+      limit: limit,
+    );
+    return rows.map(TeacherDocument.fromRow).toList();
+  }
+
+  /// ডাউনলোডের অপেক্ষায় থাকা সার্ভার-ডক (`cloud`)।
+  Future<List<TeacherDocument>> cloudTeacherDocs() async {
+    final db = await database;
+    final rows = await db.query('teacher_docs',
+        where: "COALESCE(sync_state, 'local') = 'cloud' "
+            "AND storage_path IS NOT NULL AND storage_path != ''");
+    return rows.map(TeacherDocument.fromRow).toList();
+  }
+
+  /// সার্ভারের ডক-তালিকা (pull.php থেকে) বসায়।
+  ///
+  /// নিয়ম (শিক্ষক-ছবির মতো): ফোনে `local`/`pending` থাকলে সার্ভারের ফাইল তার
+  /// উপর **লেখে না** (নতুন স্ক্যান হারানোর ভয়) — বাকি ক্ষেত্রে হ্যাস মিললে
+  /// `synced`, না মিললে `cloud` (সার্ভার-সংস্করণ জেতে)।
+  ///
+  /// রিটার্ন: অবস্থা বদলানো রো সংখ্যা।
+  Future<int> applyServerTeacherDocs(List<Map<String, dynamic>> rows) async {
+    if (rows.isEmpty) return 0;
+    final db = await database;
+    var touched = 0;
+    await db.transaction((tx) async {
+      for (final raw in rows) {
+        final className = (raw['class_name'] as String? ?? '').trim();
+        if (className.isEmpty) continue;
+        final forik = (raw['forik'] as String? ?? '').trim();
+        final type = TeacherDocType.values.firstWhere(
+          (t) => t.name == (raw['doc_type'] as String? ?? '').trim(),
+          orElse: () => TeacherDocType.FORM,
+        );
+        if (type == TeacherDocType.PHOTO) continue; // ছবি `teachers`-এ
+        final storagePath = (raw['storage_path'] as String? ?? '').trim();
+        final sha = (raw['file_sha256'] as String? ?? '').trim();
+        final capturedBy = raw['captured_by'] as String?;
+
+        final localRows = await tx.query('teacher_docs',
+            columns: ['file_path', 'file_sha256', 'sync_state'],
+            where: 'class_name = ? AND forik = ? AND doc_type = ?',
+            whereArgs: [className, forik, type.name]);
+        final local = localRows.isEmpty ? null : localRows.first;
+
+        if (local == null) {
+          if (storagePath.isEmpty) continue; // দুই জায়গাতেই নেই
+          await tx.insert('teacher_docs', {
+            'class_name': className,
+            'forik': forik,
+            'doc_type': type.name,
+            'file_path': null,
+            'file_ext': null,
+            'storage_path': storagePath,
+            'file_sha256': sha.isEmpty ? null : sha,
+            'sync_state': 'cloud',
+            'captured_at': raw['captured_at'] == null
+                ? null
+                : '${raw['captured_at']}',
+            'captured_by': capturedBy,
+            'updated_at': DateTime.now().toIso8601String(),
+          });
+          touched++;
+          continue;
+        }
+
+        final state = (local['sync_state'] as String?) ?? 'local';
+        if (state == 'local' || state == 'pending') {
+          continue; // ফোনের নতুন স্ক্যান আগে সার্ভারে যাক
+        }
+        if (storagePath.isEmpty) continue;
+        final localPath = (local['file_path'] as String?) ?? '';
+        final localSha = (local['file_sha256'] as String?) ?? '';
+        final same = localPath.isNotEmpty &&
+            localSha.isNotEmpty &&
+            localSha.toLowerCase() == sha.toLowerCase();
+        await tx.update(
+          'teacher_docs',
+          {
+            'storage_path': storagePath,
+            'file_sha256': sha.isEmpty ? null : sha,
+            'sync_state': same ? 'synced' : 'cloud',
+            'updated_at': DateTime.now().toIso8601String(),
+          },
+          where: 'class_name = ? AND forik = ? AND doc_type = ?',
+          whereArgs: [className, forik, type.name],
+        );
+        touched++;
+      }
+    });
+    return touched;
+  }
+
+  /// শিক্ষক-তালিকা মুছে bundled xlsx থেকে নতুন করে সিড। রিটার্ন: পুনরুদ্ধারের পরে মোট শিক্ষক সংখ্যা।
   ///
   /// delete+seed **একই ট্রানজেকশনে**: asset পড়া/পার্স ব্যর্থ হলে রোলব্যাক হয়ে
   /// পুরনো তালিকা অক্ষত থাকে (আগে ব্যর্থতায় টেবিল খালি হয়ে যেত)।

@@ -10,6 +10,7 @@ import '../providers/teacher_provider.dart';
 import '../services/sync_service.dart';
 import '../services/teacher_directory.dart';
 import '../widgets/teacher_avatar.dart';
+import 'teacher_docs_screen.dart';
 import 'teacher_photo_screen.dart';
 
 /// শিক্ষক-তালিকা ম্যানেজ স্ক্রিন (স্তর ৪) — অ্যাপের ভেতরেই শিক্ষক
@@ -195,6 +196,17 @@ class _TeacherManageScreenState extends State<TeacherManageScreen> {
               onTap: () => Navigator.pop(sheetContext, 'camera'),
             ),
             ListTile(
+              leading: const Icon(Icons.folder_copy_outlined),
+              title: const Text('সব ডকুমেন্ট (ছবি · ভোটার আইডি · ফরম)'),
+              subtitle: const Text('তিনটি স্লট একসাথে — ক্যামেরা/গ্যালারি/সিঙ্ক'),
+              onTap: () => Navigator.pop(sheetContext, 'docs'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.photo_camera_outlined),
+              title: const Text('শুধু ছবি তুলুন'),
+              onTap: () => Navigator.pop(sheetContext, 'camera'),
+            ),
+            ListTile(
               leading: const Icon(Icons.photo_library_outlined),
               title: const Text('গ্যালারি থেকে ছবি নিন'),
               onTap: () => Navigator.pop(sheetContext, 'gallery'),
@@ -242,6 +254,12 @@ class _TeacherManageScreenState extends State<TeacherManageScreen> {
         break;
       case 'view':
         _viewPhoto(t);
+        break;
+      case 'docs':
+        await Navigator.of(context).push(
+          MaterialPageRoute(builder: (_) => TeacherDocsScreen(teacher: t)),
+        );
+        if (mounted) setState(() {});
         break;
       case 'delete':
         await _clearPhoto(t);

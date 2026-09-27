@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 
 import '../db/database_helper.dart';
 import '../models/teacher.dart';
+import '../models/teacher_document.dart';
 import '../services/storage_service.dart';
 import '../services/teacher_directory.dart';
 
@@ -124,6 +125,118 @@ class TeacherProvider extends ChangeNotifier {
   /// সার্ভারের শিক্ষক-ডেল্টা বসায় (pull-এর পর)।
   Future<int> applyServerTeachers(List<Map<String, dynamic>> rows) async {
     final n = await DatabaseHelper.instance.applyServerTeachers(rows);
+    if (n > 0) await _reload();
+    return n;
+  }
+
+  // ------------------------------------------------- শিক্ষকের ডকুমেন্ট ---
+
+  /// একজন শিক্ষকের তিনটি স্লট একসাথে (ছবি + ভোটার আইডি + ফরম)।
+  Future<TeacherWithDocs> loadWithDocs(TeacherInfo t) async {
+    final docs = await DatabaseHelper.instance.getTeacherDocs(
+      t.className,
+      t.forik,
+    );
+    return TeacherWithDocs(
+      teacher: t,
+      photoPath: t.photoPath,
+      photoSyncState: t.photoSyncState,
+      docs: docs,
+    );
+  }
+
+  /// ক্যামেরা/গ্যালারি/স্ক্যানার থেকে আসা ফাইল ডক-ফোল্ডারে বসায় + sha256
+  /// হিসাব করে (আপলোড-ডেডাপ ও ডাউনলোড-যাচাইয়ের জন্য)। true = সফল।
+  Future<bool> setDoc(TeacherInfo t, TeacherDocType type, String srcPath) async {
+    if (type == TeacherDocType.PHOTO) {
+      return setPhoto(t, srcPath); // ছবি `teachers` টেবিলে
+    }
+    try {
+      final newPath = await StorageService.copyToTeacherDocFolder(
+        className: t.className,
+        forik: t.forik,
+        type: type,
+        oldPath: srcPath,
+      );
+      if (newPath == null) return false;
+      final f = File(newPath);
+      await DatabaseHelper.instance.setTeacherDoc(
+        className: t.className,
+        forik: t.forik,
+        type: type,
+        filePath: newPath,
+        ext: newPath.split('.').last.toLowerCase(),
+        mimeType: TeacherDocument.mimeTypeForExt(
+            newPath.split('.').last.toLowerCase()),
+        fileSize: await f.length(),
+        sha256: await sha256Of(newPath),
+      );
+      final old = (await DatabaseHelper.instance.getTeacherDoc(
+              t.className, t.forik, type))
+          ?.filePath ??
+          '';
+      if (old.isNotEmpty && old != newPath) {
+        await StorageService.deleteTeacherPhotoFile(old);
+      }
+      await _reload();
+      return true;
+    } catch (e) {
+      debugPrint('TeacherProvider.setDoc failed: $e');
+      return false;
+    }
+  }
+
+  /// ডকুমেন্ট মুছে ফেলা (ফাইল + DB)। সার্ভারে থাকলে অবস্থা `cloud` হয় —
+  /// তাই পরে আবার "সার্ভার থেকে আনুন" করা যায়।
+  Future<bool> clearDoc(TeacherInfo t, TeacherDocType type) async {
+    if (type == TeacherDocType.PHOTO) return clearPhoto(t);
+    final row = await DatabaseHelper.instance.getTeacherDoc(
+        t.className, t.forik, type);
+    await StorageService.deleteTeacherPhotoFile(row?.filePath ?? '');
+    await DatabaseHelper.instance.clearTeacherDoc(t.className, t.forik, type);
+    await _reload();
+    return true;
+  }
+
+  /// আপলোড/ডাউনলোড শেষে `synced` করা (সার্ভারের পথ মিলিয়ে)।
+  Future<void> markDocSynced(TeacherInfo t, TeacherDocType type,
+      {required String serverPath, String? sha}) async {
+    if (type == TeacherDocType.PHOTO) {
+      return markPhotoSynced(t, serverPath: serverPath, sha: sha);
+    }
+    await DatabaseHelper.instance.markTeacherDocSynced(
+      className: t.className,
+      forik: t.forik,
+      type: type,
+      serverPath: serverPath,
+      sha256: sha,
+    );
+    await _reload();
+  }
+
+  /// ডাউনলোড সফল — ফোনের পথ বসিয়ে `synced` করে।
+  Future<void> markDocDownloaded(
+    TeacherInfo t,
+    TeacherDocType type, {
+    required String filePath,
+    required int fileSize,
+    String? sha,
+  }) async {
+    await DatabaseHelper.instance.markTeacherDocDownloaded(
+      className: t.className,
+      forik: t.forik,
+      type: type,
+      filePath: filePath,
+      ext: filePath.split('.').last.toLowerCase(),
+      fileSize: fileSize,
+      sha256: sha,
+    );
+    await _reload();
+  }
+
+  /// সার্ভারের ডক-ডেল্টা বসায় (pull-এর পর)।
+  Future<int> applyServerDocs(List<Map<String, dynamic>> rows) async {
+    final n = await DatabaseHelper.instance.applyServerTeacherDocs(rows);
     if (n > 0) await _reload();
     return n;
   }

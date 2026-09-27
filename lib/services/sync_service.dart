@@ -10,6 +10,7 @@ import '../db/database_helper.dart';
 import '../models/document.dart';
 import '../models/sync_models.dart';
 import '../models/teacher.dart';
+import '../models/teacher_document.dart';
 import '../providers/teacher_provider.dart';
 import '../utils/gallery_saver.dart';
 import 'storage_service.dart';
@@ -364,6 +365,8 @@ class SyncService extends ChangeNotifier {
     var teacherPhotos = 0; // শিক্ষক-ছবির অবস্থা বদলানো রো
     var teacherSent = 0, teacherSendFailed = 0;
     var teacherListSent = 0; // সার্ভারে পাঠানো শিক্ষক-সারি (নাম-তালিকা)
+    var teacherDocSent = 0, teacherDocFailed = 0; // ডকুমেন্ট (ভোটার আইডি/ফরম)
+    var teacherDocsTouched = 0; // pull-এ বসানো ডক-রো
     var note = '';
 
     try {
@@ -385,6 +388,11 @@ class SyncService extends ChangeNotifier {
           final t = _teachers;
           teacherPhotos =
               t != null ? await t.applyServerTeachers(res.teachers) : 0;
+        }
+        // শিক্ষকের ডকুমেন্ট (v17) — ভোটার আইডি/ফরম
+        if (res.teacherDocs.isNotEmpty) {
+          final t = _teachers;
+          teacherDocsTouched = t != null ? await t.applyServerDocs(res.teacherDocs) : 0;
         }
         if (res.now.isNotEmpty) {
           _settings.lastSyncAt = res.now;
@@ -430,6 +438,10 @@ class SyncService extends ChangeNotifier {
         final tp = await _uploadTeacherPhotos(api);
         teacherSent = tp.sent;
         teacherSendFailed = tp.failed;
+        // ভোটার আইডি/ফরম — ছবির পরে (একই ধাপে)
+        final td = await _uploadTeacherDocs(api);
+        teacherDocSent = td.sent;
+        teacherDocFailed = td.failed;
       }
     }
 
@@ -441,6 +453,15 @@ class SyncService extends ChangeNotifier {
 
     if (teacherListSent > 0 && note.isEmpty) {
       note = 'শিক্ষক-তালিকা: $teacherListSent জন সার্ভারে পাঠানো হয়েছে';
+    }
+
+    if (teacherDocSent > 0 || teacherDocFailed > 0) {
+      final info = 'শিক্ষক-ডক: ওঠেছে $teacherDocSent'
+          '${teacherDocFailed > 0 ? ' · ব্যর্থ $teacherDocFailed' : ''}';
+      note = note.isEmpty ? info : '$note • $info';
+    }
+    if (teacherDocsTouched > 0 && note.isEmpty) {
+      note = 'শিক্ষক-ডক: $teacherDocsTouched টি নতুন তথ্য সার্ভার থেকে এসেছে';
     }
 
     try {
@@ -669,6 +690,116 @@ class SyncService extends ChangeNotifier {
     }
     await _teachers?.reload();
     return _TeacherUploadResult(sent: sent, failed: failed);
+  }
+
+  /// অপেক্ষমাণ **শিক্ষক-ডকুমেন্ট** (ভোটার আইডি/ফরম) সার্ভারে পাঠায়।
+  /// একই ফাইল (sha256) আগে থাকলে সার্ভার `skipped` জানায়।
+  Future<_TeacherUploadResult> _uploadTeacherDocs(SyncApi api) async {
+    var sent = 0, failed = 0;
+    final attempted = <String>{};
+    var round = 0;
+    while (round++ < 50) {
+      final rows = await _db.pendingTeacherDocs(limit: 20);
+      final batch = rows
+          .where((d) => attempted.add('${d.className}|${d.forik}|${d.type.name}'))
+          .toList();
+      if (batch.isEmpty) break;
+      var stop = false;
+      for (final d in batch) {
+        final file = File(d.filePath);
+        if (!await file.exists()) {
+          await _db.clearTeacherDoc(d.className, d.forik, d.type);
+          failed++;
+          continue;
+        }
+        _status = 'শিক্ষকের ডকুমেন্ট পাঠানো হচ্ছে: ${d.type.label}';
+        notifyListeners();
+        try {
+          final res = await api.pushTeacherDoc(
+            className: d.className,
+            forik: d.forik,
+            type: d.type,
+            file: file,
+          );
+          await _db.markTeacherDocSynced(
+            className: d.className,
+            forik: d.forik,
+            type: d.type,
+            serverPath: res.storagePath,
+            sha256: d.sha256,
+          );
+          sent++;
+        } on SyncApiException catch (e) {
+          failed++;
+          if (e.isAuth) {
+            _lastError = 'সেশন শেষ — আবার লগইন করুন';
+            stop = true;
+            break;
+          }
+          if (e.isNetwork) {
+            stop = true;
+            break;
+          }
+          debugPrint('শিক্ষক-ডক আপলোড ব্যর্থ: $e');
+        } catch (e) {
+          failed++;
+          debugPrint('শিক্ষক-ডক আপলোড ব্যর্থ: $e');
+        }
+      }
+      if (stop) break;
+    }
+    await _teachers?.reload();
+    return _TeacherUploadResult(sent: sent, failed: failed);
+  }
+
+  /// সার্ভার থেকে **শিক্ষকের ডকুমেন্ট** নামায় (`cloud`) — ডক-স্ক্রিনের
+  /// "সার্ভার থেকে আনুন" বোতাম থেকে ডাকা হয়। [only] দিলে শুধু ওটি।
+  Future<File?> downloadTeacherDoc(TeacherDocType type,
+      {TeacherDocType? only}) async {
+    if (only != null && only != type) {
+      throw const SyncApiException(0, 'ARGS', 'ভুল ডক-টাইপ');
+    }
+    final token = _settings.token;
+    if (token.isEmpty) {
+      throw const SyncApiException(0, 'NO_AUTH', 'লগইন করা নেই');
+    }
+    final api = SyncApi(baseUrl: _settings.serverUrl, token: token);
+    final rows = await _db.cloudTeacherDocs();
+    final list = only == null ? rows : rows.where((d) => d.type == only).toList();
+    if (list.isEmpty) {
+      throw const SyncApiException(0, 'NO_CLOUD', 'সার্ভার থেকে নামানোর মতো ডকুমেন্ট নেই');
+    }
+    File? last;
+    for (final d in list) {
+      final savePath = await StorageService.teacherDocPath(
+        d.className,
+        d.forik,
+        d.type,
+        ext: d.ext.isEmpty ? 'jpg' : d.ext,
+      );
+      final f = await api.downloadTeacherDoc(
+        className: d.className,
+        forik: d.forik,
+        type: d.type,
+        savePath: savePath,
+        sha256: d.sha256,
+      );
+      await _db.markTeacherDocDownloaded(
+        className: d.className,
+        forik: d.forik,
+        type: d.type,
+        filePath: f.path,
+        ext: d.ext.isEmpty ? 'jpg' : d.ext,
+        fileSize: await f.length(),
+        sha256: d.sha256,
+      );
+      last = f;
+    }
+    await _teachers?.reload();
+    if (last == null) {
+      throw const SyncApiException(0, 'NO_CLOUD', 'ডকুমেন্ট নামানো হয়নি');
+    }
+    return last;
   }
 
   /// সার্ভার থেকে **শিক্ষকের ছবি** নামায় (`cloud`) — শিক্ষক-তালিকার

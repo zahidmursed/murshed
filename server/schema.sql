@@ -179,3 +179,28 @@ CREATE TABLE IF NOT EXISTS teachers (
   CONSTRAINT fk_teacher_photo_user FOREIGN KEY (photo_by) REFERENCES users(id)
     ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- শিক্ষকের ডকুমেন্ট (ভোটার আইডি / ফরম) — ছবি teachers.photo_path-এ থাকে,
+
+-- শিক্ষকের ডকুমেন্ট (ভোটার আইডি / ফরম) — ছবি teachers.photo_path-এ থাকে,
+-- তাই এখানে শুধু বাকি দুটো স্লট (একই ছবি দুই জায়গায় রাখা হয় না)।
+CREATE TABLE IF NOT EXISTS teacher_docs (
+  class_name   VARCHAR(150) NOT NULL,
+  forik        VARCHAR(32)  NOT NULL DEFAULT '',
+  doc_type     VARCHAR(16)  NOT NULL,     -- VOTER_ID | FORM
+  storage_path VARCHAR(255) NULL,         -- uploads/teacher_docs/…
+  file_ext     VARCHAR(8)   NULL,
+  mime_type    VARCHAR(64)  NULL,
+  file_size    BIGINT       NULL,
+  file_sha256  CHAR(64)     NULL,         -- আপলোড-ডেডাপ + ডাউনলোড-যাচাই
+  captured_at  DATETIME     NULL,
+  captured_by  CHAR(36)     NULL,
+  updated_at   DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP
+               ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (class_name, forik, doc_type),
+  KEY idx_tdoc_sha (file_sha256),
+  CONSTRAINT fk_tdoc_teacher FOREIGN KEY (class_name, forik)
+    REFERENCES teachers(class_name, forik) ON DELETE CASCADE,
+  CONSTRAINT fk_tdoc_user FOREIGN KEY (captured_by) REFERENCES users(id)
+    ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
