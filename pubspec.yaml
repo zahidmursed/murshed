@@ -1,7 +1,7 @@
 name: dakhila_camera
 description: Camera app that saves image by DAKHILA value
 publish_to: 'none'
-version: 2.1.1+36
+version: 2.1.1+37
 environment:
   sdk: '>=3.0.0 <4.0.0'
 
@@ -24,7 +24,7 @@ dependencies:
   excel: ^4.0.6
   shared_preferences: ^2.5.5
   cunning_document_scanner: ^3.0.3
-  # APK আপডেটের sha256 যাচাই (আগে থেকেই transitive — শুধু সরাসরি ব্যবহার ঘোষণা)
+  # APK à¦†à¦ªà¦¡à§‡à¦Ÿà§‡à¦° sha256 à¦¯à¦¾à¦šà¦¾à¦‡ (à¦†à¦—à§‡ à¦¥à§‡à¦•à§‡à¦‡ transitive â€” à¦¶à§à¦§à§ à¦¸à¦°à¦¾à¦¸à¦°à¦¿ à¦¬à§à¦¯à¦¬à¦¹à¦¾à¦° à¦˜à§‹à¦·à¦£à¦¾)
   crypto: ^3.0.7
 
 dev_dependencies:

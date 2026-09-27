@@ -561,6 +561,28 @@ void main() {
       expect(doc.storagePath, 'teacher_docs/ক্লাস-ড/1/VOTER_ID.jpg');
     });
 
+    test('ছবির ফাইল-নামে শিক্ষকের নাম থাকে', () async {
+      final withName = await StorageService.teacherPhotoPath('ক্লাস-এ', '1',
+          name: 'মোহাম্মদ আব্দুল্লাহ');
+      expect(withName, contains('মোহাম্মদ'));
+      expect(withName, contains('ক্লাস-এ'));
+      expect(withName, endsWith('.jpg'));
+
+      // নাম না থাকলে আগের মতো ক্লাস-ফরিক-নাম
+      final noName = await StorageService.teacherPhotoPath('ক্লাস-এ', '1');
+      expect(noName, endsWith('ক্লাস-এ_1.jpg'));
+
+      // ফাইল-নামে অবৈধ অক্ষর থাকলে বাদ যায়, লেখা অক্ষত থাকে
+      final odd = await StorageService.teacherPhotoPath('ক', '1',
+          name: 'a/b:c*?"<>|d');
+      final base = odd.split('/').last;
+      expect(base, isNot(contains(':')));
+      expect(base, isNot(contains('*')));
+      expect(base, isNot(contains('/')));
+      expect(base, contains('a b c d'),
+          reason: 'অবৈধ অক্ষরের জায়গায় ফাঁকা, লেখা অক্ষত');
+    });
+
     test('ডক-ফাইল-পথ: <টাইপ>/ ফোল্ডারে, ছবির পথ থেকে আলাদা', () async {
       final doc = await StorageService.teacherDocPath(
           'ক্লাস-ড', '1', TeacherDocType.FORM,
@@ -719,5 +741,132 @@ void main() {
       expect(back.mimeTypeForView, 'application/pdf');
     });
   });
+
+  group('লাইভ সার্ভার — শিক্ষক-তালিকা admin-প্যানেলে থাকে', () {
+    // এই গ্রুপ চলে শুধু তখন, যখন লাইভ সার্ভার চালু:
+    //   flutter test test/teacher_photo_test.dart --dart-define=LIVE_API=http://localhost/dakhila_camera
+    // (টেকন পাওয়া যায় সেই ইমেইলের লগইন দিয়ে — নিচের const দেখুন)
+    const liveApi = String.fromEnvironment('LIVE_API');
+    const liveEmail = String.fromEnvironment('LIVE_EMAIL');
+    const livePass = String.fromEnvironment('LIVE_PASS');
+    final enabled = liveApi.isNotEmpty && liveEmail.isNotEmpty;
+
+    late Directory dbDir;
+    late Directory storeDir;
+    late SyncService svc;
+    final prov = TeacherProvider();
+
+    setUpAll(() async {
+      if (!enabled) return;
+      // flutter test নেটওয়ার্ক ব্লক করে (HttpOverrides) — লাইভ কলের জন্য বন্ধ
+      HttpOverrides.global = null;
+      final api = SyncApi(baseUrl: liveApi, token: '');
+      final r = await api.login(liveEmail, livePass);
+      SharedPreferences.setMockInitialValues({
+        'sync.serverUrl': liveApi,
+        'sync.token': r.token,
+        'sync.email': liveEmail,
+        'sync.role': r.role,
+        'sync.wifiOnly': false,
+        'sync.lastSyncAt': '', // প্রতিবার পূর্ণ pull
+      });
+    });
+
+    setUp(() async {
+      if (!enabled) return;
+      dbDir = await Directory.systemTemp.createTemp('live_db');
+      storeDir = await Directory.systemTemp.createTemp('live_files');
+      await databaseFactory.setDatabasesPath(dbDir.path);
+      StorageService.testBaseDir = storeDir;
+      await prov.ensureLoaded();
+      svc = SyncService(
+        prefs: await SharedPreferences.getInstance(),
+        teachers: prov,
+      );
+    });
+
+    tearDown(() async {
+      if (!enabled) return;
+      await DatabaseHelper.instance.resetForTest();
+      StorageService.testBaseDir = null;
+      for (final d in [dbDir, storeDir]) {
+        if (await d.exists()) await d.delete(recursive: true);
+      }
+    });
+
+    test('তালিকা সিঙ্ক করলে নাম সার্ভারে যায়, ছবি ছাড়াই', () async {
+      if (!enabled) {
+        markTestSkipped('লাইভ সার্ভারের জন্য LIVE_API/LIVE_EMAIL/LIVE_PASS দিন');
+        return;
+      }
+      // ফোনে তিনজন শিক্ষক (নামসহ, ছবি ছাড়া)
+      for (final t in const [
+        (c: 'লাইভ-ক্লাস', f: '1', n: 'আব্দুল হাসান', m: '01711111111'),
+        (c: 'লাইভ-ক্লাস', f: '2', n: 'সালমা আক্তার', m: '01722222222'),
+        (c: 'লাইভ-ক্লাস', f: '', n: 'পুরো-ক্লাস শিক্ষক', m: ''),
+      ]) {
+        await prov.upsert(TeacherInfo(
+          className: t.c,
+          forik: t.f,
+          nameBn: t.n,
+          nameEn: '',
+          mobile: t.m,
+        ));
+      }
+      expect(prov.teachers.length, greaterThanOrEqualTo(3));
+
+      await svc.syncNow(force: true);
+      expect(svc.lastError, isEmpty, reason: 'সিঙ্ক ত্রুটিমুক্ত হওয়া উচিত');
+
+      // সার্ভার থেকে যাচাই (পুরো pull)
+      final api = SyncApi(baseUrl: liveApi, token: svc.settings.token);
+      final p = await api.pull();
+      final names = <String>{};
+      for (final t in p.teachers) {
+        if ((t['class_name'] ?? '') == 'লাইভ-ক্লাস') {
+          names.add('${t['forik']}|${t['name_bn']}');
+        }
+      }
+      expect(names, contains('1|আব্দুল হাসান'));
+      expect(names, contains('2|সালমা আক্তার'));
+      expect(names, contains('|পুরো-ক্লাস শিক্ষক'));
+
+      // পরের সিঙ্কেও নাম থাকে (একবার দেখিয়ে মুছে যাওয়া উচিত নয়)
+      await svc.syncNow(force: true);
+      final p2 = await api.pull();
+      final names2 = <String>{};
+      for (final t in p2.teachers) {
+        if ((t['class_name'] ?? '') == 'লাইভ-ক্লাস') {
+          names2.add('${t['forik']}|${t['name_bn']}');
+        }
+      }
+      expect(names2, contains('1|আব্দুল হাসান'));
+      expect(names2, contains('2|সালমা আক্তার'));
+    });
+    test('DB — file_size স্ট্রিং হলেও pull ভাঙে না', () async {
+      // MySQL-এর BIGINT mysqli-তে স্ট্রিং আসে — আগে এখানে TypeError হয়ে
+      // পুরো সিঙ্ক নীরবে ভেঙে যেত (ছবি/তালিকা সার্ভারে যেত না)।
+      final n = await DatabaseHelper.instance.applyServerDocuments([
+        {
+          'dakhila': '281',
+          'doc_type': 'PHOTO',
+          'file_path': '/p.jpg',
+          'file_ext': 'jpg',
+          'file_size': '111641', // ← স্ট্রিং
+          'storage_path': 'docs/281/PHOTO.jpg',
+          'file_sha256': 'e' * 64,
+          'updated_at': '2026-09-20 10:00:00',
+        },
+      ]);
+      expect(n, greaterThanOrEqualTo(0)); // ছুঁড়ে গেলে এখানেই ব্যর্থ
+      final db = await DatabaseHelper.instance.database;
+      final rows = await db.query('cloud_docs',
+          where: 'dakhila = ?', whereArgs: ['281']);
+      if (rows.isNotEmpty) {
+        expect(rows.first['file_size'], anyOf(isNull, isA<int>()));
+      }
+    });
+  });
 }
+
 

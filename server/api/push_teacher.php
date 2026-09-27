@@ -73,7 +73,10 @@ $absDir  = UPLOAD_DIR . '/' . $relDir;
 if (!is_dir($absDir) && !mkdir($absDir, 0755, true) && !is_dir($absDir)) {
     fail('IO', 'আপলোড-ফোল্ডার তৈরি ব্যর্থ', 500);
 }
-$relPath = "$relDir/photo.$ext";
+// ফাইলের নামে **শিক্ষকের নাম** (admin প্যানেল/ফাইল-ম্যানেজারে চেনা সহজ হয়);
+// নাম না থাকলে আগের মতো `photo`
+$fileBase = $slug($nameBn !== '' ? $nameBn : ($nameEn !== '' ? $nameEn : 'photo'));
+$relPath = "$relDir/$fileBase.$ext";
 $absPath = UPLOAD_DIR . '/' . $relPath;
 if (!move_uploaded_file($file['tmp_name'], $absPath)) {
     fail('IO', 'ফাইল সেভ ব্যর্থ', 500);

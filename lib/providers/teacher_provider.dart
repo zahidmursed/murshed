@@ -80,6 +80,8 @@ class TeacherProvider extends ChangeNotifier {
       final newPath = await StorageService.copyToTeacherFolder(
         className: t.className,
         forik: t.forik,
+        // ফাইলের নামে শিক্ষকের নাম বসে (ফোনে খুঁজতে সহজ)
+        name: t.displayName,
         oldPath: srcPath,
       );
       if (newPath == null) return false;

@@ -1240,6 +1240,23 @@ class DatabaseHelper {
         'CREATE INDEX IF NOT EXISTS idx_doc_dakhila_type ON documents(dakhila, doc_type)');
   }
 
+  /// সার্ভার থেকে আসা সংখ্যা নিরাপদে পড়া।
+  ///
+  /// MySQL/MariaDB-এর `BIGINT` কলাম mysqli-তে **স্ট্রিং** হয়ে আসে (`"1234"`),
+  /// আর `INT` আসে `int` — তাই `as int?` কাস্ট করলে সার্ভার-পুল একটি TypeError-এ
+  /// ভেঙে যায় (সিঙ্ক নীরবে বন্ধ হয়ে যায়)। এই হেল্পার সেটা এড়ায়।
+  static int? _asIntOrNull(Object? v) {
+    if (v == null) return null;
+    if (v is int) return v;
+    if (v is num) return v.toInt();
+    if (v is String) {
+      final s = v.trim();
+      if (s.isEmpty) return null;
+      return int.tryParse(s);
+    }
+    return null;
+  }
+
   Future _addColumnIfMissing(
       Database db, String table, String columnDef) async {
     final cols = await db.rawQuery('PRAGMA table_info($table)');
@@ -1846,7 +1863,10 @@ class DatabaseHelper {
             // আমদানি-যাচাই (v15): ডাউনলোডের পর sha256/সাইজ মিলিয়ে দেখতে
             'file_sha256':
                 raw['file_sha256'] == null ? null : '${raw['file_sha256']}',
-            'file_size': (raw['file_size'] as num?)?.toInt(),
+            // MySQL-এর BIGINT mysqli-তে **স্ট্রিং** হয়ে আসে (`"1234"`),
+            // তাই সরাসরি `as int?` করলে পুরো pull একটি TypeError-এ ভেঙে যেত
+            // (সিঙ্ক বন্ধ হয়ে যেত — ছবি/তালিকাও সার্ভারে যেত না)।
+            'file_size': _asIntOrNull(raw['file_size']),
           },
           conflictAlgorithm: ConflictAlgorithm.replace,
         );

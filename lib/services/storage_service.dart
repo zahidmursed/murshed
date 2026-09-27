@@ -229,20 +229,45 @@ class StorageService {
   // ------------------------------------------------------------ শিক্ষকের ছবি ---
 
   /// শিক্ষক-ছবির পথ — `<app-dir>/DakhilaCamera/Teachers/<ক্লাস>/<ফরিক|all>/
-  /// <ক্লাস>_<ফরিক>.jpg` (ফোল্ডার তৈরি করে)।
+  /// <ক্লাস>_<ফরিক>_<নাম>.<ext>` (ফোল্ডার তৈরি করে)।
   ///
-  /// ফাইলের নাম (class, forik)-কী-এর উপর দাঁড়ানো — শিক্ষকের **নাম বদলালেও
-  /// ছবির পথ অটুট** থাকে, আর একই ক্লাস+ফরিকে দুটি শিক্ষক থাকতে পারে না
-  /// (`teachers` টেবিলের natural key)।
-  static Future<String> teacherPhotoPath(String className, String forik,
-      {String ext = 'jpg'}) async {
+  /// ফাইলের নামে **শিক্ষকের নাম** থাকে, যাতে ফোনের ফাইল-ম্যানেজার/গ্যালারিতে
+  /// ছবি খুঁজতে সহজ হয়। শুরুতে `<ক্লাস>_<ফরিক>-` থাকে, তাই natural key
+  /// (class, forik) অনুযায়ী খুঁজতে খুব সহজ থাকে।
+  ///
+  /// নাম বদলালে **পথ বদলায়** — ফলে নতুন নামে ফাইল বসে এবং পুরনো ফাইল
+  /// (DB-র পুরনো `photo_path`) ডেটা-ঘরেই থাকে, ছবি হারায় না।
+  static Future<String> teacherPhotoPath(
+    String className,
+    String forik, {
+    String name = '',
+    String ext = 'jpg',
+  }) async {
     final appDir = await _baseDir();
     final cls = _sanitize(className.isEmpty ? 'Unknown' : className);
     final fr = _sanitize(forik.isEmpty ? 'all' : forik);
     final dir = Directory(
         [appDir.path, 'DakhilaCamera', 'Teachers', cls, fr].join('/'));
     if (!await dir.exists()) await dir.create(recursive: true);
-    return '${dir.path}/${cls}_$fr.$ext';
+    final safeName = _sanitizeFileName(name);
+    final file = safeName.isEmpty ? '${cls}_$fr' : '${cls}_$fr-$safeName';
+    return '${dir.path}/$file.$ext';
+  }
+
+  /// ফাইল-নামের জন্য নিরাপদ করা — ফোল্ডার-বিভাজক ও রিজার্ভ-করা অক্ষর বাদ,
+  /// দৈর্ঘ্য সীমিত (NTFS ২৫৫ অক্ষর)। বাংলা লেখা অক্ষত থাকে।
+  static String _sanitizeFileName(String name) {
+    var s = name
+        .replaceAll(RegExp(r'[\\/:*?"<>|\x00-\x1F]'), ' ')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+    if (s.isEmpty) return '';
+    if (s.length > 60) s = s.substring(0, 60).trim();
+    // পেছনের বিন্দু/স্পেস বাদ (explorer-এ লুকানো এক্সটেনশন ঠেকাতে)
+    while (s.endsWith('.') || s.endsWith(' ')) {
+      s = s.substring(0, s.length - 1);
+    }
+    return s;
   }
 
   /// ক্যামেরা/গ্যালারি থেকে আসা ফাইল শিক্ষক-ফোল্ডারে **কপি** করে (পুরনো
@@ -250,6 +275,7 @@ class StorageService {
   static Future<String?> copyToTeacherFolder({
     required String className,
     required String forik,
+    String name = '',
     required String oldPath,
   }) async {
     try {
@@ -261,7 +287,8 @@ class StorageService {
         final e = oldPath.substring(dot + 1).toLowerCase();
         if (e == 'jpg' || e == 'jpeg' || e == 'png') ext = e == 'jpeg' ? 'jpg' : e;
       }
-      final newPath = await teacherPhotoPath(className, forik, ext: ext);
+      final newPath =
+          await teacherPhotoPath(className, forik, name: name, ext: ext);
       final dest = File(newPath);
       if (await dest.exists()) await dest.delete();
       await src.copy(newPath);

@@ -823,7 +823,11 @@ class SyncService extends ChangeNotifier {
             .toList();
       }
       for (final t in list) {
-        final dest = await StorageService.teacherPhotoPath(t.className, t.forik);
+        final dest = await StorageService.teacherPhotoPath(
+          t.className,
+          t.forik,
+          name: t.displayName,
+        );
         _status = 'শিক্ষকের ছবি নামানো হচ্ছে: ${t.displayName}';
         notifyListeners();
         try {
