@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart';
@@ -306,16 +307,28 @@ void main() {
     final bytes = List<int>.generate(24 * 1024, (i) => (i % 251) + 1);
     final sha = sha256.convert(bytes).toString();
     var pushCalls = 0;
+    var directoryCalls = 0;
+    final directoryBodies = <Map<String, dynamic>>[];
 
     setUp(() async {
       pushCalls = 0;
+      directoryCalls = 0;
+      directoryBodies.clear();
       saved = HttpOverrides.current;
       HttpOverrides.global = null;
       server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       base = 'http://127.0.0.1:${server.port}';
       server.listen((req) async {
-        // push_teacher.php — বডি পড়ে discarded, কিন্তু গণনা হয়
-        if (req.uri.path == '/api/push_teacher.php') {
+        // শিক্ষক-তালিকা (নাম, ছবি ছাড়া)
+        if (req.uri.path == '/api/push_teachers.php') {
+          final raw = await utf8.decoder.bind(req).join();
+          directoryCalls++;
+          directoryBodies.add(
+              jsonDecode(raw) as Map<String, dynamic>);
+          req.response.headers.contentType = ContentType.json;
+          req.response.write('{"ok":true,"saved":3,"skipped":0}');
+          // push_teacher.php-এর মতোই ফাঁকা বডি
+        } else if (req.uri.path == '/api/push_teacher.php') {
           await req.drain<void>();
           pushCalls++;
           req.response.headers.contentType = ContentType.json;
@@ -434,6 +447,51 @@ void main() {
       // দ্বিতীয় সিঙ্কে আর ওঠে না (আর pending নেই)
       await svc.syncNow(pull: false, force: true);
       expect(pushCalls, 1);
+    });
+
+    test('সিঙ্কে শিক্ষক-তালিকা (নাম) যায় — ছবি ছাড়াই', () async {
+      final prov = TeacherProvider();
+      await prov.ensureLoaded();
+      await prov.upsert(const TeacherInfo(
+        className: 'ক্লাস-৩',
+        forik: '1',
+        nameBn: 'তালিকা শিক্ষক',
+        nameEn: 'List Teacher',
+        mobile: '01700000000',
+      ));
+
+      // নাম-তালিকা ডাউনলোডে ধরা
+      directoryCalls = 0;
+      final svc = SyncService(
+        prefs: await SharedPreferences.getInstance(),
+        teachers: prov,
+      );
+      await svc.syncNow(pull: false, force: true);
+      expect(directoryCalls, 1);
+
+      final sent = directoryBodies.single['teachers'] as List;
+      final me = sent.firstWhere((e) => e['class_name'] == 'ক্লাস-৩');
+      expect(me['name_bn'], 'তালিকা শিক্ষক');
+      expect(me['forik'], '1');
+      expect(me['mobile'], '01700000000');
+    });
+
+    test('ফোনে কোনো শিক্ষক না থাকলে তালিকা-পাঠানো এড়িয়ে যায়', () async {
+      // নতুন DB-তে bundled xlsx থেকে সিড হয়ে যায় — খালি করে দিই
+      final db = await DatabaseHelper.instance.database;
+      await db.delete('teachers');
+      final prov = TeacherProvider();
+      await prov.ensureLoaded();
+      expect(prov.teachers, isEmpty);
+
+      final svc = SyncService(
+        prefs: await SharedPreferences.getInstance(),
+        teachers: prov,
+      );
+      await svc.syncNow(pull: false, force: true);
+      expect(directoryCalls, 0);
+      // সিংক নিজে ভাঙেনি
+      expect(svc.lastError, isEmpty);
     });
   });
 }

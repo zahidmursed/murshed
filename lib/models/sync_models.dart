@@ -245,6 +245,14 @@ class PushTeacherResult {
   const PushTeacherResult({required this.skipped, required this.storagePath});
 }
 
+/// push_teachers.php (শিক্ষক-তালিকা, ছবি ছাড়া) এর রেসপন্স।
+/// [saved] = সার্ভারে গ্রহণ-হওয়া সারি, [skipped] = ছাড়া হওয়া (অবৈধ/সীমা-ছাড়া)।
+class PushTeachersResult {
+  final int saved;
+  final int skipped;
+  const PushTeachersResult({required this.saved, required this.skipped});
+}
+
 /// push_doc.php-এর রেসপন্স। [skipped] = একই ছবি (sha256) আগেই সার্ভারে আছে।
 class PushDocResult {
   final bool skipped;

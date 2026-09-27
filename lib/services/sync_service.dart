@@ -363,6 +363,7 @@ class SyncService extends ChangeNotifier {
     var pulledStudents = 0;
     var teacherPhotos = 0; // শিক্ষক-ছবির অবস্থা বদলানো রো
     var teacherSent = 0, teacherSendFailed = 0;
+    var teacherListSent = 0; // সার্ভারে পাঠানো শিক্ষক-সারি (নাম-তালিকা)
     var note = '';
 
     try {
@@ -424,6 +425,8 @@ class SyncService extends ChangeNotifier {
 
       // ক্যামেরায় তোলা শিক্ষক-ছবি সার্ভারে (একই ধাপে, ওয়াইফাই-নিয়ম মানা হয়)
       if (!_lastError.contains('সেশন শেষ')) {
+        // আগে নাম-তালিকা (ছবি ছাড়া) — admin-প্যানেলে নাম দেখানোর জন্য
+        teacherListSent = await _pushTeacherDirectory(api);
         final tp = await _uploadTeacherPhotos(api);
         teacherSent = tp.sent;
         teacherSendFailed = tp.failed;
@@ -434,6 +437,10 @@ class SyncService extends ChangeNotifier {
       final info = 'শিক্ষক-ছবি: হালনাগাদ $teacherPhotos · ওঠেছে $teacherSent'
           '${teacherSendFailed > 0 ? ' · ব্যর্থ $teacherSendFailed' : ''}';
       note = note.isEmpty ? info : '$note • $info';
+    }
+
+    if (teacherListSent > 0 && note.isEmpty) {
+      note = 'শিক্ষক-তালিকা: $teacherListSent জন সার্ভারে পাঠানো হয়েছে';
     }
 
     try {
@@ -556,6 +563,49 @@ class SyncService extends ChangeNotifier {
         noStudent: noStudent,
         note: note,
         error: error);
+  }
+
+  /// শিক্ষক-তালিকা (নাম/মোবাইল) সার্ভারে পাঠায় — **ছবি ছাড়াই**।
+  ///
+  /// কেন দরকার: আগে সার্ভারে শিক্ষকের সারি শুধু ছবি আপলোডের সময়ই তৈরি
+  /// হত (`push_teacher.php`-এ ফাইল বাধ্যতামূলক), ফলে ছবি-নেই শিক্ষক
+  /// admin-প্যানেলের তালিকায় কখনো দেখা যেত না। এখন প্রতিবার সিঙ্কে পুরো
+  /// তালিকা একটি JSON রিকোয়েস্টে যায়।
+  ///
+  /// ব্যর্থ হলে ০ ফেরত — সিঙ্ক যেন ভাঙে না (তালিকা পাঠানো ঐচ্ছিক ধাপ)।
+  /// সার্ভার একই মান দিলে সারি বদলায় না ⇒ তার `updated_at` নড়ে না ⇒
+  /// pull-এর delta-সিঙ্ক অক্ষত থাকে।
+  Future<int> _pushTeacherDirectory(SyncApi api) async {
+    if (_teachers == null) return 0;
+    List<TeacherInfo> list;
+    try {
+      await _teachers!.ensureLoaded();
+      list = _teachers!.teachers;
+    } catch (e) {
+      debugPrint('শিক্ষক-তালিকা লোড ব্যর্থ: $e');
+      return 0;
+    }
+    if (list.isEmpty) return 0;
+    final payload = <Map<String, String>>[
+      for (final t in list)
+        {
+          'class_name': t.className,
+          'forik': t.forik,
+          'name_bn': t.nameBn,
+          'name_en': t.nameEn,
+          'mobile': t.mobile,
+        },
+    ];
+    try {
+      final r = await api.pushTeachers(payload);
+      return r.saved;
+    } on SyncApiException catch (e) {
+      debugPrint('শিক্ষক-তালিকা পাঠানো ব্যর্থ: $e');
+      return 0;
+    } catch (e) {
+      debugPrint('শিক্ষক-তালিকা পাঠানো ব্যর্থ: $e');
+      return 0;
+    }
   }
 
   /// ক্যামেরায় তোলা অপেক্ষমাণ **শিক্ষক-ছবি** সার্ভারে পাঠায় (push_teacher.php)।

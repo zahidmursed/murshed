@@ -16,6 +16,7 @@ dedup, ডাউনলোড hash-মিল, admin পরিসংখ্যা�
 | `api/push_doc.php` | ছবি-আপলোড (sha256-dedup, jpeg/png ≤১০MB) |
 | `api/download_file.php` | ছবি ফেরত (টোকেন+নিবন্ধন যাচাই, path-traversal নিরাপদ) — **অ্যাপের "সার্ভার থেকে ছবি আনুন"** পথ; `X-File-Sha256`/`X-File-Size` হেডারে ডেটাবেজের হিসাব (ফোন ডাউনলোড-পরে যাচাই করে) |
 | `api/push_teacher.php` | শিক্ষকের ছবি আপলোড (`class_name,forik_no,file`) → `storage_path`; একই ছবি (sha256) আগে থাকলে `{skipped:true}` — **অ্যাপের শিক্ষক-ছবি ক্যামেরা** পথ |
+| `api/push_teachers.php` | **শিক্ষক-তালিকা (নাম/মোবাইল) ছবি ছাড়াই** পাঠায় — admin-প্যানেলে নাম দেখানোর জন্য (ছবি না থাকলেও সারি বসে) |
 | `api/fetch_teacher.php` | GET `?class_name=…&forik_no=…` → শিক্ষকের ছবি (টোকেন যাচাই) + `X-File-Sha256` হেডার |
 | `api/admin_stats.php` | admin: ক্লাসভিত্তিক অগ্রগতি + সিঙ্ক-লগ |
 | `api/create_user.php` | CLI-তে admin/শিক্ষক তৈরি (শুধু টার্মিনাল থেকে চলে) |
@@ -131,6 +132,7 @@ pwsh -File .\server\smoke-test.ps1 -Base http://127.0.0.1:8123/api -Email ... -P
 | `api/pull.php` | GET | `?since=YYYY-MM-DD HH:MM:SS` → `{students:[], documents:[], now}` |
 | `api/push_doc.php` | POST multipart | `dakhila, doc_type(PHOTO/BIRTH/FORM), file` → `{storage_path}` বা `{skipped:true}` |
 | `api/push_teacher.php` | POST multipart | `class_name, forik_no, file, name?` → `{storage_path}` বা `{skipped:true}` (একই sha আগে থাকলে) |
+| `api/push_teachers.php` | POST JSON | `{teachers:[{class_name,forik,name_bn,name_en,mobile}]}` → `{saved,skipped}`; **ছবি ছাড়াই** পুরো তালিকা (সর্বোচ্চ ৫০০ সারি) |
 | `api/fetch_teacher.php` | GET | `?class_name=…&forik_no=…` → শিক্ষকের ছবি + `X-File-Sha256` (ফোন যাচাই করে) |
 | `api/download_file.php` | GET | `?path=docs/554/BIRTH.jpg` → ছবি (টোকেন প্রয়োজন) + `X-File-Sha256`/`X-File-Size` হেডার (ডেটাবেজের হিসাব) |
 | `api/admin_stats.php` | GET | admin: মোট/ছবি-তোলা/ডক + ক্লাসভিত্তিক + শেষ ২০টি সিঙ্ক |
@@ -139,19 +141,23 @@ pwsh -File .\server\smoke-test.ps1 -Base http://127.0.0.1:8123/api -Email ... -P
 প্রত্যেক টোকেন-প্রয়োজনীয় কলে হেডার: `Authorization: Bearer <token>`
 সার্ভারের সময়ই পরের `since` — ডিভাইস ঘড়ির ভুল হলেও sync নষ্ট হয় না।
 
-## শিক্ষকের ছবি (টিচার ফটো)
+## শিক্ষকের ছবি ও তালিকা (টিচার)
 
-অ্যাপে **ক্লাস → শিক্ষক → ছবি** থেকে ক্যামেরা/গ্যালারি থেকে ছবি তোলা যায়, যা:
+অ্যাপে **ক্লাস → শিক্ষক** থেকে ছবি তোলা যায়, আর পুরো শিক্ষক-তালিকা (নাম, ক্লাস,
+ফরিক, মোবাইল) **সিঙ্কের সময়ই** সার্ভারে যায় — ছবি ছাড়াই। তাই admin-প্যানেলের
+**শিক্ষক** পাতায় সব শিক্ষকের নাম দেখা যায় (ছবি আলাদা বিষয়):
 
-1. ফোনে `DakhilaCamera/teachers/<ক্লাস>/Forik_n/` ফোল্ডারে জমা হয়, আর
-   `teachers.photo_*` কলামে `local` → `pending` হিসেবে চিহ্নিত হয়।
-2. **সিঙ্কের সময়** `push_teacher.php`-এ ওঠে (`uploads/teachers/m/<hash>.jpg`)।
-   একই ছবি (sha256) আগে থাকলে সার্ভার `{skipped:true}` দেয় — ডুপ্লিকেট ব্যান্ডউইথ
-   ও ফাইল লাগে না।
-3. অন্য ফোনে **সিঙ্ক** করলে `pull.php`-এর `teachers`-তে ছবির তথ্য আসে (`cloud`);
-   "সার্ভার থেকে নামান" চাপলে `fetch_teacher.php` থেকে ডাউনলোড হয়, **sha256
-   মিলিয়ে** তবেই ফাইলটি রাখা হয় (না মিললে মুছে `SHA_MISMATCH` — নষ্ট ছবি থাকে না)।
-4. admin প্যানেলের **শিক্ষক** পাতায় একই তালিকা + ছোট থাম্বনেইল দেখা যায়।
+1. অ্যাপ সিঙ্ক → `push_teachers.php`-এ পুরো তালিকা একসাথে যায় (ছবির কলাম
+   ছোঁয়া হয় না)। একই তালিকা আবার পাঠালে সারি **বদলায় না**, ফলে
+   `updated_at` নড়ে না এবং pull-এর delta-সিঙ্ক নষ্ট হয় না।
+2. ক্যামেরা/গ্যালারি থেকে তোলা ছবি ফোনে `DakhilaCamera/Teachers/<ক্লাস>/<ফরিক>/`
+   ফোল্ডারে জমা হয়, `teachers.photo_*` কলামে `local` → `pending` হয়।
+3. এরপর `push_teacher.php`-এ ছবি ওঠে (`uploads/teachers/…`); একই ছবি (sha256)
+   আগে থাকলে `{skipped:true}` — ডুপ্লিকেট ব্যান্ডউইথ ও ফাইল লাগে না।
+4. অন্য ফোনে সিঙ্ক করলে `pull.php`-এর `teachers`-তে তথ্য আসে; "সার্ভার থেকে
+   নামান" চাপলে `fetch_teacher.php` থেকে ছবি নামে, **sha256 মিলিয়ে** তবেই
+   ফাইলটি রাখা হয় (না মিললে মুছে `SHA_MISMATCH`)।
+5. admin প্যানেলের **শিক্ষক** পাতায় একই তালিকা + ছোট থাম্বনেইল দেখা যায়।
 
 ## অ্যাপ থেকে ছবি আমদানি (সার্ভার → ফোন)
 

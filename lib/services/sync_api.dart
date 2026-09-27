@@ -340,6 +340,29 @@ class SyncApi {
     );
   }
 
+  /// শিক্ষক-তালিকা (নাম/মোবাইল, **ছবি ছাড়াই**) সার্ভারে পাঠায় →
+  /// `{saved, skipped}`। admin-প্যানেলে নাম দেখানোর জন্য দরকার — নইলে
+  /// ছবি-নেই শিক্ষক কখনো সার্ভারে ঢুকত না। একটি JSON রিকোয়েস্টেই পুরো
+  /// তালিকা যায় (সার্ভারে ৫০০ সারি পর্যন্ত গ্রহণযোগ্য)।
+  Future<PushTeachersResult> pushTeachers(
+    List<Map<String, String>> teachers, {
+    int timeoutMs = 30000,
+  }) async {
+    if (teachers.isEmpty) {
+      return const PushTeachersResult(saved: 0, skipped: 0);
+    }
+    final map = await _json(
+      'POST',
+      'push_teachers.php',
+      body: {'teachers': teachers},
+      timeoutMs: timeoutMs,
+    );
+    return PushTeachersResult(
+      saved: (map['saved'] as num?)?.toInt() ?? 0,
+      skipped: (map['skipped'] as num?)?.toInt() ?? 0,
+    );
+  }
+
   /// সার্ভারে নতুন সংস্করণ আছে কি না যাচাই করে।
   Future<AppUpdateInfo> checkVersion() async {
     final m = await _json('GET', 'version.php', timeoutMs: 12000);
