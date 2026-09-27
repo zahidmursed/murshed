@@ -40,6 +40,18 @@ class SyncSettings {
   /// শুধু-ওয়াইফাই আপলোড (মাদ্রাসার মোবাইল-ডেটা বাঁচাতে ডিফল্ট: true)।
   bool wifiOnly;
 
+  /// আগে ব্যবহার-করা সফল সার্ভার-ঠিকানা (নতুন → পুরোনো), সর্বোচ্চ
+  /// [maxServerHistory]টি। সার্ভারের IP বদলে গেলে (রাউটার রিস্টার্ট/DHCP) ইউজার
+  /// হাতে-কলমে IP মনে করে লিখতে হয় — এই তালিকা সেই কাজটা এক ট্যাপে করে দেয়।
+  List<String> serverHistory;
+
+  /// শেষবার সার্ভার সফলভাবে সাড়া দিয়েছিল (ISO-8601) — অ্যাপ খোলা থাকলেও
+  /// বোঝা যায় সার্ভার কবে ছিল (সিঙ্ক ব্যর্থ হলেও সার্ভার জীবিত থাকতে পারে)।
+  String? lastOkAt;
+
+  /// সংরক্ষিত ইতিহাসের সর্বোচ্চ আইটেম।
+  static const int maxServerHistory = 5;
+
   SyncSettings({
     this.serverUrl = 'http://192.168.100.119/dakhila_camera',
     this.email = '',
@@ -52,7 +64,31 @@ class SyncSettings {
     this.lastSyncAt,
     this.autoSync = true,
     this.wifiOnly = true,
+    this.serverHistory = const [],
+    this.lastOkAt,
   });
+
+  /// একটি কার্যকর ঠিকানা মনে রাখে — **নতুনটি সর্বোচ্চে**, তারপর বর্তমান,
+  /// তারপর পুরোনোগুলো; ডুপ্লিকেট/ফাঁকা বাদ ও [maxServerHistory]-এ কাটা হয়।
+  /// pure (কোনো I/O নেই) — তাই টেস্টে সহজে যাচাই করা যায়।
+  void rememberServer(String base) {
+    final b = base.trim();
+    if (b.isEmpty) return;
+    final next = <String>[b]; // সবচেয়ে সাম্প্রতিক — চিপে সবার আগে দেখানো হয়
+    final current = serverUrl.trim();
+    if (current.isNotEmpty && current != b) next.add(current);
+    for (final old in serverHistory) {
+      if (next.length >= maxServerHistory) break;
+      final o = old.trim();
+      if (o.isEmpty || o == b || next.contains(o)) continue;
+      next.add(o);
+    }
+    serverHistory = next.take(maxServerHistory).toList();
+  }
+
+  /// ইতিহাসের অন্য ঠিকানাগুলো (বর্তমানটি বাদ) — চিপ-বারের জন্য।
+  List<String> get otherServers =>
+      serverHistory.where((u) => u != serverUrl).toList(growable: false);
 
   /// লগইন সম্পূর্ণ (সার্ভার + টোকেন দুটোই আছে) — তবেই সিঙ্ক চালু।
   bool get isLoggedIn => serverUrl.isNotEmpty && token.isNotEmpty;
@@ -76,6 +112,14 @@ class SyncSettings {
       lastSyncAt: prefs.getString(_kLastSyncAt),
       autoSync: prefs.getBool(_kAutoSync) ?? true,
       wifiOnly: prefs.getBool(_kWifiOnly) ?? true,
+      // ফাঁকা/ফাঁকা-স্পেস এন্ট্রি বাদ — ইতিহাস-চিপে ভাঙা লিংক দেখাবে না
+      serverHistory: (prefs.getStringList(_kServerHistory) ?? const <String>[])
+          .map((e) => e.trim())
+          .where((e) => e.isNotEmpty)
+          .toSet()
+          .take(SyncSettings.maxServerHistory)
+          .toList(),
+      lastOkAt: prefs.getString(_kLastOkAt),
     );
   }
 
@@ -96,6 +140,8 @@ class SyncSettings {
     if (lastSyncAt != null) await prefs.setString(_kLastSyncAt, lastSyncAt!);
     await prefs.setBool(_kAutoSync, autoSync);
     await prefs.setBool(_kWifiOnly, wifiOnly);
+    await prefs.setStringList(_kServerHistory, serverHistory);
+    if (lastOkAt != null) await prefs.setString(_kLastOkAt, lastOkAt!);
   }
 
   /// লগআউট — সার্ভার-টোকেন মুছে ফেলে (সার্ভার-ঠিকানা/পছন্দ থাকে)।
@@ -135,6 +181,8 @@ class SyncSettings {
   static const _kLastSyncAt = 'sync.lastSyncAt';
   static const _kAutoSync = 'sync.autoSync';
   static const _kWifiOnly = 'sync.wifiOnly';
+  static const _kServerHistory = 'sync.serverHistory';
+  static const _kLastOkAt = 'sync.lastOkAt';
 }
 
 /// ping.php-এর রেসপন্স — সার্ভার/ডাটাবেজ সচল কি না।
@@ -149,6 +197,148 @@ class PingResult {
     required this.students,
     required this.time,
   });
+
+  /// সংযোগ পরীক্ষা সফল হলে ইতিহাসে মনে রাখার সময় (ISO-8601)।
+  String stamp() => DateTime.now().toIso8601String();
+}
+
+/// সিঙ্ক-সেশনের ধাপ-প্রগতি — UI-তে determinate বার ও AppBar ব্যাজে
+/// `৩/২৫` দেখাতে ব্যবহার হয়।
+///
+/// আগে UI-তে শুধু একটি অনিশ্চিত (indeterminate) বার ছিল, তাই ২৫টি ছবির
+/// মধ্যে ২টি গেলেও ব্যবহারকারী বুঝতেন না কতটা হয়েছে। এখন ধাপের নাম ও
+/// `done/total` দুটোই জানা যায়।
+class SyncProgress {
+  /// এখন কোন ধাপ (0 = শুরু হয়নি)।
+  final int step;
+
+  /// মোট কয়টি ধাপ (সিঙ্ক চলার সময় ধারাবাহিকভাবে বাড়ে)।
+  final int totalSteps;
+
+  /// এই ধাপে কতটি কাজ শেষ।
+  final int done;
+
+  /// এই ধাপে মোট কতটি কাজ ছিল (0 = অজানা)।
+  final int total;
+
+  /// ইউজার-দেখানোর লেবেল — যেমন "ছবি পাঠানো হচ্ছে".
+  final String label;
+
+  const SyncProgress({
+    this.step = 0,
+    this.totalSteps = 0,
+    this.done = 0,
+    this.total = 0,
+    this.label = '',
+  });
+
+  static const empty = SyncProgress();
+
+  /// শুরু হয়নি / শেষ — UI বার দেখায় না।
+  bool get isIdle => total <= 0;
+
+  /// ০..১ — অজানা হলে 0 (indeterminate বার দেখাতে UI এটা ফাঁকা রাখে)।
+  double get fraction =>
+      isIdle ? 0 : (done / total).clamp(0.0, 1.0).toDouble();
+
+  /// `৩/২৫` — ব্যাজে দেখানোর ছোট পাঠ।
+  String get counter => isIdle ? '' : '$done/$total';
+
+  /// ব্যাজের রঙ: কাজ চললে অ্যাম্বার, শেষ হলে সবুজ।
+  bool get isRunning => !isIdle && done < total;
+}
+
+/// একটি চেক-এর ফলাফল ও সম্ভাব্য সমাধান।
+enum DiagStatus { ok, warn, fail }
+
+/// একটি চেক-এর ধরন — রিপোর্টে চিপ/আইকন বাছাইতে ব্যবহার হয়।
+enum DiagId {
+  serverUrl,
+  network,
+  serverPing,
+  serverDb,
+  login,
+  wifi,
+  autoSync,
+  pending,
+  storage,
+}
+
+/// একটি সমস্যার স্বয়ংক্রিয় সমাধান — UI-তে বাটনে পরিণত হয়।
+enum SyncFix {
+  /// কোনো স্বয়ংক্রিয় সমাধান নেই (শুধু ব্যাখ্যা)।
+  none,
+
+  /// সার্ভার-ঠিকানা দেখাতে লগইন কার্ডে ফেরা।
+  editServer,
+
+  /// ইতিহাসের অন্য ঠিকানা (নতুন IP) ব্যবহার করা।
+  tryOtherServer,
+
+  /// আবার লগইন করা (টোকেন শেষ হলে)।
+  relogin,
+
+  /// "শুধু ওয়াইফাই" বন্ধ করা (আপলোড আটকে থাকলে)।
+  disableWifiOnly,
+
+  /// নিজে-নিজে সিঙ্ক চালু করা।
+  enableAutoSync,
+
+  /// ব্যর্থ ছবিগুলো আবার চেষ্টার তালিকায় ফেরানো।
+  retryFailed,
+}
+
+/// ডায়াগনস্টিক-এর একটি লাইন।
+class DiagCheck {
+  final DiagId id;
+  final DiagStatus status;
+
+  /// সংক্ষিপ্ত লেবেল — "সার্ভারের ঠিকানা", "সার্ভার সাড়া দিচ্ছে"…
+  final String label;
+
+  /// বিস্তারিত (যেমন "ডাটাবেজ ত্রুটিপূর্ণ" বা "১২ টি ছবি বাকি")।
+  final String detail;
+
+  /// ইউজার কী করতে পারে (null = শুধু তথ্য)।
+  final SyncFix? fix;
+
+  /// ফিক্স-বাটনের লেবেল।
+  final String fixLabel;
+
+  const DiagCheck({
+    required this.id,
+    required this.status,
+    required this.label,
+    required this.detail,
+    this.fix,
+    this.fixLabel = '',
+  });
+
+  bool get isOk => status == DiagStatus.ok;
+  bool get isFail => status == DiagStatus.fail;
+}
+
+/// পুরো ডায়াগনস্টিক রিপোর্ট — [checks] = সমস্যা/সতর্কতা,
+/// [passed] = যা ঠিক আছে (কার্ডে সংক্ষেপে দেখানো হয়)।
+class DiagReport {
+  final List<DiagCheck> checks;
+  final List<DiagCheck> passed;
+
+  const DiagReport({this.checks = const [], this.passed = const []});
+
+  /// কোনো সমস্যা নেই।
+  bool get allOk => checks.isEmpty;
+
+  bool get hasFail => checks.any((c) => c.isFail);
+
+  /// এক-লাইন সারাংশ — কার্ডের শিরোনাম/SnackBar।
+  String get summary {
+    if (allOk) return 'সব ঠিক আছে ✓';
+    final fail = checks.where((c) => c.isFail).length;
+    final warn = checks.length - fail;
+    if (fail == 0) return '$warn টি বিষয়ে খেয়াল করবেন';
+    return '$fail টি সমস্যা${warn > 0 ? ', $warn টি সতর্কতা' : ''}';
+  }
 }
 
 /// version.php-এর রেসপন্স — অ্যাপের আপডেট তথ্য।

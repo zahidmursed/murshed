@@ -2104,6 +2104,19 @@ class DatabaseHelper {
     return await db.query('sync_log', orderBy: 'id DESC', limit: limit);
   }
 
+  /// ইতিহাস-স্ক্রিনের জন্য পুরো লগ (সব ৩০টি)।
+  Future<List<Map<String, dynamic>>> allSyncLogs() async {
+    final db = await database;
+    return await db.query('sync_log', orderBy: 'id DESC');
+  }
+
+  /// ইতিহাস মুছে ফেলা (ইউজারের চাপে) — শুধু হিসাব-রেকর্ড, তাই ছবি/ডেটা
+  /// নিরাপদেই থাকে। রিটার্ন: কতগুলো মোছা হয়েছে।
+  Future<int> clearSyncLogs() async {
+    final db = await database;
+    return await db.delete('sync_log');
+  }
+
   Student _mapToStudent(Map<String, dynamic> m) {
     return Student(
       dakhila: (m['dakhila'] as String?) ?? '',

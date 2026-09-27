@@ -1,11 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../models/sync_models.dart' show DiagCheck, DiagReport, DiagStatus, SyncFix;
 import '../providers/student_provider.dart';
 import '../services/sync_api.dart';
 import '../services/sync_service.dart';
 import '../utils/gallery_saver.dart';
 import '../widgets/update_flow.dart';
+import 'sync_history_screen.dart';
 
 /// S2: ক্লাউড সিঙ্ক স্ক্রিন — লগইন, অবস্থা, ম্যানুয়াল সি্ক ও admin-তালিকা আপলোড।
 ///
@@ -28,6 +30,13 @@ class _SyncScreenState extends State<SyncScreen> with WidgetsBindingObserver {
   bool _loggingIn = false;
   bool _uploadOld = true;
   bool _replaceStudents = false;
+
+  /// "সব ঠিক করুন" ডায়াগনস্টিক চলছে কি না।
+  bool _diagnosing = false;
+  DiagReport? _diag;
+
+  /// ইতিহাস-স্ক্রিন খোলা আছে কি না (AppBar ব্যাজ ঘোরানোর জন্য)।
+  bool _diagnoseExpanded = true;
   String _message = '';
   bool _messageOk = true;
 
@@ -138,6 +147,80 @@ class _SyncScreenState extends State<SyncScreen> with WidgetsBindingObserver {
     }
   }
 
+  /// "সব ঠিক করুন" — এক ট্যাপে সব সমস্যা খুঁজে বের করে, প্রতিটির জন্য
+  /// সমাধান-বোতাম দেখায়।
+  Future<void> _diagnose() async {
+    setState(() {
+      _diagnosing = true;
+      _message = '';
+    });
+    try {
+      final r = await context.read<SyncService>().runDiagnostics();
+      if (!mounted) return;
+      setState(() {
+        _diag = r;
+        _diagnoseExpanded = !r.allOk;
+      });
+      if (r.allOk) {
+        _setMessage('সব ঠিক আছে ✓ — সিঙ্ক যেকোনো সময় চলবে');
+      }
+    } catch (e) {
+      _setMessage('পরীক্ষা চালাতে সমস্যা: $e', ok: false);
+    } finally {
+      if (mounted) setState(() => _diagnosing = false);
+    }
+  }
+
+  /// ডায়াগনস্টিকের প্রস্তাবিত সমাধান এক-ট্যাপে প্রয়োগ।
+  Future<void> _applyFix(SyncFix fix) async {
+    final svc = context.read<SyncService>();
+    switch (fix) {
+      case SyncFix.editServer:
+        // লগইন কার্ডে ফেরা — ঠিকানা ফোকাস + ইতিহাস-চিপ দেখানো
+        setState(() => _diag = null);
+        _message = 'নিচে সার্ভারের ঠিকানা দিন';
+        break;
+      case SyncFix.tryOtherServer:
+        final others = svc.settings.otherServers;
+        if (others.isEmpty) {
+          _setMessage('আগে কোনো ঠিকানা সংরক্ষিত নেই', ok: false);
+        } else {
+          setState(() {
+            _urlCtrl.text = others.first;
+            _diag = null;
+          });
+          _setMessage('আগের ঠিকানাটি বসানো হয়েছে — "সংযোগ পরীক্ষা" চাপুন');
+        }
+        break;
+      case SyncFix.relogin:
+        await svc.logout();
+        if (!mounted) return;
+        setState(() => _diag = null);
+        _setMessage('লগআউট হয়েছে — নিচ থেকে আবার লগইন করুন');
+        break;
+      case SyncFix.disableWifiOnly:
+        await svc.setWifiOnly(false);
+        if (!mounted) return;
+        _setMessage('এখন থেকে মোবাইল ডেটাতেও ছবি যাবে');
+        _diagnose();
+        break;
+      case SyncFix.enableAutoSync:
+        await svc.setAutoSync(true);
+        if (!mounted) return;
+        _setMessage('নিজে-নিজে সিঙ্ক চালু হয়েছে');
+        _diagnose();
+        break;
+      case SyncFix.retryFailed:
+        await svc.setUploadOldPhotos(true);
+        if (!mounted) return;
+        _setMessage('ব্যর্থ ছবিগুলো আবার চেষ্টার তালিকায় যোগ হয়েছে');
+        _diagnose();
+        break;
+      case SyncFix.none:
+        break;
+    }
+  }
+
   Future<void> _runSync({required bool uploadStudents}) async {
     final svc = context.read<SyncService>();
     await svc.syncNow(
@@ -169,6 +252,7 @@ class _SyncScreenState extends State<SyncScreen> with WidgetsBindingObserver {
             children: [
               if (_message.isNotEmpty) _messageCard(),
               if (!s.isLoggedIn) _loginCard(sync),
+              _diagnoseCard(sync),
               if (s.isLoggedIn) ...[
                 _statusCard(sync),
                 _uploadCard(sync),
@@ -200,6 +284,126 @@ class _SyncScreenState extends State<SyncScreen> with WidgetsBindingObserver {
         ),
       );
 
+  /// ডায়াগনস্টিক কার্ড — এক ট্যাপে "সব ঠিক করুন", ফল ও সমাধান-বোতাম সহ।
+  Widget _diagnoseCard(SyncService sync) {
+    final r = _diag;
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: _sectionTitle(
+                    Icons.health_and_safety_outlined,
+                    'সব ঠিক করুন',
+                    r == null ? Colors.blueGrey : (r.allOk ? Colors.teal : Colors.orange),
+                  ),
+                ),
+                if (r != null && !r.allOk)
+                  IconButton(
+                    tooltip: r.allOk ? 'সব ঠিক' : 'লুকান',
+                    icon: Icon(
+                      _diagnoseExpanded
+                          ? Icons.expand_less
+                          : Icons.expand_more,
+                    ),
+                    onPressed: () =>
+                        setState(() => _diagnoseExpanded = !_diagnoseExpanded),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 4),
+            Text(
+              r == null
+                  ? 'সিঙ্ক না হওয়ার কারণ একসাথে দেখুন — কম্পিউটার, ওয়াইফাই, '
+                      'লগইন ও ছবি — সব পরীক্ষা করে সমাধানও দেবে।'
+                  : r.summary,
+              style: const TextStyle(fontSize: 11, color: Colors.black54),
+            ),
+            const SizedBox(height: 8),
+            SizedBox(
+              width: double.infinity,
+              child: FilledButton.tonalIcon(
+                onPressed: _diagnosing || sync.isBusy ? null : _diagnose,
+                icon: _diagnosing
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2))
+                    : const Icon(Icons.auto_fix_high),
+                label: Text(_diagnosing ? 'পরীক্ষা চলছে…' : 'সব ঠিক করুন'),
+              ),
+            ),
+            if (r != null && _diagnoseExpanded) ...[
+              const SizedBox(height: 8),
+              if (r.checks.isEmpty)
+                const Row(
+                  children: [
+                    Icon(Icons.check_circle, color: Colors.teal, size: 16),
+                    SizedBox(width: 6),
+                    Text('৯টি পরীক্ষার সবকটি ঠিক আছে',
+                        style: TextStyle(
+                            fontSize: 12, color: Colors.teal,
+                            fontWeight: FontWeight.bold)),
+                  ],
+                )
+              else
+                for (final c in r.checks) _checkRow(c),
+              if (r.passed.isNotEmpty) ...[
+                const SizedBox(height: 6),
+                Text('ঠিক আছে: ${r.passed.map((e) => e.label).join(', ')}',
+                    style: const TextStyle(fontSize: 10, color: Colors.grey)),
+              ],
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// একটি চেক-এর সারি — অবস্থা-আইকন, বিবরণ ও সমাধান-বোতাম।
+  Widget _checkRow(DiagCheck c) {
+    final (icon, color) = switch (c.status) {
+      DiagStatus.ok => (Icons.check_circle, Colors.teal),
+      DiagStatus.warn => (Icons.warning_amber, Colors.orange),
+      DiagStatus.fail => (Icons.error, Colors.red),
+    };
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(icon, size: 16, color: color),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(c.label,
+                    style: const TextStyle(
+                        fontSize: 12, fontWeight: FontWeight.w600)),
+                Text(c.detail,
+                    style: TextStyle(fontSize: 11, color: color)),
+              ],
+            ),
+          ),
+          if (c.fix != null && c.fix != SyncFix.none)
+            TextButton(
+              style: TextButton.styleFrom(
+                minimumSize: const Size(0, 30),
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+              ),
+              onPressed: () => _applyFix(c.fix!),
+              child: Text(c.fixLabel, style: const TextStyle(fontSize: 11)),
+            ),
+        ],
+      ),
+    );
+  }
+
   Widget _sectionTitle(IconData icon, String text, Color color) => Row(
         children: [
           Icon(icon, color: color),
@@ -226,6 +430,25 @@ class _SyncScreenState extends State<SyncScreen> with WidgetsBindingObserver {
                 style: TextStyle(fontSize: 11, color: Colors.black54),
               ),
               const SizedBox(height: 10),
+              // আগের কাজ-করা ঠিকানা — সার্ভারের IP বদলে গেলে এখানে চাপ দিলেই হবে
+              if (sync.settings.otherServers.isNotEmpty) ...[
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 4,
+                  children: [
+                    for (final u in sync.settings.otherServers)
+                      ActionChip(
+                        avatar: const Icon(Icons.history, size: 14),
+                        label: Text(
+                          u.replaceFirst(RegExp(r'^https?://'), ''),
+                          style: const TextStyle(fontSize: 10),
+                        ),
+                        onPressed: () => setState(() => _urlCtrl.text = u),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+              ],
               TextField(
                 controller: _urlCtrl,
                 keyboardType: TextInputType.url,
@@ -349,10 +572,37 @@ class _SyncScreenState extends State<SyncScreen> with WidgetsBindingObserver {
             ),
             if (busy) ...[
               const SizedBox(height: 8),
-              const LinearProgressIndicator(),
+              // ধাপ-প্রগতি — আগে শুধু অনিশ্চিত বার ছিল, এখন কতটা হয়েছে বোঝা যায়
+              ClipRRect(
+                borderRadius: BorderRadius.circular(3),
+                child: LinearProgressIndicator(
+                  value: sync.progress.isIdle ? null : sync.progress.fraction,
+                  minHeight: 5,
+                ),
+              ),
               const SizedBox(height: 4),
-              Text(sync.status.isEmpty ? 'কাজ চলছে…' : sync.status,
-                  style: const TextStyle(fontSize: 11)),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      sync.status.isEmpty ? 'কাজ চলছে…' : sync.status,
+                      style: const TextStyle(fontSize: 11),
+                    ),
+                  ),
+                  if (!sync.progress.isIdle)
+                    Text(
+                      sync.progress.counter,
+                      style: const TextStyle(
+                          fontSize: 11, fontWeight: FontWeight.bold),
+                    ),
+                ],
+              ),
+              if (sync.progress.step > 0 && sync.progress.totalSteps > 1)
+                Text(
+                  'ধাপ ${sync.progress.step}/${sync.progress.totalSteps}'
+                  '${sync.progress.label.isEmpty ? '' : ' — ${sync.progress.label}'}',
+                  style: const TextStyle(fontSize: 10, color: Colors.black45),
+                ),
             ],
             if (sync.lastError.isNotEmpty) ...[
               const SizedBox(height: 6),
@@ -363,6 +613,11 @@ class _SyncScreenState extends State<SyncScreen> with WidgetsBindingObserver {
               const SizedBox(height: 4),
               Text('শেষ সিঙ্ক: ${_displayTime(s.lastSyncAt!)}',
                   style: const TextStyle(fontSize: 11, color: Colors.black54)),
+            ],
+            if (s.lastOkAt != null) ...[
+              const SizedBox(height: 2),
+              Text('সার্ভারের শেষ সাড়া: ${_displayTime(s.lastOkAt!)}',
+                  style: const TextStyle(fontSize: 11, color: Colors.black45)),
             ],
             const SizedBox(height: 10),
             Row(
@@ -543,28 +798,50 @@ class _SyncScreenState extends State<SyncScreen> with WidgetsBindingObserver {
     );
   }
 
-  /// শেষ কয়েকটি সিঙ্ক-সেশনের হিসাব।
+  /// শেষ কয়েকটি সিঙ্ক-সেশনের হিসাব (বিস্তারিত স্ক্রিনে যাওয়া যায়)।
   Widget _logsCard(SyncService sync) {
     final logs = sync.recentLogs;
-    if (logs.isEmpty) return const SizedBox.shrink();
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(12),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            _sectionTitle(Icons.history, 'সি্ক-ইতিহাস', Colors.blueGrey),
-            const SizedBox(height: 4),
-            for (final l in logs)
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 3),
-                child: Text(
-                  '${_displayTime('${l['started_at'] ?? ''}')} — '
-                  'আপলোড ${l['uploaded'] ?? 0}, নামানো ${l['downloaded'] ?? 0}'
-                  '${((l['failed'] as num?)?.toInt() ?? 0) > 0 ? ", ব্যর্থ ${l['failed']}" : ''}',
-                  style: const TextStyle(fontSize: 11),
+            Row(
+              children: [
+                Expanded(
+                  child: _sectionTitle(
+                      Icons.history, 'সি্ক-ইতিহাস', Colors.blueGrey),
                 ),
-              ),
+                TextButton(
+                  style: TextButton.styleFrom(
+                    minimumSize: const Size(0, 30),
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                  ),
+                  onPressed: () => Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                        builder: (_) => const SyncHistoryScreen()),
+                  ),
+                  child:
+                      const Text('সব দেখুন', style: TextStyle(fontSize: 11)),
+                ),
+              ],
+            ),
+            if (logs.isEmpty)
+              const Text('এখনো কোনো সিঙ্ক হয়নি',
+                  style: TextStyle(fontSize: 11, color: Colors.black45))
+            else
+              for (final l in logs)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 3),
+                  child: Text(
+                    '${_displayTime('${l['started_at'] ?? ''}')} — '
+                    'আপলোড ${l['uploaded'] ?? 0}, নামানো ${l['downloaded'] ?? 0}'
+                    '${((l['failed'] as num?)?.toInt() ?? 0) > 0 ? ", ব্যর্থ ${l['failed']}" : ''}',
+                    style: const TextStyle(fontSize: 11),
+                  ),
+                ),
           ],
         ),
       ),

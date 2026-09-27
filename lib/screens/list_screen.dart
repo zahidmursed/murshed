@@ -84,24 +84,45 @@ class _ListScreenState extends State<ListScreen> {
                   )),
           Consumer<SyncService>(builder: (_, sync, __) {
             final pending = sync.pendingDocs;
+            // সিঙ্ক চলাকালীন ব্যাজে বাস্তব ধাপ-প্রগতি (`৩/২৫`) দেখানো হয়;
+            // শেষে কতটি বাকি তা-ই দেখায়।
+            final running = sync.isBusy && !sync.progress.isIdle;
+            final label = running ? sync.progress.counter : '$pending';
             return IconButton(
               tooltip: !sync.isConfigured
                   ? 'সার্ভার সিঙ্ক (লগইন)'
-                  : (pending > 0 ? '$pending টি ছবি সিঙ্ক বাকি' : 'সিঙ্ক চালু'),
+                  : (running
+                      ? 'সিঙ্ক চলছে: ${sync.progress.label}'
+                          '${sync.progress.counter.isEmpty ? '' : ' (${sync.progress.counter})'}'
+                      : (pending > 0
+                          ? '$pending টি ছবি সিঙ্ক বাকি'
+                          : 'সিঙ্ক চালু')),
               icon: Badge(
-                isLabelVisible: pending > 0,
-                label: Text('$pending'),
-                backgroundColor: Colors.orange.shade700,
-                child: Icon(
-                  sync.isBusy
-                      ? Icons.sync
-                      : (!sync.isConfigured
-                          ? Icons.cloud_off
-                          : (pending > 0
-                              ? Icons.cloud_upload
-                              : Icons.cloud_done)),
-                  color: sync.isBusy ? Colors.amber : null,
-                ),
+                isLabelVisible: pending > 0 || running,
+                label: Text(label),
+                backgroundColor: running
+                    ? Colors.blue.shade700
+                    : Colors.orange.shade700,
+                child: running
+                    // determinate রিং — কতটা হয়েছে বোঝা যায়
+                    ? SizedBox(
+                        width: 22,
+                        height: 22,
+                        child: CircularProgressIndicator(
+                          value: sync.progress.fraction,
+                          strokeWidth: 2.4,
+                        ),
+                      )
+                    : Icon(
+                        sync.isBusy
+                            ? Icons.sync
+                            : (!sync.isConfigured
+                                ? Icons.cloud_off
+                                : (pending > 0
+                                    ? Icons.cloud_upload
+                                    : Icons.cloud_done)),
+                        color: sync.isBusy ? Colors.amber : null,
+                      ),
               ),
               onPressed: () {
                 Navigator.push(context,

@@ -15,6 +15,7 @@ import '../providers/teacher_provider.dart';
 import '../utils/gallery_saver.dart';
 import 'storage_service.dart';
 import 'sync_api.dart';
+import 'sync_diagnostics.dart';
 
 /// সিঙ্ক-ইঞ্জিনের অবস্থা (UI-তে দেখানোর জন্য)।
 enum SyncPhase { notConfigured, offline, idle, pulling, downloading, uploading }
@@ -63,6 +64,40 @@ class SyncService extends ChangeNotifier {
 
   String _lastError = '';
   String get lastError => _lastError;
+
+  /// বর্তমান ধাপের প্রগতি (AppBar ব্যাজ + determinate বার)।
+  SyncProgress _progress = SyncProgress.empty;
+  SyncProgress get progress => _progress;
+
+  /// সিঙ্ক-সেশন শুরুতে ধাপ-গণনা রিসেট করে (মোট ধাপ ধাপে ধাপে বাড়ে)।
+  void _beginSteps() {
+    _progress = const SyncProgress(step: 0, totalSteps: 0);
+    notifyListeners();
+  }
+
+  /// একটি ধাপ শুরু (মোট ধাপ এক বাড়ে)। [total] = এই ধাপে কতটি কাজ।
+  void _step(String label, {int done = 0, int total = 0}) {
+    _progress = SyncProgress(
+      step: _progress.step + 1,
+      totalSteps: _progress.totalSteps + 1,
+      done: done,
+      total: total,
+      label: label,
+    );
+    notifyListeners();
+  }
+
+  /// চলমান ধাপের অগ্রগতি আপডেট (মোট ধাপ অপরিবর্তিত থাকে)।
+  void _tick(int done, int total, {String? label}) {
+    _progress = SyncProgress(
+      step: _progress.step,
+      totalSteps: _progress.totalSteps,
+      done: done,
+      total: total,
+      label: label ?? _progress.label,
+    );
+    notifyListeners();
+  }
 
   SyncReport? _lastReport;
   SyncReport? get lastReport => _lastReport;
@@ -139,9 +174,95 @@ class SyncService extends ChangeNotifier {
   }
 
   /// সংযোগ পরীক্ষা (লগইন ছাড়াও চলে — ping.php)।
+  /// সফল হলে ঠিকানাটি ইতিহাসে মনে রাখা হয় (সার্ভারের IP বদলালে সাহায্য করে)।
   Future<PingResult> testConnection(String rawUrl) async {
     final api = SyncApi(baseUrl: rawUrl);
-    return api.ping();
+    final res = await api.ping();
+    await _rememberServer(res.ok ? rawUrl : null, res.stamp());
+    return res;
+  }
+
+  /// সার্ভার সফল হলে ঠিকানা ইতিহাসে বসানো + `lastOkAt` হালনাগাদ।
+  Future<void> _rememberServer(String? url, String stamp) async {
+    _settings.lastOkAt = stamp;
+    if (url != null) _settings.rememberServer(url);
+    await _settings.save(_prefs);
+    notifyListeners();
+  }
+
+  /// সিঙ্ক-সেশন শেষে সার্ভার "জীবিত" — শুধু `lastOkAt` হালনাগাদ (ঠিকানা বদলায় না)।
+  Future<void> markServerOk() async {
+    _settings.lastOkAt = DateTime.now().toIso8601String();
+    _settings.rememberServer(_settings.serverUrl);
+    await _settings.save(_prefs);
+  }
+
+  /// পুরো ডায়াগনস্টিক — সিঙ্ক স্ক্রিনের "সব ঠিক করুন" বোতাম।
+  ///
+  /// প্রতিটি ধাপ আলাদা ধরে হয়, তাই একটি ব্যর্থ হলেও বাকিগুলোর ফলও পাওয়া
+  /// যায় (নাহলে শুধু প্রথম সমস্যাটি দেখে ভুল সিদ্ধান্ত হতো)।
+  Future<DiagReport> runDiagnostics() async {
+    final s = _settings;
+    await refresh();
+
+    // ডিভাইস-পর্যায়ের দুটি পরীক্ষা সমান্তরালে — সময় বাঁচে
+    final results = await Future.wait(<Future<Object?>>[
+      onWifi(),
+      serverReachable(),
+      SyncDiagnostics.storageWritable(),
+    ]);
+    final wifi = results[0] as bool;
+    final reachable = results[1] as bool;
+    final storageOk = results[2] as bool;
+
+    // সার্ভারের উত্তর (ping) — কেবল ঠিকানা থাকলে
+    PingResult? ping;
+    String? pingError;
+    if (s.serverUrl.trim().isNotEmpty) {
+      try {
+        ping = await SyncApi(baseUrl: s.serverUrl).ping();
+        await _rememberServer(s.serverUrl, ping.stamp());
+      } on SyncApiException catch (e) {
+        pingError = e.message;
+      } catch (e) {
+        pingError = 'সংযোগ ব্যর্থ: $e';
+      }
+    }
+
+    final report = await SyncDiagnostics.run(
+      serverUrl: s.serverUrl,
+      loggedIn: s.isLoggedIn,
+      email: s.email,
+      autoSync: s.autoSync,
+      wifiOnly: s.wifiOnly,
+      pending: _counts['pending'] ?? 0,
+      failed: _counts['failed'] ?? 0,
+      total: _counts['total'] ?? 0,
+      onWifi: wifi,
+      reachable: reachable,
+      ping: ping,
+      pingError: pingError,
+      storageOk: storageOk,
+    );
+    notifyListeners();
+    return report;
+  }
+
+  /// ইতিহাস-স্ক্রিনের জন্য পুরো সিঙ্ক-লগ (নতুন → পুরোনো)।
+  Future<List<Map<String, dynamic>>> loadHistory() async {
+    try {
+      return await _db.allSyncLogs();
+    } catch (e) {
+      debugPrint('ইতিহাস লোড: $e');
+      return const [];
+    }
+  }
+
+  /// ইতিহাস মুছে ফেলা — শুধু হিসাব-রেকর্ড, ছবি/ডেটা অক্ষত থাকে।
+  Future<int> clearHistory() async {
+    final n = await _db.clearSyncLogs();
+    await refresh();
+    return n;
   }
 
   /// লগইন — সফল হলে সেটিংস সংরক্ষণ করে হিসাব হালনাগাদ।
@@ -164,6 +285,9 @@ class SyncService extends ChangeNotifier {
     _settings.token = res.token;
     _settings.teacherName = res.name;
     _settings.role = res.role;
+    // লগইন সফল — এই ঠিকানা ভবিষ্যতের জন্য মনে রাখা হল (IP বদলালে কাজে লাগবে)
+    _settings.rememberServer(base);
+    _settings.lastOkAt = DateTime.now().toIso8601String();
     // পরে অটো-ফিলের জন্য পরিচয় সংরক্ষণ (লগআউটেও থাকে)।
     // পাসওয়ার্ড কখনো প্লেইনটেক্সটে থাকে না — Keystore-তে এনক্রিপ্ট করে রাখা হয়।
     // Keystore না থাকলে (টেস্ট/ডেস্কটপ) ফাঁকা রাখি — প্লেইনটেক্সট লেখার চেয়ে
@@ -359,6 +483,7 @@ class SyncService extends ChangeNotifier {
     _lastError = '';
     final startedAt = DateTime.now().toIso8601String();
     final api = _api;
+    _beginSteps();
     var uploaded = 0, skipped = 0, failed = 0, noStudent = 0;
     var added = 0, updated = 0, conflicts = 0, pulledDocs = 0;
     var pulledStudents = 0;
@@ -374,6 +499,7 @@ class SyncService extends ChangeNotifier {
       if (pull) {
         _phase = SyncPhase.pulling;
         _status = 'সার্ভার থেকে তালিকা নামছে…';
+        _step(_status);
         notifyListeners();
         final res = await api.pull(since: _settings.lastSyncAt);
         final st = await _db.applyServerStudents(res.students);
@@ -403,6 +529,7 @@ class SyncService extends ChangeNotifier {
       // ---- ২. admin: পুরো তালিকা সার্ভারে ----
       if (uploadStudents) {
         _status = 'তালিকা সার্ভারে পাঠানো হচ্ছে…';
+        _step(_status, total: 1);
         notifyListeners();
         final rows = await _db.getStudentsForUpload();
         final result = await _pushStudentsInChunks(api, rows, replaceStudents);
@@ -412,6 +539,7 @@ class SyncService extends ChangeNotifier {
         if (result.upserted > 0) {
           await _db.markAllStudentsSynced(_settings.lastSyncAt);
         }
+        _tick(1, 1);
       }
     } on SyncApiException catch (e) {
       _lastError = e.message;
@@ -434,7 +562,11 @@ class SyncService extends ChangeNotifier {
       // ক্যামেরায় তোলা শিক্ষক-ছবি সার্ভারে (একই ধাপে, ওয়াইফাই-নিয়ম মানা হয়)
       if (!_lastError.contains('সেশন শেষ')) {
         // আগে নাম-তালিকা (ছবি ছাড়া) — admin-প্যানেলে নাম দেখানোর জন্য
+        _status = 'শিক্ষক-তালিকা পাঠানো হচ্ছে…';
+        _step(_status, total: 1);
         teacherListSent = await _pushTeacherDirectory(api);
+        if (teacherListSent > 0) _tick(1, 1);
+
         final tp = await _uploadTeacherPhotos(api);
         teacherSent = tp.sent;
         teacherSendFailed = tp.failed;
@@ -479,6 +611,11 @@ class SyncService extends ChangeNotifier {
     } catch (_) {}
     await refresh();
 
+    // সার্ভার সাড়া দিয়েছিল (নেট-চলে গেলে ছাড়া) — "শেষ সাড়া" সময় হালনাগাদ
+    if (_lastError.isEmpty) {
+      await markServerOk();
+    }
+
     _lastReport = SyncReport(
       pulledStudents: pulledStudents,
       studentsAdded: added,
@@ -518,11 +655,21 @@ class SyncService extends ChangeNotifier {
     _phase = SyncPhase.uploading;
     final attempted = <String>{};
     var round = 0;
+    // শুরুতে মোট কতটি ছবি বাকি — বার ও ব্যাজে `৩/২৫` দেখাতে কাজে লাগে।
+    // প্রতি রাউন্ডে ২৫টি নেওয়া হয়, তাই শেষ ব্যাচে মোট কম হতে পারে।
+    var uploadTotal = _counts['pending'] ?? 0;
+    var uploadDone = 0;
+    _status = 'ছবি পাঠানো হচ্ছে…';
+    _step(_status, total: uploadTotal);
     while (round++ < 200) {
       final all = await _db.getPendingDocs(limit: 25);
       final batch =
           all.where((d) => !attempted.contains(_docKey(d))).toList();
       if (batch.isEmpty) break;
+      if (uploadTotal == 0) {
+        uploadTotal = attempted.length;
+        _tick(uploadDone, uploadTotal);
+      }
       var stopAll = false;
       for (final doc in batch) {
         attempted.add(_docKey(doc));
@@ -535,6 +682,9 @@ class SyncService extends ChangeNotifier {
         final total = _counts['pending'] ?? 0;
         _status = 'ছবি পাঠানো হচ্ছে — দাখিলা ${doc.dakhila} '
             '(${doc.type.label}); বাকি প্রায় $total টি';
+        // প্রতিটি ছবির পর প্রগতি এগোয় — ব্যাজে `৩/২৫` দেখায়
+        uploadDone++;
+        _tick(uploadDone, uploadTotal);
         notifyListeners();
         try {
           final res = await api.pushDoc(
@@ -577,6 +727,8 @@ class SyncService extends ChangeNotifier {
       }
       if (stopAll) break;
     }
+    // শেষ ধাপ নিশ্চিত (নেট-চলে যাওয়া/অথ-লগ-আউটেও যেন বার আটকে না থাকে)
+    if (uploadTotal > 0) _tick(uploadDone, uploadTotal);
     return _UploadResult(
         uploaded: uploaded,
         skipped: skipped,
@@ -635,12 +787,25 @@ class SyncService extends ChangeNotifier {
     var sent = 0, failed = 0;
     final attempted = <String>{};
     var round = 0;
+    // শুরুতে কতটি শিক্ষক-ছবি বাকি — `২/৭` দেখাতে
+    var total = 0;
+    try {
+      total = (await _db.pendingTeacherPhotos(limit: 999)).length;
+    } catch (_) {
+      total = 0;
+    }
+    var done = 0;
+    _step('শিক্ষকের ছবি পাঠানো হচ্ছে', total: total);
     while (round++ < 50) {
       final rows = await _db.pendingTeacherPhotos(limit: 20);
       final batch = rows
           .where((t) => attempted.add('${t.className}|${t.forik}'))
           .toList();
       if (batch.isEmpty) break;
+      if (total == 0) {
+        total = attempted.length;
+        _tick(done, total);
+      }
       var stop = false;
       for (final t in batch) {
         final file = File(t.photoPath ?? '');
@@ -651,6 +816,8 @@ class SyncService extends ChangeNotifier {
           continue;
         }
         _status = 'শিক্ষকের ছবি পাঠানো হচ্ছে: ${t.displayName}';
+        done++;
+        _tick(done, total);
         notifyListeners();
         try {
           final res = await api.pushTeacherPhoto(
@@ -688,6 +855,7 @@ class SyncService extends ChangeNotifier {
       }
       if (stop) break;
     }
+    if (total > 0) _tick(done, total);
     await _teachers?.reload();
     return _TeacherUploadResult(sent: sent, failed: failed);
   }
@@ -698,12 +866,24 @@ class SyncService extends ChangeNotifier {
     var sent = 0, failed = 0;
     final attempted = <String>{};
     var round = 0;
+    var total = 0;
+    try {
+      total = (await _db.pendingTeacherDocs(limit: 999)).length;
+    } catch (_) {
+      total = 0;
+    }
+    var done = 0;
+    _step('শিক্ষকের ডকুমেন্ট পাঠানো হচ্ছে', total: total);
     while (round++ < 50) {
       final rows = await _db.pendingTeacherDocs(limit: 20);
       final batch = rows
           .where((d) => attempted.add('${d.className}|${d.forik}|${d.type.name}'))
           .toList();
       if (batch.isEmpty) break;
+      if (total == 0) {
+        total = attempted.length;
+        _tick(done, total);
+      }
       var stop = false;
       for (final d in batch) {
         final file = File(d.filePath);
@@ -713,6 +893,8 @@ class SyncService extends ChangeNotifier {
           continue;
         }
         _status = 'শিক্ষকের ডকুমেন্ট পাঠানো হচ্ছে: ${d.type.label}';
+        done++;
+        _tick(done, total);
         notifyListeners();
         try {
           final res = await api.pushTeacherDoc(
@@ -748,6 +930,7 @@ class SyncService extends ChangeNotifier {
       }
       if (stop) break;
     }
+    if (total > 0) _tick(done, total);
     await _teachers?.reload();
     return _TeacherUploadResult(sent: sent, failed: failed);
   }
