@@ -134,7 +134,7 @@ layout_header('পরীক্ষার নম্বর ব্যবস্থা
     </p>
 
     <form method="post" enctype="multipart/form-data" style="display:flex; flex-wrap:wrap; gap:12px; align-items:flex-end;">
-      <?= csrf_input() ?>
+      <?= csrf_field() ?>
       <input type="hidden" name="action" value="import_csv">
 
       <div>
