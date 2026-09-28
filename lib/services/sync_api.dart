@@ -689,7 +689,9 @@ class DeviceInfo {
         'abi': abi,
       };
 
-  static const _channel = MethodChannel('madrasa/dakhila_camera');
+  // চ্যানেলের নাম MainActivity-এর channelName-এর হুবহু সমান হতে হবে —
+  // ভিন্ন হলে কলটি নীরবে ফাঁকা ফেরত দেয় (ভুল নাম হলে কোনো ত্রুটিও দেখায় না)।
+  static const _channel = MethodChannel('dakhila_camera/gallery');
 
   /// ফোনের তথ্য পড়ে (Android-এ MethodChannel, অন্যায় খালি মান)।
   ///

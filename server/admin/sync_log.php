@@ -72,6 +72,10 @@ $devicesN   = (int)(db()->query('SELECT COUNT(DISTINCT device_id) AS c FROM sync
 $tokensN    = (int)(db()->query('SELECT COUNT(*) AS c FROM auth_tokens WHERE expires_at > NOW()')->fetch_assoc()['c'] ?? 0);
 $lastAt     = (string)(db()->query('SELECT MAX(synced_at) AS m FROM sync_log')->fetch_assoc()['m'] ?? '');
 $everSynced = (int)(db()->query('SELECT COUNT(DISTINCT user_id) AS c FROM sync_log')->fetch_assoc()['c'] ?? 0);
+// টোকেন আছে কিন্তু কোনোটিতেই মডেল নেই → ফোনে পুরোনো অ্যাপ চলছে
+$withModel  = (int)(db()->query('SELECT COUNT(*) AS c FROM auth_tokens
+                               WHERE device_model IS NOT NULL AND device_model <> \'\'')->fetch_assoc()['c'] ?? 0);
+$needUpdate = ($tokensN > 0 && $withModel === 0);
 
 
 layout_header('সিঙ্ক লগ ও অ্যাপ ইউজার', $user);
@@ -94,6 +98,15 @@ layout_header('সিঙ্ক লগ ও অ্যাপ ইউজার', $use
   <button type="submit">খুঁজুন</button>
   <?php if ($q !== ''): ?><a class="btn ghost" href="sync_log.php">রিসেট</a><?php endif; ?>
 </form>
+
+<?php if ($needUpdate): ?>
+  <div class="flash err" style="background:#fff7e6;border:1px solid #ffd08a;color:#8a5a00">
+    <b>ফোনের মডেল দেখা যাচ্ছে না</b> — ফোনগুলোতে এখনো <b>পুরোনো অ্যাপ</b> চলছে।
+    ফোনের তথ্য আসতে অ্যাপকে হালনাগাদ করতে হবে: অ্যাপে <b>সেটিংস → সার্ভার
+    সিঙ্ক → অ্যাপস আপডেট</b>, অথবা নতুন APK সরাসরি ইনস্টল। এরপর একবার
+    <b>লগআউট ও আবার লগইন</b> করলে মডেল-তথ্য জমা হবে (তথ্য লগইনের সময় যায়)।
+  </div>
+<?php endif; ?>
 
 <h2>অ্যাপ ইউজার ও তাঁদের ফোন</h2>
 <table>
