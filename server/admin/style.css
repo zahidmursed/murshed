@@ -93,6 +93,16 @@ form.filters select[name="dist"], form.filters select[name="ps"] { max-width: 22
 .tprog-bars .tbar.alt { background: linear-gradient(90deg, #7e57c2, #9575cd); }
 .tprog-c { font-size: 11px; }
 
+/* ডকুমেন্ট-আমন্ত্রণ: কপি-করার লিংক-বাক্স */
+.invlink { width: 100%; min-width: 240px; font-family: ui-monospace, Consolas, monospace;
+  font-size: 11px; padding: 4px 6px; border: 1px solid var(--line);
+  border-radius: 6px; background: #fbfdfc; color: #33463f; }
+.invlink:focus { outline: 2px solid var(--teal-2); }
+@media print {
+  .filters, .toolbar, .invlink, td:last-child { display: none !important; }
+  table { font-size: 12px; }
+}
+
 .doc img { max-width: 100%; border-radius: 8px; border: 1px solid var(--line); background: #fff; }
 .doc .meta { color: var(--mut); font-size: 13px; }
 dl.kv { display: grid; grid-template-columns: 150px 1fr; gap: 4px 10px; margin: 0 0 14px; }

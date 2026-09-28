@@ -209,6 +209,30 @@ CREATE TABLE IF NOT EXISTS teacher_docs (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- ---------------------------------------------------------------------------
+-- ৮-ব. ডকুমেন্ট-আমন্ত্রণ (টোকেন-ভিত্তিক, অ্যাপ ছাড়াই শিক্ষক নিজে আপলোড করবে)
+--
+-- admin/teacher_invite.php এই টোকেন বানায়, admin/teacher_upload.php (পাবলিক)
+-- সেটি দিয়ে ফাইল নেয়। টোকেনেই পরিচয় — URL-এ ক্লাস/ফরিক/নাম নেই, তাই লিংক
+-- ফাঁসলেও কারো পরিচয় বেরোয় না।
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS teacher_invites (
+  token        CHAR(32)     NOT NULL PRIMARY KEY,  -- bin2hex(random_bytes(16))
+  class_name   VARCHAR(150) NOT NULL,
+  forik        VARCHAR(32)  NOT NULL DEFAULT '',
+  created_by   CHAR(36)     NULL,
+  created_at   DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  expires_at   DATETIME     NOT NULL,
+  used_count   INT          NOT NULL DEFAULT 0,
+  last_used_at DATETIME     NULL,
+  used_ip      VARCHAR(45)  NULL,
+  revoked      TINYINT(1)   NOT NULL DEFAULT 0,
+  KEY idx_invite_t (class_name, forik),
+  KEY idx_invite_exp (expires_at),
+  CONSTRAINT fk_invite_user FOREIGN KEY (created_by) REFERENCES users(id)
+    ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ---------------------------------------------------------------------------
 -- ৯. পুরনো ইনস্টলের মাইগ্রেশন (idempotent) — কলাম আগে থেকে থাকলে কিছুই হয় না
 --    teachers-এ v18: uid / department / designation (প্রাতিষ্ঠানিক স্টাফ-তথ্য)।
 --    MariaDB ও MySQL দুইটাতেই চলে (information_schema দেখে সিদ্ধান্ত)।

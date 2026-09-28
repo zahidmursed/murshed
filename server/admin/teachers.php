@@ -67,7 +67,7 @@ $withDocs = (int)(db()->query("SELECT COUNT(*) AS c FROM teachers t
     ->fetch_assoc()['c'] ?? 0);
 
 /** বর্তমান ফিল্টার ধরে রাখা লিংক-কোয়েরি (এক্সপোর্ট/পেজিং-এর জন্য) */
-$keepQs = function (array $extra = []) use ($f): string {
+$keepQs = function (array $extra = []) use ($f, $group): string {
     $q = array_merge([
         'q' => $f['q'], 'class' => $f['class'], 'forik' => $f['forik'],
         'photos' => $f['photos'], 'sort' => $f['sort'],
@@ -111,6 +111,7 @@ layout_header('শিক্ষক তালিকা', $user);
     <option value="0"<?= !$group ? ' selected' : '' ?>>সাধারণ তালিকা</option>
   </select>
   <button type="submit">ফিল্টার</button>
+  <a class="btn" href="teacher_invite.php<?= h($keepQs()) ?>">🔗 ডকুমেন্ট আমন্ত্রণ</a>
   <a class="btn" href="teachers.php">রিসেট</a>
 </form>
 
