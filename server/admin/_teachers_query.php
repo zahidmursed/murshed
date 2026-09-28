@@ -40,11 +40,16 @@ function teachers_filter(array $get): array
         }
     }
     if ($q !== '' && mb_strlen($q) <= 64) {
+        // নাম/ক্লাস/ফরিক/মোবাইলের পাশাপাশি প্রাতিষ্ঠানিক তথ্য (UID/বিভাগ/পদবি) —
+        // মাদ্রাসার স্টাফ-ডিরেক্টরি দেখার জন্যই এগুলো আলাদা কলামে আছে।
         $where[] = '(t.name_bn LIKE ? OR t.name_en LIKE ? OR t.class_name LIKE ?'
-                 . ' OR t.forik LIKE ? OR t.mobile LIKE ?)';
+                 . ' OR t.forik LIKE ? OR t.mobile LIKE ?'
+                 . ' OR t.department LIKE ? OR t.designation LIKE ?'
+                 . ' OR t.uid = ?)';
         $like = '%' . str_replace(['%', '_'], ['\\%', '\\_'], $q) . '%';
-        $types .= str_repeat('s', 5);
-        array_push($params, $like, $like, $like, $like, $like);
+        $types .= str_repeat('s', 7) . ($q !== '' && ctype_digit($q) ? 'i' : 's');
+        array_push($params, $like, $like, $like, $like, $like, $like, $like);
+        $params[] = ctype_digit($q) ? (int)$q : 0;   // অ-সংখ্যা হলে মিলবে না
     }
     if ($photos === 'yes') {
         $where[] = "t.photo_path IS NOT NULL AND t.photo_path != ''";

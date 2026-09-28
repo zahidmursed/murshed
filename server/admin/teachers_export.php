@@ -21,8 +21,8 @@ $f    = teachers_filter($_GET);
 $rows = teachers_fetch($f['where'], $f['params'], $f['types']);   // সব, পেজ ছাড়া
 $docRows = teachers_docs_map();
 
-$head = ['ক্লাস', 'ফরিক', 'নাম', 'নাম (English)', 'মোবাইল',
-         'ছবি আছে', 'ছবির সময়', 'তুলেছেন', 'ভোটার আইডি', 'ফরম'];
+$head = ['ক্লাস', 'ফরিক', 'নাম', 'নাম (English)', 'UID', 'বিভাগ', 'পদবি',
+         'মোবাইল', 'ছবি আছে', 'ছবির সময়', 'তুলেছেন', 'ভোটার আইডি', 'ফরম'];
 
 $sheet = [$head];
 foreach ($rows as $t) {
@@ -33,6 +33,9 @@ foreach ($rows as $t) {
         $t['forik'] === '' ? 'পুরো ক্লাস' : (string)$t['forik'],
         (string)($t['name_bn'] ?: ''),
         (string)($t['name_en'] ?: ''),
+        !empty($t['uid']) ? (int)$t['uid'] : '',   // প্রাতিষ্ঠানিক UID
+        (string)($t['department'] ?: ''),
+        (string)($t['designation'] ?: ''),
         (string)($t['mobile'] ?? ''),        // ০ দিয়ে শুরু — লেখাই থাকবে
         !empty($t['photo_path']) ? 'হ্যাঁ' : 'না',
         (string)($t['photo_at'] ?? ''),
@@ -54,6 +57,6 @@ if ($fmt === 'csv') {
 
 xlsx_send("teacher_list{$safe}_{$suffix}.xlsx", $sheet, [
     'sheet'    => 'শিক্ষক তালিকা',
-    'widths'   => [26, 12, 30, 30, 16, 12, 20, 22, 14, 10],
+    'widths'   => [26, 12, 30, 30, 8, 22, 22, 16, 12, 20, 22, 14, 10],
     'boldHeader' => true,
 ]);

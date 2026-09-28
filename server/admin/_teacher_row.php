@@ -56,7 +56,19 @@ $big = $has ? 'teacher_photo.php?class_name=' . $cnRaw . '&amp;forik=' . $frRaw
       <span class="thumbempty" aria-hidden="true">—</span>
     <?php endif; ?>
   </td>
-  <td class="nm"><?= h($name) ?></td>
+  <td class="nm">
+    <?= h($name) ?>
+    <?php
+    // প্রাতিষ্ঠানিক তথ্য (v18) — নামের নিচে ছোট করে; সব না থাকলে সারি বাড়ে না
+    $meta = [];
+    if (!empty($t['designation'])) $meta[] = (string)$t['designation'];
+    if (!empty($t['department'])) $meta[] = (string)$t['department'];
+    if (!empty($t['uid']))         $meta[] = 'UID ' . (int)$t['uid'];
+    if ($meta):
+    ?>
+      <div class="muted" style="font-size:11px;"><?= h(implode(' · ', $meta)) ?></div>
+    <?php endif; ?>
+  </td>
   <?php if ($flat): ?>
     <td><?= h((string)$t['class_name']) ?></td>
     <td><?= $t['forik'] === '' ? '<span class="pill loose">পুরো ক্লাস</span>' : h((string)$t['forik']) ?></td>

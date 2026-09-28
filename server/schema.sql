@@ -166,6 +166,9 @@ CREATE TABLE IF NOT EXISTS teachers (
   name_bn      VARCHAR(190) NULL,
   name_en      VARCHAR(190) NULL,
   mobile       VARCHAR(32)  NULL,
+  uid          INT          NULL,          -- প্রাতিষ্ঠানিক UID (১–৫০০)
+  department   VARCHAR(190) NULL,          -- বিভাগ (কিতাব বিভাগ, হিফজ বিভাগ…)
+  designation  VARCHAR(190) NULL,          -- পদবি (মুহতামিম, মুহাদ্দিস…)
   photo_path   VARCHAR(255) NULL,          -- uploads/teachers/…/photo.jpg
   mime_type    VARCHAR(64)  NULL,
   file_size    BIGINT       NULL,
@@ -204,3 +207,29 @@ CREATE TABLE IF NOT EXISTS teacher_docs (
   CONSTRAINT fk_tdoc_user FOREIGN KEY (captured_by) REFERENCES users(id)
     ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ---------------------------------------------------------------------------
+-- ৯. পুরনো ইনস্টলের মাইগ্রেশন (idempotent) — কলাম আগে থেকে থাকলে কিছুই হয় না
+--    teachers-এ v18: uid / department / designation (প্রাতিষ্ঠানিক স্টাফ-তথ্য)।
+--    MariaDB ও MySQL দুইটাতেই চলে (information_schema দেখে সিদ্ধান্ত)।
+-- ---------------------------------------------------------------------------
+SET @add := IF((SELECT COUNT(*) FROM information_schema.COLUMNS
+                 WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'teachers'
+                   AND COLUMN_NAME = 'uid') = 0,
+               'ALTER TABLE teachers ADD COLUMN uid INT NULL AFTER mobile',
+               'DO 0');
+PREPARE mig FROM @add; EXECUTE mig; DEALLOCATE PREPARE mig;
+
+SET @add := IF((SELECT COUNT(*) FROM information_schema.COLUMNS
+                 WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'teachers'
+                   AND COLUMN_NAME = 'department') = 0,
+               'ALTER TABLE teachers ADD COLUMN department VARCHAR(190) NULL AFTER uid',
+               'DO 0');
+PREPARE mig FROM @add; EXECUTE mig; DEALLOCATE PREPARE mig;
+
+SET @add := IF((SELECT COUNT(*) FROM information_schema.COLUMNS
+                 WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'teachers'
+                   AND COLUMN_NAME = 'designation') = 0,
+               'ALTER TABLE teachers ADD COLUMN designation VARCHAR(190) NULL AFTER department',
+               'DO 0');
+PREPARE mig FROM @add; EXECUTE mig; DEALLOCATE PREPARE mig;

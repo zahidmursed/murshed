@@ -18,7 +18,7 @@ dedup, ডাউনলোড hash-মিল, admin পরিসংখ্যা�
 | `api/push_teacher.php` | শিক্ষকের ছবি আপলোড (`class_name,forik_no,file`) → `storage_path`; একই ছবি (sha256) আগে থাকলে `{skipped:true}` — **অ্যাপের শিক্ষক-ছবি ক্যামেরা** পথ |
 | `api/push_teacher_doc.php` | **শিক্ষকের ডকুমেন্ট** (ভোটার আইডি/ফরম) আপলোড, sha256-ডেডাপ · ফরমে PDF-ও চলে |
 | `api/fetch_teacher_doc.php` | GET `?class_name=…&forik=…&doc_type=VOTER_ID|FORM` → ডকুমেন্ট + `X-File-Sha256` |
-| `api/push_teachers.php` | **শিক্ষক-তালিকা (নাম/মোবাইল) ছবি ছাড়াই** পাঠায় — admin-প্যানেলে নাম দেখানোর জন্য (ছবি না থাকলেও সারি বসে) |
+| `api/push_teachers.php` | **শিক্ষক-তালিকা (নাম/মোবাইল + UID/বিভাগ/পদবি) ছবি ছাড়াই** পাঠায় — admin-প্যানেলে নাম ও প্রাতিষ্ঠানিক তথ্য দেখানোর জন্য (ছবি না থাকলেও সারি বসে) |
 | `api/fetch_teacher.php` | GET `?class_name=…&forik_no=…` → শিক্ষকের ছবি (টোকেন যাচাই) + `X-File-Sha256` হেডার |
 | `api/admin_stats.php` | admin: ক্লাসভিত্তিক অগ্রগতি + সিঙ্ক-লগ |
 | `api/create_user.php` | CLI-তে admin/শিক্ষক তৈরি (শুধু টার্মিনাল থেকে চলে) |
@@ -140,7 +140,7 @@ pwsh -File .\server\smoke-test.ps1 -Base http://127.0.0.1:8123/api -Email ... -P
 | `api/push_teacher.php` | POST multipart | `class_name, forik_no, file, name?` → `{storage_path}` বা `{skipped:true}` (একই sha আগে থাকলে) |
 | `api/push_teacher_doc.php` | POST multipart | `class_name, forik, doc_type(VOTER_ID/FORM), file` → `{storage_path}`; ফরমে PDF, ভোটার আইডিতে শুধু ছবি |
 | `api/fetch_teacher_doc.php` | GET | উপরের মতো + `doc_type` → ডকুমেন্ট ফাইল (টোকেন প্রয়োজন) + `X-File-Sha256` |
-| `api/push_teachers.php` | POST JSON | `{teachers:[{class_name,forik,name_bn,name_en,mobile}]}` → `{saved,skipped}`; **ছবি ছাড়াই** পুরো তালিকা (সর্বোচ্চ ৫০০ সারি) |
+| `api/push_teachers.php` | POST JSON | `{teachers:[{class_name,forik,name_bn,name_en,mobile,uid,department,designation}]}` → `{saved,skipped}`; **ছবি ছাড়াই** পুরো তালিকা (সর্বোচ্চ ৫০০ সারি) · `uid` সংখ্যা হলেই লেখে, বাকি সবই খালি হলে আগের মান রাখে (delta-সিঙ্ক নষ্ট হয় না) |
 | `api/fetch_teacher.php` | GET | `?class_name=…&forik_no=…` → শিক্ষকের ছবি + `X-File-Sha256` (ফোন যাচাই করে) |
 | `api/download_file.php` | GET | `?path=docs/554/BIRTH.jpg` → ছবি (টোকেন প্রয়োজন) + `X-File-Sha256`/`X-File-Size` হেডার (ডেটাবেজের হিসাব) |
 | `api/admin_stats.php` | GET | admin: মোট/ছবি-তোলা/ডক + ক্লাসভিত্তিক + শেষ ২০টি সিঙ্ক |
@@ -159,15 +159,22 @@ pwsh -File .\server\smoke-test.ps1 -Base http://127.0.0.1:8123/api -Email ... -P
 1. অ্যাপ সিঙ্ক → `push_teachers.php`-এ পুরো তালিকা একসাথে যায় (ছবির কলাম ছোঁয়ে
    না)। একই তালিকা আবার পাঠালে সারি বদলায় না, ফলে `updated_at` নড়ে না এবং
    pull-এর delta-সিঙ্ক নষ্ট হয় না।
-2. ছবি: `DakhilaCamera/Teachers/<ক্লাস>/<ফরিক>/` ফোল্ডারে `local` → `pending`
+2. প্রাতিষ্ঠানিক স্টাফ-তথ্য (DB v18): অ্যাপের বান্ডেল `Teacher_info.xlsx` থেকে
+   `uid` · `department` · `designation` সিড হয় ও একই বস্তু `push_teachers.php`-এ
+   যায় — server-এ টেবিলে `uid INT` + `department`/`designation VARCHAR(190)`
+   কলাম আছে (**পুরনো DB**: `server/schema.sql` আবার ইমপোর্ট করলেই কলাম বসে,
+   কাছাকাছি করলে নিজে `ALTER TABLE teachers ADD COLUMN …` দিয়ে যাবে)।
+   admin-প্যানেলে নামের নিচে পদবি/বিভাগ/UID দেখায়, সার্চেও ধরে, আর
+   এক্সেল/CSV এক্সপোর্টে আলাদা কলাম।
+3. ছবি: `DakhilaCamera/Teachers/<ক্লাস>/<ফরিক>/` ফোল্ডারে `local` → `pending`
    → `push_teacher.php` (`uploads/teachers/…`)।
-3. ভোটার আইডি/ফরম: `DakhilaCamera/Teachers/<ক্লাস>/<ফরিক>/<টাইপ>/` ফোল্ডারে
+4. ভোটার আইডি/ফরম: `DakhilaCamera/Teachers/<ক্লাস>/<ফরিক>/<টাইপ>/` ফোল্ডারে
    → `push_teacher_doc.php` (`uploads/teacher_docs/…`)। ফরমে JPG/PNG/PDF,
    ভোটার আইডিতে শুধু ছবি। একই ফাইল (sha256) আগে থাকলে `{skipped:true}`।
-4. অন্য ফোনে সিঙ্ক করলে `pull.php`-এর `teacher_docs`-তে তথ্য আসে; "সার্ভার থেকে
+5. অন্য ফোনে সিঙ্ক করলে `pull.php`-এর `teacher_docs`-তে তথ্য আসে; "সার্ভার থেকে
    নামান" চাপলে `fetch_teacher_doc.php` থেকে ডাউনলোড হয়, **sha256 মিলিয়ে**
    তবেই ফাইলটি রাখা হয় (না মিললে মুছে `SHA_MISMATCH` — নষ্ট ফাইল থাকে না)।
-5. admin প্যানেলের **শিক্ষক** পাতায় ছবির থাম্বনেইল ও ডকুমেন্ট-লিংক দেখা যায়।
+6. admin প্যানেলের **শিক্ষক** পাতায় ছবির থাম্বনেইল ও ডকুমেন্ট-লিংক দেখা যায়।
 
 ## পরীক্ষার নম্বর ইমপোর্ট (এক্সেল/CSV)
 

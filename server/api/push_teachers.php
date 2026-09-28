@@ -2,12 +2,14 @@
 /**
  * POST push_teachers.php          হেডার: Authorization: Bearer <token>
  * বডি (JSON): {"teachers":[{"class_name":"…","forik":"1",
- *                          "name_bn":"…","name_en":"…","mobile":"…"}, …]}
+ *                          "name_bn":"…","name_en":"…","mobile":"…",
+ *                          "uid":132,"department":"কিতাব বিভাগ",
+ *                          "designation":"মুহাদ্দিস"}, …]}
  *
- * শিক্ষক-তালিকা (নাম/মোবাইল) সার্ভারে পাঠায় — **ছবি ছাড়াই**। আগে শুধু
- * `push_teacher.php` (ছবিসহ) সার্ভারে সারি বানাত, ফলে ছবি-নেই শিক্ষক
- * কখনো admin-প্যানেলে দেখা যেত না। এখন অ্যাপ প্রতিবার সিঙ্কে পুরো তালিকা
- * একসাথে পাঠায় (ছোট তালিকা — একটি JSON রিকোয়েস্ট)।
+ * শিক্ষক-তালিকা (নাম/মোবাইল + প্রাতিষ্ঠানিক UID/বিভাগ/পদবি) সার্ভারে পাঠায় —
+ * **ছবি ছাড়াই**। আগে শুধু `push_teacher.php` (ছবিসহ) সার্ভারে সারি বানাত,
+ * ফলে ছবি-নেই শিক্ষক কখনো admin-প্যানেলে দেখা যেত না। এখন অ্যাপ প্রতিবার
+ * সিঙ্কে পুরো তালিকা একসাথে পাঠায় (ছোট তালিকা — একটি JSON রিকোয়েস্ট)।
  *
  * ছবির কলাম ছোঁয়া হয় না (photo_path/mime/size/sha/photo_at/photo_by) —
  * ফলে ছবি-আপলোড পথের কাজ নষ্ট হয় না।
@@ -53,17 +55,25 @@ $clean = function (array $r): ?array {
         // কন্ট্রোল-ক্যারেক্টার বাদ (ডিসপ্লে-এ নষ্ট লেখা যায় না)
         return trim(preg_replace('/[\x00-\x1F\x7F]/u', '', $v) ?? '');
     };
+    // প্রাতিষ্ঠানিক UID — সংখ্যা না হলে (বা ০/ঋণাত্মক) null
+    $uidRaw = trim((string)($r['uid'] ?? $r['UID'] ?? $r['uid_no'] ?? ''));
+    $uid    = ($uidRaw !== '' && ctype_digit($uidRaw) && (int)$uidRaw > 0)
+        ? (int)$uidRaw : null;
     return [
         $cls,
         $frk,
         $pick('name_bn', 'nameBn'),
         $pick('name_en', 'nameEn'),
         mb_substr(preg_replace('/[^0-9+]/', '', (string)($r['mobile'] ?? '')) ?? '', 0, 32),
+        $uid,
+        $pick('department', 'dept'),
+        $pick('designation', 'desig'),
     ];
 };
 
-$sql = 'INSERT INTO teachers (class_name, forik, name_bn, name_en, mobile)
-        VALUES (?, ?, ?, ?, ?)
+$sql = 'INSERT INTO teachers
+          (class_name, forik, name_bn, name_en, mobile, uid, department, designation)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
         ON DUPLICATE KEY UPDATE
           name_bn = CASE
                       WHEN VALUES(name_bn) = \'\' THEN name_bn
@@ -76,7 +86,16 @@ $sql = 'INSERT INTO teachers (class_name, forik, name_bn, name_en, mobile)
           mobile  = CASE
                       WHEN VALUES(mobile) = \'\' THEN mobile
                       WHEN VALUES(mobile)  = mobile   THEN mobile
-                      ELSE VALUES(mobile)  END';
+                      ELSE VALUES(mobile)  END,
+          uid = COALESCE(VALUES(uid), uid),
+          department = CASE
+                      WHEN VALUES(department) = \'\' THEN department
+                      WHEN VALUES(department) = department THEN department
+                      ELSE VALUES(department) END,
+          designation = CASE
+                      WHEN VALUES(designation) = \'\' THEN designation
+                      WHEN VALUES(designation) = designation THEN designation
+                      ELSE VALUES(designation) END';
 // শেষ CASE-গুলো একই মান দিলে কোনো কলাম বদলায় না ⇒ `updated_at`
 // (ON UPDATE CURRENT_TIMESTAMP) নড়ে না ⇒ pull-এর delta-সিঙ্ক নষ্ট হয় না।
 
@@ -86,7 +105,8 @@ foreach ($rows as $r) {
     if (!is_array($r)) { $skipped++; continue; }
     $c = $clean($r);
     if ($c === null) { $skipped++; continue; }
-    $st->bind_param('sssss', $c[0], $c[1], $c[2], $c[3], $c[4]);
+    $st->bind_param('sssssiss', $c[0], $c[1], $c[2], $c[3], $c[4],
+                    $c[5], $c[6], $c[7]);
     if ($st->execute()) $saved++; else $skipped++;
 }
 $st->close();

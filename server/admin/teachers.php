@@ -64,7 +64,7 @@ $keepQs = function (array $extra = []) use ($f): string {
 layout_header('শিক্ষক তালিকা', $user);
 ?>
 <form method="get" class="filters">
-  <input type="text" name="q" value="<?= h($f['q']) ?>" placeholder="নাম/ক্লাস/মোবাইল">
+  <input type="text" name="q" value="<?= h($f['q']) ?>" placeholder="নাম/ক্লাস/বিভাগ/পদবি/UID/মোবাইল">
   <select name="class">
     <option value="">সব ক্লাস</option>
     <?php foreach ($classes as $c): $cn = (string)$c['class_name']; ?>
