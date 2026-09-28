@@ -11,6 +11,9 @@ $user = require_admin_panel();
 
 $q       = trim((string)($_GET['q'] ?? ''));
 $class   = trim((string)($_GET['class'] ?? ''));
+$father  = trim((string)($_GET['father'] ?? ''));
+$dist    = trim((string)($_GET['dist'] ?? ''));
+$thana   = trim((string)($_GET['ps'] ?? ''));
 $per     = 50;
 $page    = max(1, (int)($_GET['page'] ?? 1));
 
@@ -33,6 +36,29 @@ if ($q !== '' && mb_strlen($q) <= 64) {
     $like = '%' . str_replace(['%', '_'], ['\%', '\_'], $q) . '%';
     $types .= str_repeat('s', 10);
     array_push($params, $like, $like, $like, $like, $like, $like, $like, $like, $like, $like);
+}
+// --- পিতার নাম — সাধারণ সার্চের আলাদা ঘর ---
+// সাধারণ `q`-তে পিতার নাম খুঁজে যায়, কিন্তু এখানে শুধু পিতার নামে খোঁজা যায়
+// (বাংলা + ইংরেজি + আরবি তিনটিই মিলিয়ে)। এটি `missing=father`-এর ফিল্টার-box
+// থেকে আলাদা প্যারামিটার, তাই দুটির নাম সংঘর্ষ করে না।
+if ($father !== '' && mb_strlen($father) <= 64) {
+    $where[] = '(father_name LIKE ? OR father_name_en LIKE ? OR father_name_ar LIKE ?)';
+    $like = '%' . str_replace(['%', '_'], ['\%', '\_'], $father) . '%';
+    $types .= 'sss';
+    array_push($params, $like, $like, $like);
+}
+// --- জেলা + থানা ---
+// মানগুলো নিচে তৈরি করা ড্রপডাউন থেকেই আসে, তাই হুবহু সমানতায় মিলিয়ে
+// ধরা হচ্ছে (prepared statement — ইউজার ইনপুট কখনো কলাম-নামে যায় না)।
+if ($dist !== '') {
+    $where[] = 'address_dist = ?';
+    $params[] = $dist;
+    $types .= 's';
+}
+if ($thana !== '') {
+    $where[] = 'address_ps = ?';
+    $params[] = $thana;
+    $types .= 's';
 }
 // --- ডক-স্ট্যাটাস ফিল্টার (মোবাইলের ৩/৩ ধারণা) ---
 $docStat = (string)($_GET['docs'] ?? '');
@@ -75,6 +101,33 @@ if ($missingKey !== '1' && isset($MISSING[$missingKey])) {
 $missing = $missingLbl !== '';
 $w = implode(' AND ', $where);
 
+// --- জেলা/থানার অপশন তালিকা ---
+// একবারই সব আসন ঠিকানা গুঁজে ফিল্টার-বক্সের অপশন বানানো হয় (~২৭৩ সারি, নিজিগত
+// খরচ নগণ্য)। থানার তালিকা নির্বাচিত জেলার উপর নির্ভরশীল, তাই জেলা বদলালে
+// থানার অপশনও স্বয়ংক্রিয়ভাবে বদলায় (সার্ভার-সাইড, কোনো JS লাগে না)।
+$geoRows = db()->query(
+    "SELECT address_dist AS d, address_ps AS p, COUNT(*) AS c
+       FROM students
+      WHERE deleted_at IS NULL AND address_dist <> '' AND address_ps <> ''
+      GROUP BY address_dist, address_ps
+      ORDER BY address_dist, c DESC, address_ps"
+)->fetch_all(MYSQLI_ASSOC);
+$distCounts = [];   // জেলা => ছাত্র-সংখ্যা
+$thanaByDist = [];  // জেলা => [থানা => ছাত্র-সংখ্যা]
+foreach ($geoRows as $g) {
+    $d = trim((string)$g['d']);
+    $p = trim((string)$g['p']);
+    if ($d === '' || $p === '') {
+        continue;
+    }
+    $c = (int)$g['c'];
+    $distCounts[$d] = ($distCounts[$d] ?? 0) + $c;
+    $thanaByDist[$d][$p] = ($thanaByDist[$d][$p] ?? 0) + $c;
+}
+arsort($distCounts);   // সবচেয়ে ছাত্র-বেশি জেলা আগে
+// নির্বাচিত জেলা থাকলে শুধু তার থানাগুলো, না থাকলে সব থানা জেলা-ভিত্তিক গ্রুপে
+$shownThanas = ($dist !== '' && isset($thanaByDist[$dist])) ? [$dist => $thanaByDist[$dist]] : $thanaByDist;
+
 $stmt = db()->prepare("SELECT COUNT(*) AS c FROM students WHERE $w");
 if ($params) {
     $stmt->bind_param($types, ...$params);
@@ -86,7 +139,7 @@ $page  = min($page, $pages);
 $offset = ($page - 1) * $per;
 
 $stmt = db()->prepare(
-    "SELECT dakhila, stu_name, class_name, forik_no, guardian_mobile,
+    "SELECT dakhila, stu_name, father_name, class_name, forik_no, guardian_mobile,
             is_captured, total_docs, is_edited, updated_at
        FROM students WHERE $w
       ORDER BY CAST(dakhila AS UNSIGNED), dakhila
@@ -123,6 +176,9 @@ function page_link(array $over): string
     $base = [
         'q' => (string)($_GET['q'] ?? ''),
         'class' => (string)($_GET['class'] ?? ''),
+        'father' => (string)($_GET['father'] ?? ''),
+        'dist' => (string)($_GET['dist'] ?? ''),
+        'ps' => (string)($_GET['ps'] ?? ''),
         'docs' => (string)($_GET['docs'] ?? ''),
         'missing' => (string)($_GET['missing'] ?? ''),
         'page' => (string)($_GET['page'] ?? '1'),
@@ -165,6 +221,25 @@ layout_header('ছাত্র-তালিকা', $user);
     <option value="none"<?= $docStat === 'none' ? ' selected' : '' ?>>কোনো ডক নেই</option>
     <option value="edited"<?= $docStat === 'edited' ? ' selected' : '' ?>>সম্পাদিত</option>
   </select>
+  <input type="text" name="father" value="<?= h($father) ?>"
+         placeholder="👨 পিতার নাম" style="min-width:170px"
+         title="শুধু পিতার নামে খুঁজুন (বাংলা / English / Arabic)">
+  <select name="dist" onchange="this.form.submit()" title="জেলা">
+    <option value="">সব জেলা</option>
+    <?php foreach ($distCounts as $dn => $dc): ?>
+      <option value="<?= h($dn) ?>"<?= $dn === $dist ? ' selected' : '' ?>><?= h($dn) ?> (<?= $dc ?>)</option>
+    <?php endforeach; ?>
+  </select>
+  <select name="ps" onchange="this.form.submit()" title="থানা / উপজেলা">
+    <option value="">সব থানা</option>
+    <?php foreach ($shownThanas as $gd => $ts): ?>
+      <?php if (count($shownThanas) > 1): ?><optgroup label="<?= h($gd) ?>"><?php endif; ?>
+      <?php foreach ($ts as $tn => $tc): ?>
+        <option value="<?= h($tn) ?>"<?= $tn === $thana ? ' selected' : '' ?>><?= h($tn) ?> (<?= $tc ?>)</option>
+      <?php endforeach; ?>
+      <?php if (count($shownThanas) > 1): ?></optgroup><?php endif; ?>
+    <?php endforeach; ?>
+  </select>
   <select name="missing" onchange="this.form.submit()">
     <option value="">সবাই</option>
     <option value="1"<?= $missingKey === '1' ? ' selected' : '' ?>>৩ ডকের কম</option>
@@ -173,7 +248,8 @@ layout_header('ছাত্র-তালিকা', $user);
     <?php endforeach; ?>
   </select>
   <button type="submit">খুঁজুন</button>
-  <?php if ($q !== '' || $class !== '' || $docStat !== '' || $missing): ?>
+  <?php if ($q !== '' || $class !== '' || $father !== '' || $dist !== ''
+            || $thana !== '' || $docStat !== '' || $missing): ?>
     <a class="btn ghost" href="students.php">রিসেট</a>
   <?php endif; ?>
   <?php
@@ -182,11 +258,21 @@ layout_header('ছাত্র-তালিকা', $user);
         'missing' => $missingKey !== '' ? $missingKey : '',
         'docs'    => $docStat,
         'q'       => $q,
+        'father'  => $father,
+        'dist'    => $dist,
+        'ps'      => $thana,
         'format'  => 'csv',
     ]));
   ?>
   <a class="btn ghost" href="report.php?<?= $exportQuery ?>" title="বর্তমান তালিকার ফিল্টার অনুযায়ী Excel/CSV এক্সপোর্ট">📥 Excel/CSV এক্সপোর্ট</a>
   <span class="muted" style="margin-left:auto">
+    <?php if ($father !== ''): ?>
+      পিতা <b><?= h($father) ?></b> ·
+    <?php endif; ?>
+    <?php if ($dist !== '' || $thana !== ''): ?>
+      ঠিকানা <b><?= h(trim($dist . ' / ' . $thana, ' /')) ?></b> ·
+    <?php endif; ?>
+
     <?php if ($missingLbl !== ''): ?>
       <b><?= h($missingLbl) ?></b> নেই এমন <?= $total ?> জন ·
     <?php endif; ?>
@@ -196,13 +282,14 @@ layout_header('ছাত্র-তালিকা', $user);
 
 <table>
   <thead>
-    <tr><th>দাখিলা</th><th>নাম</th><th>ক্লাস</th><th>ফরিক</th><th>ডক (PHOTO/BIRTH/FORM)</th><th>মোবাইল</th><th>আপডেট</th><th></th></tr>
+    <tr><th>দাখিলা</th><th>নাম</th><th>পিতার নাম</th><th>ক্লাস</th><th>ফরিক</th><th>ডক (PHOTO/BIRTH/FORM)</th><th>মোবাইল</th><th>আপডেট</th><th></th></tr>
   </thead>
   <tbody>
   <?php foreach ($rows as $r): $d = (string)$r['dakhila']; ?>
     <tr>
       <td><b><?= h($d) ?></b><?= ((int)$r['is_edited'] === 1) ? ' <span class="badge b-mut">সম্পাদিত</span>' : '' ?></td>
       <td><a href="student.php?dakhila=<?= urlencode($d) ?>"><?= h((string)$r['stu_name']) ?></a></td>
+      <td><?= h((string)$r['father_name']) ?: '<span class="muted">—</span>' ?></td>
       <td><?= h((string)$r['class_name']) ?></td>
       <td><?= h((string)$r['forik_no']) ?></td>
       <td><?= doc_badge($docMap, $d, 'PHOTO') ?> <?= doc_badge($docMap, $d, 'BIRTH') ?> <?= doc_badge($docMap, $d, 'FORM') ?>
@@ -213,7 +300,7 @@ layout_header('ছাত্র-তালিকা', $user);
     </tr>
   <?php endforeach; ?>
   <?php if (!$rows): ?>
-    <tr><td colspan="8" class="muted">কোনো ছাত্র পাওয়া যায়নি (ফিল্টার বদলে দেখুন)।</td></tr>
+    <tr><td colspan="9" class="muted">কোনো ছাত্র পাওয়া যায়নি (ফিল্টার বদলে দেখুন)।</td></tr>
   <?php endif; ?>
   </tbody>
 </table>
@@ -226,8 +313,9 @@ layout_header('ছাত্র-তালিকা', $user);
   <?php if ($page < $pages): ?>
     <a href="<?= h(page_link(['page' => (string)($page + 1)])) ?>">পরের →</a>
   <?php endif; ?>
-  <a class="btn ghost" href="report.php?class=<?= urlencode($class) ?><?= $docStat !== ''
-      ? '&amp;docs=' . urlencode($docStat) : '' ?><?= $missingKey !== ''
-      ? '&amp;missing=' . urlencode($missingKey) : '' ?>">CSV রিপোর্ট →</a>
+  <a class="btn ghost" href="report.php?<?= http_build_query(array_filter([
+      'class' => $class, 'docs' => $docStat, 'missing' => $missingKey,
+      'father' => $father, 'dist' => $dist, 'ps' => $thana,
+  ])) ?>">CSV রিপোর্ট →</a>
 </div>
 <?php layout_footer(); ?>

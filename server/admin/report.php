@@ -13,6 +13,9 @@ $class   = trim((string)($_GET['class'] ?? ''));
 $missing = ((string)($_GET['missing'] ?? '')) === '1';
 $format  = (string)($_GET['format'] ?? '');
 $search  = trim((string)($_GET['q'] ?? ''));
+$fatherR = trim((string)($_GET['father'] ?? ''));
+$distR   = trim((string)($_GET['dist'] ?? ''));
+$thanaR  = trim((string)($_GET['ps'] ?? ''));
 $docStat = (string)($_GET['docs'] ?? '');   // '', 'done', 'partial', 'none'
 
 $where  = ['s.deleted_at IS NULL'];
@@ -31,6 +34,23 @@ if ($search !== '' && mb_strlen($search) <= 64) {
              . ' OR s.father_name LIKE ? OR s.mother_name LIKE ?)';
     $types .= str_repeat('s', 7);
     array_push($params, $like, $like, $like, $like, $like, $like, $like);
+}
+// students.php-এর হিসাব হুবহু অনুসরণ করে পিতার নাম ও ঠিকানার ফিল্টার
+if ($fatherR !== '' && mb_strlen($fatherR) <= 64) {
+    $like = '%' . str_replace(['%', '_'], ['\%', '\_'], $fatherR) . '%';
+    $where[] = '(s.father_name LIKE ? OR s.father_name_en LIKE ? OR s.father_name_ar LIKE ?)';
+    $types .= 'sss';
+    array_push($params, $like, $like, $like);
+}
+if ($distR !== '') {
+    $where[] = 's.address_dist = ?';
+    $params[] = $distR;
+    $types .= 's';
+}
+if ($thanaR !== '') {
+    $where[] = 's.address_ps = ?';
+    $params[] = $thanaR;
+    $types .= 's';
 }
 // ডক-স্ট্যাটাস ফিল্টার (মোবাইলের ৩/৩-এর ধারণা)
 if ($docStat === 'done') {
