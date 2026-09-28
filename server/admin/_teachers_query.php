@@ -19,6 +19,11 @@ function teachers_filter(array $get): array
     $class  = trim((string)($get['class'] ?? ''));
     $forik  = trim((string)($get['forik'] ?? ''));
     $photos = (string)($get['photos'] ?? '');       // '' | yes | no | docs
+    $sort   = (string)($get['sort'] ?? '');
+    // শুধু পরিচিত কী-ই বোঝা হয় — ইউজার-ইনপুট কখনো সরাসরি SQL-এ যায় না
+    if (!isset(teachers_sorts()[$sort])) {
+        $sort = '';
+    }
 
     $where  = ['1=1'];
     $params = [];
@@ -78,7 +83,81 @@ function teachers_filter(array $get): array
         'class'  => $class,
         'forik'  => $forik,
         'photos' => $photos,
+        'sort'   => $sort,
     ];
+}
+
+/**
+ * সাজানোরের অপশন — কী => [লেবেল, ORDER-BY টুকরো, গ্রুপ-ভুক্ত-অংশ]।
+ *
+ * অর্ডার-বাই টুকরোগুলো এখানেই কঠোরভাবে লেখা, তাই ইউজার-ইনপুট কখনো
+ * কলাম-নাম হিসেবে প্রবেশ করতে পারে না (SQL-injection-এর পথই বন্ধ)।
+ */
+function teachers_sorts(): array
+{
+    return [
+        ''          => ['ক্লাস → ফরিক (ডিফল্ট)', 't.class_name, (t.forik IS NULL OR t.forik = \'\'), CAST(NULLIF(t.forik,\'\') AS UNSIGNED), t.forik, COALESCE(NULLIF(t.name_bn,\'\'), t.name_en)'],
+        'name'      => ['নাম',            'COALESCE(NULLIF(t.name_bn,\'\'), t.name_en)'],
+        'forik'     => ['ফরিক',           '(t.forik IS NULL OR t.forik = \'\'), CAST(NULLIF(t.forik,\'\') AS UNSIGNED), t.forik'],
+        'nophoto'   => ['ছবি নেই আগে',   '(t.photo_path IS NULL OR t.photo_path = \'\') DESC, t.class_name, t.forik'],
+        'nodoc'     => ['ডকুমেন্ট নেই আগে', 'NOT EXISTS (SELECT 1 FROM teacher_docs d WHERE d.class_name = t.class_name AND d.forik = t.forik AND d.storage_path IS NOT NULL AND d.storage_path != \'\') DESC, t.class_name, t.forik'],
+        'nomobile'  => ['মোবাইল নেই আগে', '(t.mobile IS NULL OR t.mobile = \'\') DESC, t.class_name, t.forik'],
+    ];
+}
+
+/**
+ * ক্লাসভিত্তিক অগ্রগতি (মোট / ছবি আছে / ডকুমেন্ট আছে)।
+ *
+ * "কে বাকি" কাজের তালিকা বানাতে ব্যবহার হয়, তাই সাজানোর দেওয়া হয়েছে
+ * সবচেয়ে বেশি ছবি-বাকি ক্লাসগুলোকে আগে (সবচেয়ে কাজযোগ্য কাজ আগে দেখানো)।
+ */
+function teachers_class_progress(): array
+{
+    $res = db()->query(
+        "SELECT t.class_name AS c,
+                COUNT(*) AS total,
+                SUM(t.photo_path IS NOT NULL AND t.photo_path <> '') AS photo,
+                SUM(EXISTS (SELECT 1 FROM teacher_docs d
+                             WHERE d.class_name = t.class_name
+                               AND d.forik = t.forik
+                               AND d.storage_path IS NOT NULL
+                               AND d.storage_path <> '')) AS docs
+           FROM teachers t
+          GROUP BY t.class_name
+          ORDER BY SUM(t.photo_path IS NULL OR t.photo_path = '') / COUNT(*) DESC,
+                   t.class_name");
+    $out = [];
+    while ($r = $res->fetch_assoc()) {
+        $r['total'] = (int)$r['total'];
+        $r['photo'] = (int)$r['photo'];
+        $r['docs']  = (int)$r['docs'];
+        $out[] = $r;
+    }
+    return $out;
+}
+
+/** সাজানোর-অপশন তালিকা (ড্রপডাউনের জন্য)। */
+function teachers_sort_options(): array
+{
+    return teachers_sorts();
+}
+
+/**
+ * ORDER BY ঠিক করে দেয়।
+ *
+ * গ্রুপ ভিউ খোলা থাকলে ক্লাস → ফরিকের উপরে নির্বাচিত সাজানোর যোগ হয়
+ * (গ্রুপ-হেডার একসাথেই বসে থাকে); সাধারণ ভিউতে শুধু নির্বাচিতটিই চলে।
+ */
+function teachers_order_by(string $sort, bool $group): string
+{
+    $all = teachers_sorts();
+    $chosen = $all[$sort][1] ?? $all[''][1];
+    if ($group && $sort !== '') {
+        $prefix = "t.class_name, (t.forik IS NULL OR t.forik = ''), "
+                . "CAST(NULLIF(t.forik,'') AS UNSIGNED), t.forik";
+        return $prefix . ', ' . $chosen;
+    }
+    return $chosen;
 }
 
 /** ফিল্টার মেনে শিক্ষক-সংখ্যা। */
@@ -96,16 +175,14 @@ function teachers_count(string $where, array $params, string $types): int
  * মিলে যায়, তাই তালিকা পড়তে সহজ।
  */
 function teachers_fetch(string $where, array $params, string $types,
-                        ?int $limit = null, int $offset = 0): array
+                        ?int $limit = null, int $offset = 0,
+                        string $sort = '', bool $group = true): array
 {
     $sql = "SELECT t.*, u.full_name AS photo_by_name
             FROM teachers t
             LEFT JOIN users u ON u.id = t.photo_by
             WHERE $where
-            ORDER BY t.class_name,
-                     (t.forik IS NULL OR t.forik = ''),
-                     CAST(NULLIF(t.forik,'') AS UNSIGNED), t.forik,
-                     COALESCE(NULLIF(t.name_bn,''), t.name_en)";
+            ORDER BY " . teachers_order_by($sort, $group);
     $types2 = $types;
     $params2 = $params;
     if ($limit !== null) {

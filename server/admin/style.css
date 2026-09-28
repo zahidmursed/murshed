@@ -60,6 +60,39 @@ button.tiny { padding: 3px 9px; font-size: 13px; }
 .doc h3 { margin: 0 0 8px; font-size: 15px; }
 form.filters select[name="dist"], form.filters select[name="ps"] { max-width: 220px; }
 
+/* শিক্ষক-তালিকা: "কে বাকি" ক্লিকযোগ্য সারাংশ */
+.statbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: stretch;
+  margin: 10px 0 4px; }
+.statbar .stat { display: flex; flex-direction: column; align-items: center;
+  justify-content: center; min-width: 92px; padding: 8px 12px;
+  background: var(--card); border: 1px solid var(--line); border-radius: 12px;
+  text-decoration: none; color: inherit; cursor: pointer;
+  transition: transform .14s ease, box-shadow .14s ease, border-color .14s ease; }
+.statbar .stat:hover { transform: translateY(-2px); border-color: var(--teal-2);
+  box-shadow: 0 6px 16px rgba(16,32,31,.10); }
+.statbar .stat:focus-visible { outline: 2px solid var(--teal-2); outline-offset: 2px; }
+.statbar .stat-n { font-size: 20px; font-weight: 700; line-height: 1.15; }
+.statbar .stat-l { font-size: 12px; color: var(--mut); margin-top: 2px; }
+.statbar .stat-note { align-self: center; max-width: 320px; font-size: 12px; }
+
+/* ক্লাসভিত্তিক অগ্রগতি */
+.tprog { margin: 10px 0; background: var(--card); border: 1px solid var(--line);
+  border-radius: 12px; padding: 8px 12px; }
+.tprog > summary { cursor: pointer; font-size: 14px; color: #33463f; }
+.tprog-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  gap: 6px; margin-top: 10px; }
+.tprog-item { display: grid; grid-template-columns: 1fr; gap: 2px; padding: 7px 9px;
+  border: 1px solid var(--line); border-radius: 10px; text-decoration: none;
+  color: inherit; background: #fbfdfc; }
+.tprog-item:hover { border-color: var(--teal-2); background: #f3f8f7; }
+.tprog-item.on { border-color: var(--teal-2); background: #eaf4f2; }
+.tprog-n { font-size: 13px; font-weight: 600; }
+.tprog-bars { display: block; height: 7px; border-radius: 6px; background: #e8efed;
+  overflow: hidden; margin-top: 3px; }
+.tprog-bars .tbar { display: block; height: 100%; background: linear-gradient(90deg, #26a69a, #4db6ac); }
+.tprog-bars .tbar.alt { background: linear-gradient(90deg, #7e57c2, #9575cd); }
+.tprog-c { font-size: 11px; }
+
 .doc img { max-width: 100%; border-radius: 8px; border: 1px solid var(--line); background: #fff; }
 .doc .meta { color: var(--mut); font-size: 13px; }
 dl.kv { display: grid; grid-template-columns: 150px 1fr; gap: 4px 10px; margin: 0 0 14px; }

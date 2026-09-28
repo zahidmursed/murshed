@@ -26,7 +26,8 @@ $page   = max(1, (int)($_GET['page'] ?? 1));
 $group  = ((string)($_GET['group'] ?? '1')) !== '0'; // ডিফল্ট: গ্রুপ করা
 
 $total   = teachers_count($where, $f['params'], $f['types']);
-$rows    = teachers_fetch($where, $f['params'], $f['types'], $per, ($page - 1) * $per);
+$rows    = teachers_fetch($where, $f['params'], $f['types'], $per, ($page - 1) * $per,
+                         $f['sort'], $group);
 $docRows = teachers_docs_map();
 $docLabels = teacher_doc_labels();
 $flat = !$group;   // সাধারণ ভিউ-তে ক্লাস/ফরিক কলাম থাকবে
@@ -39,6 +40,20 @@ $foriks = db()->query("SELECT DISTINCT forik FROM teachers
                        WHERE forik IS NOT NULL AND forik <> ''
                        ORDER BY CAST(forik AS UNSIGNED), forik")
     ->fetch_all(MYSQLI_ASSOC);
+
+// ক্লাসভিত্তিক অগ্রগতি ("কে বাকি" প্যানেলের জন্য)
+$progress = teachers_class_progress();
+
+/** বর্তমান ফিল্টার ধরে রেখে নতুন ফিল্টার যোগ করে লিংক বানায় (সংখ্যায় ক্লিক)। */
+$sumLink = function (array $over) use ($f, $group): string {
+    $q = array_merge([
+        'q' => $f['q'], 'class' => $f['class'], 'forik' => $f['forik'],
+        'photos' => $f['photos'], 'sort' => $f['sort'],
+        'group' => $group ? '' : '0',
+    ], $over);
+    $q = array_filter($q, fn($v) => $v !== '' && $v !== null);
+    return 'teachers.php' . ($q ? '?' . http_build_query($q) : '');
+};
 
 // সামগ্রিক হিসাব (ফিল্টার-নিরপেক্ষ — উপরের সারাংশের জন্য)
 $sum = db()->query("SELECT COUNT(*) AS total,
@@ -55,7 +70,8 @@ $withDocs = (int)(db()->query("SELECT COUNT(*) AS c FROM teachers t
 $keepQs = function (array $extra = []) use ($f): string {
     $q = array_merge([
         'q' => $f['q'], 'class' => $f['class'], 'forik' => $f['forik'],
-        'photos' => $f['photos'],
+        'photos' => $f['photos'], 'sort' => $f['sort'],
+        'group' => $group ? '' : '0',
     ], $extra);
     $q = array_filter($q, fn($v) => $v !== '' && $v !== null);
     return $q ? '?' . http_build_query($q) : '';
@@ -65,27 +81,32 @@ layout_header('শিক্ষক তালিকা', $user);
 ?>
 <form method="get" class="filters">
   <input type="text" name="q" value="<?= h($f['q']) ?>" placeholder="নাম/ক্লাস/বিভাগ/পদবি/UID/মোবাইল">
-  <select name="class">
+  <select name="class" onchange="this.form.submit()">
     <option value="">সব ক্লাস</option>
     <?php foreach ($classes as $c): $cn = (string)$c['class_name']; ?>
       <option value="<?= h($cn) ?>"<?= $cn === $f['class'] ? ' selected' : '' ?>><?= h($cn) ?></option>
     <?php endforeach; ?>
   </select>
-  <select name="forik">
+  <select name="forik" onchange="this.form.submit()">
     <option value="">সব ফরিক</option>
     <option value="none"<?= $f['forik'] === 'none' ? ' selected' : '' ?>>পুরো ক্লাস</option>
     <?php foreach ($foriks as $fr): $fn = (string)$fr['forik']; ?>
       <option value="<?= h($fn) ?>"<?= $fn === $f['forik'] ? ' selected' : '' ?>>ফরিক <?= h($fn) ?></option>
     <?php endforeach; ?>
   </select>
-  <select name="photos">
+  <select name="photos" onchange="this.form.submit()">
     <option value=""<?= $f['photos'] === '' ? ' selected' : '' ?>>সব</option>
     <option value="yes"<?= $f['photos'] === 'yes' ? ' selected' : '' ?>>ছবি আছে</option>
     <option value="no"<?= $f['photos'] === 'no' ? ' selected' : '' ?>>ছবি নেই</option>
     <option value="docs"<?= $f['photos'] === 'docs' ? ' selected' : '' ?>>ডকুমেন্ট আছে</option>
     <option value="nodocs"<?= $f['photos'] === 'nodocs' ? ' selected' : '' ?>>ডকুমেন্ট নেই</option>
   </select>
-  <select name="group">
+  <select name="sort" onchange="this.form.submit()" title="সাজানোর">
+    <?php foreach (teachers_sort_options() as $k => [$lbl, $_o]): ?>
+      <option value="<?= h($k) ?>"<?= $f['sort'] === $k ? ' selected' : '' ?>><?= h($lbl) ?></option>
+    <?php endforeach; ?>
+  </select>
+  <select name="group" onchange="this.form.submit()">
     <option value="1"<?= $group ? ' selected' : '' ?>>ক্লাস/ফরিক অনুযায়ী গ্রুপ</option>
     <option value="0"<?= !$group ? ' selected' : '' ?>>সাধারণ তালিকা</option>
   </select>
@@ -101,13 +122,63 @@ layout_header('শিক্ষক তালিকা', $user);
   </span>
 </div>
 
-<p class="muted">
-  মোট <b><?= (int)($sum['total'] ?? 0) ?></b> জন ·
-  <b><?= (int)($sum['classes'] ?? 0) ?></b> ক্লাস ·
-  ছবি আছে <b><?= (int)($sum['with_photo'] ?? 0) ?></b> জন ·
-  ডকুমেন্ট আছে <b><?= $withDocs ?></b> জন
-  (তালিকা অ্যাপের শিক্ষক-তালিকা থেকে সিঙ্কে আসে)
-</p>
+<?php
+// ---- "কে বাকি" সারাংশ: প্রতিটি সংখ্যা ক্লিকযোগ্য ফিল্টার ----
+$sumTotal = (int)($sum['total'] ?? 0);
+$sumPhoto = (int)($sum['with_photo'] ?? 0);
+$noPhoto  = max(0, $sumTotal - $sumPhoto);
+$noDocs   = max(0, $sumTotal - $withDocs);
+$noMobile = (int)(db()->query("SELECT COUNT(*) AS c FROM teachers
+    WHERE mobile IS NULL OR mobile = ''")->fetch_assoc()['c'] ?? 0);
+?>
+<div class="statbar">
+  <a class="stat" href="<?= h($sumLink(['photos' => ''])) ?>">
+    <span class="stat-n"><?= $sumTotal ?></span><span class="stat-l">মোট শিক্ষক</span>
+  </a>
+  <a class="stat" href="<?= h($sumLink(['photos' => 'no', 'sort' => 'nophoto'])) ?>">
+    <span class="stat-n"><?= $noPhoto ?></span><span class="stat-l">ছবি নেই</span>
+  </a>
+  <a class="stat" href="<?= h($sumLink(['photos' => 'yes'])) ?>">
+    <span class="stat-n"><?= $sumPhoto ?></span><span class="stat-l">ছবি আছে</span>
+  </a>
+  <a class="stat" href="<?= h($sumLink(['photos' => 'nodocs', 'sort' => 'nodoc'])) ?>">
+    <span class="stat-n"><?= $noDocs ?></span><span class="stat-l">ডকুমেন্ট নেই</span>
+  </a>
+  <a class="stat" href="<?= h($sumLink(['sort' => 'nomobile'])) ?>">
+    <span class="stat-n"><?= $noMobile ?></span><span class="stat-l">মোবাইল নেই</span>
+  </a>
+  <span class="stat-note muted">
+    তালিকা অ্যাপের শিক্ষক-তালিকা থেকে সিঙ্কে আসে — সংখ্যায় ক্লিক করলে
+    ঐ অবস্থার তালিকা খুলবে।
+  </span>
+</div>
+
+<?php if ($progress): ?>
+<details class="tprog" <?= $f['class'] !== '' ? 'open' : '' ?>>
+  <summary>ক্লাসভিত্তিক অগ্রগতি — কোথায় কাজ বাকি (<?= count($progress) ?> ক্লাস)</summary>
+  <div class="tprog-grid">
+    <?php foreach ($progress as $p):
+        $pct  = $p['total'] ? (int)round($p['photo'] * 100 / $p['total']) : 0;
+        $pctd = $p['total'] ? (int)round($p['docs']  * 100 / $p['total']) : 0;
+    ?>
+      <a class="tprog-item<?= $f['class'] === $p['c'] ? ' on' : '' ?>"
+         href="<?= h($sumLink(['class' => $p['c'], 'photos' => '', 'forik' => ''])) ?>"
+         title="<?= h($p['c']) ?> — ছবি <?= $p['photo'] ?>/<?= $p['total'] ?>, ডকুমেন্ট <?= $p['docs'] ?>/<?= $p['total'] ?>">
+        <span class="tprog-n"><?= h($p['c']) ?></span>
+        <span class="tprog-bars">
+          <span class="tbar" style="width:<?= $pct ?>%"></span>
+        </span>
+        <span class="tprog-c muted">ছবি <?= $p['photo'] ?>/<?= $p['total'] ?></span>
+        <span class="tprog-bars">
+          <span class="tbar alt" style="width:<?= $pctd ?>%"></span>
+        </span>
+        <span class="tprog-c muted">ডক <?= $p['docs'] ?>/<?= $p['total'] ?></span>
+      </a>
+    <?php endforeach; ?>
+  </div>
+  <p class="muted" style="font-size:12px;">সবচেয়ে বেশি ছবি-বাকি ক্লাস আগে। ক্লাসে ক্লিক করলে ঐ ক্লাসের তালিকা খুলবে।</p>
+</details>
+<?php endif; ?>
 
 <?php if (!$rows): ?>
   <p class="muted">
