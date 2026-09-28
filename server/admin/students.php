@@ -37,15 +37,18 @@ if ($q !== '' && mb_strlen($q) <= 64) {
     $types .= str_repeat('s', 10);
     array_push($params, $like, $like, $like, $like, $like, $like, $like, $like, $like, $like);
 }
-// --- পিতার নাম — সাধারণ সার্চের আলাদা ঘর ---
-// সাধারণ `q`-তে পিতার নাম খুঁজে যায়, কিন্তু এখানে শুধু পিতার নামে খোঁজা যায়
-// (বাংলা + ইংরেজি + আরবি তিনটিই মিলিয়ে)। এটি `missing=father`-এর ফিল্টার-box
-// থেকে আলাদা প্যারামিটার, তাই দুটির নাম সংঘর্ষ করে না।
+// --- পিতা/মাতার নাম — সাধারণ সার্চের আলাদা ঘর ---
+// সাধারণ `q`-তে দুজনের নামই খোঁজা যায়, কিন্তু এখানে ঘরটি শুধু পরিবারের
+// নামের জন্য — পিতা ও মাতা, দুজনের বাংলা + ইংরেজি + আরবি মিলিয়ে (৬টি কলাম)।
+// প্যারামিটারের নাম `father` রাখা হয়েছে পুরোনো লিংক/বুকমার্ক নষ্ট না হওয়ার জন্য।
+// এটি `missing=father`-এর ফিল্টার-box থেকে আলাদা প্যারামিটার, তাই দুটির
+// নাম সংঘর্ষ করে না।
 if ($father !== '' && mb_strlen($father) <= 64) {
-    $where[] = '(father_name LIKE ? OR father_name_en LIKE ? OR father_name_ar LIKE ?)';
+    $where[] = '(father_name LIKE ? OR father_name_en LIKE ? OR father_name_ar LIKE ?'
+             . ' OR mother_name LIKE ? OR mother_name_en LIKE ? OR mother_name_ar LIKE ?)';
     $like = '%' . str_replace(['%', '_'], ['\%', '\_'], $father) . '%';
-    $types .= 'sss';
-    array_push($params, $like, $like, $like);
+    $types .= 'ssssss';
+    array_push($params, $like, $like, $like, $like, $like, $like);
 }
 // --- জেলা + থানা ---
 // মানগুলো নিচে তৈরি করা ড্রপডাউন থেকেই আসে, তাই হুবহু সমানতায় মিলিয়ে
@@ -222,8 +225,8 @@ layout_header('ছাত্র-তালিকা', $user);
     <option value="edited"<?= $docStat === 'edited' ? ' selected' : '' ?>>সম্পাদিত</option>
   </select>
   <input type="text" name="father" value="<?= h($father) ?>"
-         placeholder="👨 পিতার নাম" style="min-width:170px"
-         title="শুধু পিতার নামে খুঁজুন (বাংলা / English / Arabic)">
+         placeholder="👨 পিতা/মাতার নাম" style="min-width:170px"
+         title="শুধু পিতা বা মাতার নামে খুঁজুন (বাংলা / English / Arabic)">
   <select name="dist" onchange="this.form.submit()" title="জেলা">
     <option value="">সব জেলা</option>
     <?php foreach ($distCounts as $dn => $dc): ?>
@@ -267,7 +270,7 @@ layout_header('ছাত্র-তালিকা', $user);
   <a class="btn ghost" href="report.php?<?= $exportQuery ?>" title="বর্তমান তালিকার ফিল্টার অনুযায়ী Excel/CSV এক্সপোর্ট">📥 Excel/CSV এক্সপোর্ট</a>
   <span class="muted" style="margin-left:auto">
     <?php if ($father !== ''): ?>
-      পিতা <b><?= h($father) ?></b> ·
+      পিতা/মাতা <b><?= h($father) ?></b> ·
     <?php endif; ?>
     <?php if ($dist !== '' || $thana !== ''): ?>
       ঠিকানা <b><?= h(trim($dist . ' / ' . $thana, ' /')) ?></b> ·

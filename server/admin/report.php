@@ -35,12 +35,13 @@ if ($search !== '' && mb_strlen($search) <= 64) {
     $types .= str_repeat('s', 7);
     array_push($params, $like, $like, $like, $like, $like, $like, $like);
 }
-// students.php-এর হিসাব হুবহু অনুসরণ করে পিতার নাম ও ঠিকানার ফিল্টার
+// students.php-এর হিসাব হুবহু অনুসরণ করে পিতা/মাতার নাম ও ঠিকানার ফিল্টার
 if ($fatherR !== '' && mb_strlen($fatherR) <= 64) {
     $like = '%' . str_replace(['%', '_'], ['\%', '\_'], $fatherR) . '%';
-    $where[] = '(s.father_name LIKE ? OR s.father_name_en LIKE ? OR s.father_name_ar LIKE ?)';
-    $types .= 'sss';
-    array_push($params, $like, $like, $like);
+    $where[] = '(s.father_name LIKE ? OR s.father_name_en LIKE ? OR s.father_name_ar LIKE ?'
+             . ' OR s.mother_name LIKE ? OR s.mother_name_en LIKE ? OR s.mother_name_ar LIKE ?)';
+    $types .= 'ssssss';
+    array_push($params, $like, $like, $like, $like, $like, $like);
 }
 if ($distR !== '') {
     $where[] = 's.address_dist = ?';
