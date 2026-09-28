@@ -58,7 +58,7 @@ void main() {
         };
 
     test('pull-এ আসা sha256/size cloud_docs-এ জমা হয়', () async {
-      await DatabaseHelper.instance.importJsonIfEmpty();
+      await DatabaseHelper.instance.importJsonIfEmpty(force: true);
       final sha = 'a' * 64;
       await DatabaseHelper.instance
           .applyServerDocuments([serverDoc('281', DocType.BIRTH, sha: sha)]);
@@ -77,7 +77,7 @@ void main() {
     });
 
     test('আমদানি: documents-এ বসে, cloud_docs সাফ, ব্যাজ ঠিক থাকে', () async {
-      await DatabaseHelper.instance.importJsonIfEmpty();
+      await DatabaseHelper.instance.importJsonIfEmpty(force: true);
       await DatabaseHelper.instance
           .applyServerDocuments([serverDoc('281', DocType.PHOTO)]);
       const path = 'D:/fake/v2/tahfij/Forik_1/281/PHOTO/281.jpg';
@@ -121,7 +121,7 @@ void main() {
     });
 
     test('ফোনে আগে থেকেই থাকা ডক আমদানি-তালিকায় ঢোকে না', () async {
-      await DatabaseHelper.instance.importJsonIfEmpty();
+      await DatabaseHelper.instance.importJsonIfEmpty(force: true);
       await DatabaseHelper.instance
           .applyServerDocuments([serverDoc('281', DocType.BIRTH)]);
       // লোকালভাবে ছবিটা বসিয়ে দিই (যেন রেজিস্ট্রির প্রশ্নটাই যাচাই হয়)
@@ -137,7 +137,7 @@ void main() {
     });
 
     test('দাখিলা-ছাঁকা সব ক্লাউড-ডক (UI-ব্যাজ) শুধু সেই ছাত্রের', () async {
-      await DatabaseHelper.instance.importJsonIfEmpty();
+      await DatabaseHelper.instance.importJsonIfEmpty(force: true);
       await DatabaseHelper.instance.applyServerDocuments([
         serverDoc('281', DocType.BIRTH),
         serverDoc('282', DocType.PHOTO),
@@ -155,7 +155,7 @@ void main() {
 
     test('সার্ভারে আর নেই (404) — পুরনো রেজিস্ট্রি deleteCloudDoc মুছে',
         () async {
-      await DatabaseHelper.instance.importJsonIfEmpty();
+      await DatabaseHelper.instance.importJsonIfEmpty(force: true);
       await DatabaseHelper.instance
           .applyServerDocuments([serverDoc('281', DocType.FORM, ext: 'pdf')]);
       expect((await DatabaseHelper.instance.importableCloudDocs()).length, 1);

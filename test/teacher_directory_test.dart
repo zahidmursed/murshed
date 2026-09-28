@@ -1,3 +1,4 @@
+import 'package:dakhila_camera/models/teacher.dart';
 import 'package:dakhila_camera/services/teacher_directory.dart';
 import 'package:excel/excel.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -49,6 +50,42 @@ List<int> _teacherXlsx() {
   return excel.encode()!;
 }
 
+/// ইন-মেমোরি স্টাফ-শিট — `Teacher_info.xlsx`-এর মতো হেডার (CLASS_NAME নেই)।
+List<int> _infoXlsx() {
+  final excel = Excel.createExcel();
+  final sheet = excel['Sheet1'];
+  sheet.appendRow([
+    TextCellValue('DEPT_NAME_B'),
+    TextCellValue('EMP_SL'),
+    TextCellValue('UID_NO'),
+    TextCellValue('DESIG_NAME_B'),
+    TextCellValue('EMP_NAME'),
+    TextCellValue('EMP_NAME_B'),
+    TextCellValue('MOBILE_NO'),
+  ]);
+  // ঢাকা ১: ইতোমধ্যে থাকা শিক্ষকের সাথে মোবাইল মিলবে (নতুন রো নয়)
+  sheet.appendRow([
+    TextCellValue('কিতাব বিভাগ'),
+    const IntCellValue(1),
+    const IntCellValue(3),
+    TextCellValue('মুহাদ্দিস'),
+    TextCellValue('C'),
+    TextCellValue('মাওঃ ক'),
+    TextCellValue('01913 379742'),
+  ]);
+  // ঢাকা ২: ক্লাস-তালিকায় নেই — নতুন বিভাগ-রো (class=বিভাগ, forik=UID)
+  sheet.appendRow([
+    TextCellValue('বাংলা বিভাগ'),
+    const IntCellValue(2),
+    const IntCellValue(42),
+    TextCellValue('শিক্ষক'),
+    TextCellValue('Sekandar Shah'),
+    TextCellValue('শাহ সেকান্দার'),
+    TextCellValue('01700 000042'),
+  ]);
+  return excel.encode()!;
+}
+
 void main() {
   test('parses rows, skips empty default sheet, normalizes mobile', () {
     final teachers = TeacherDirectory.parseFromBytes(_teacherXlsx());
@@ -96,5 +133,80 @@ void main() {
     final teachers = TeacherDirectory.parseFromBytes(_teacherXlsx());
     final t = TeacherDirectory.find(teachers, 'বোর্ড- জানুয়ারী', '');
     expect(t!.nameBn, 'মাওঃ ঘ');
+  });
+
+  // ----------------------------------------- প্রাতিষ্ঠানিক স্টাফ শিট (v18) ---
+
+  test('parseInfoFromBytes: বিভাগ=class, UID=forik, পদবি পড়া হয়', () {
+    final staff = TeacherDirectory.parseInfoFromBytes(_infoXlsx());
+    expect(staff.length, 2);
+    expect(staff[0].uid, 3);
+    expect(staff[0].department, 'কিতাব বিভাগ');
+    expect(staff[0].className, 'কিতাব বিভাগ'); // class_name ঘরে বিভাগ
+    expect(staff[0].forik, '3'); // forik ঘরে UID
+    expect(staff[0].designation, 'মুহাদ্দিস');
+    expect(staff[0].mobile, '01913379742');
+    expect(staff[1].className, 'বাংলা বিভাগ');
+    expect(staff[1].forik, '42');
+    expect(staff[1].nameBn, 'শাহ সেকান্দার');
+  });
+
+  test('parseInfoFromBytes: ক্লাস-শিট (CLASS_NAME আছে) এড়িয়ে যায়', () {
+    // Negran ফরম্যাটের শিট স্টাফ-পার্সারে ফাঁকা আসবে (ভুল ব্যাখ্যা নয়)
+    expect(TeacherDirectory.parseInfoFromBytes(_teacherXlsx()), isEmpty);
+  });
+
+  test('parseFromBytes: স্টাফ-শিট (CLASS_NAME নেই) ফাঁকা — বদল হয় না', () {
+    expect(TeacherDirectory.parseFromBytes(_infoXlsx()), isEmpty);
+  });
+
+  test('mergeStaff: মোবাইল মিললে হালনাগাদ, না মিললে নতুন বিভাগ-রো', () {
+    final teachers = TeacherDirectory.parseFromBytes(_teacherXlsx());
+    final staff = TeacherDirectory.parseInfoFromBytes(_infoXlsx());
+    final merged = TeacherDirectory.mergeStaff(teachers, staff);
+
+    // ৪ ক্লাস-রো + ১ নতুন স্টাফ-রো (মোবাইল-মিলে যাওয়াটি নতুন রো নয়)
+    expect(merged.length, teachers.length + 1);
+    final ifta = TeacherDirectory.find(merged, 'ইফতা', '');
+    expect(ifta!.uid, 3, reason: 'মোবাইল-মিলে যাওয়া শিক্ষকের UID বসেনি');
+    expect(ifta.department, 'কিতাব বিভাগ');
+    expect(ifta.designation, 'মুহাদ্দিস');
+    expect(ifta.nameBn, 'মাওঃ ক', reason: 'ক্লাস-তালিকার নামই থাকবে');
+
+    final staffRow = merged.firstWhere((t) => t.uid == 42);
+    expect(staffRow.className, 'বাংলা বিভাগ');
+    expect(staffRow.forik, '42');
+    expect(staffRow.designation, 'শিক্ষক');
+  });
+
+  test('mergeStaff: একই নামের একাধিক শিক্ষক থাকলে নাম-মিল এড়িয়ে যায়', () {
+    const dup = TeacherInfo(
+      className: 'ইফতা',
+      forik: '',
+      nameBn: 'মাওঃ ক',
+      nameEn: 'C',
+      mobile: '',
+    );
+    final teachers = [
+      dup,
+      const TeacherInfo(
+        className: 'মিশকাত',
+        forik: '',
+        nameBn: 'মাওঃ ক',
+        nameEn: 'C',
+        mobile: '',
+      ),
+    ];
+    // মোবাইল নেই → নাম দিয়ে মিলতে চাইত, কিন্তু নামটি দুই জায়গায় → নতুন রো
+    final staff = TeacherDirectory.parseInfoFromBytes(_infoXlsx());
+    final merged = TeacherDirectory.mergeStaff(teachers, staff);
+    expect(merged.where((t) => t.className == 'ইফতা').single.uid, isNull);
+    expect(merged.where((t) => t.className == 'মিশকাত').single.uid, isNull);
+    expect(merged.where((t) => t.uid == 3).length, 1); // নতুন স্টাফ-রো
+  });
+
+  test('mergeStaff: স্টাফ-তালিকা খালি হলে অপরিবর্তিত ফেরে', () {
+    final teachers = TeacherDirectory.parseFromBytes(_teacherXlsx());
+    expect(TeacherDirectory.mergeStaff(teachers, const []), hasLength(4));
   });
 }

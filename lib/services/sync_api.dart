@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart';
+import 'package:flutter/services.dart';
 
 import '../models/sync_models.dart';
 import '../models/teacher_document.dart';
@@ -148,9 +149,14 @@ class SyncApi {
     );
   }
 
-  Future<LoginResult> login(String email, String password) async {
-    final m = await _json('POST', 'login.php',
-        body: {'email': email, 'password': password});
+  Future<LoginResult> login(String email, String password,
+      {String deviceId = ''}) async {
+    final m = await _json('POST', 'login.php', body: {
+      'email': email,
+      'password': password,
+      if (deviceId.isNotEmpty) 'device_id': deviceId,
+      'device': await DeviceInfo.read(),
+    });
     return parseLogin(m);
   }
 
@@ -342,12 +348,14 @@ class SyncApi {
     );
   }
 
-  /// শিক্ষক-তালিকা (নাম/মোবাইল, **ছবি ছাড়াই**) সার্ভারে পাঠায় →
-  /// `{saved, skipped}`। admin-প্যানেলে নাম দেখানোর জন্য দরকার — নইলে
-  /// ছবি-নেই শিক্ষক কখনো সার্ভারে ঢুকত না। একটি JSON রিকোয়েস্টেই পুরো
+  /// শিক্ষক-তালিকা (নাম/মোবাইল + প্রাতিষ্ঠানিক UID/বিভাগ/পদবি, **ছবি ছাড়াই**)
+  /// সার্ভারে পাঠায় → `{saved, skipped}`। admin-প্যানেলে নাম দেখানোর জন্য দরকার —
+  /// নইলে ছবি-নেই শিক্ষক কখনো সার্ভারে ঢুকত না। একটি JSON রিকোয়েস্টেই পুরো
   /// তালিকা যায় (সার্ভারে ৫০০ সারি পর্যন্ত গ্রহণযোগ্য)।
+  ///
+  /// মান `dynamic` — `uid` সংখ্যা, বাকিগুলো স্ট্রিং (সার্ভার নিজেই যাচাই করে)।
   Future<PushTeachersResult> pushTeachers(
-    List<Map<String, String>> teachers, {
+    List<Map<String, dynamic>> teachers, {
     int timeoutMs = 30000,
   }) async {
     if (teachers.isEmpty) {
@@ -656,5 +664,63 @@ class SyncApi {
       }
     }
     return dest;
+  }
+}
+
+/// ফোনের মডেল-ও সিস্টেম-তথ্য (অ্যাডমিনের "সিঙ্ক লগ" পেজের জন্য)।
+class DeviceInfo {
+  const DeviceInfo(this.manufacturer, this.model, this.android, this.sdk,
+      this.app, this.abi);
+
+  final String manufacturer;
+  final String model;
+  final String android;
+  final int sdk;
+  final String app;
+  final String abi;
+
+  /// সার্ভারে পাঠানোর JSON-যোগ্য মান।
+  Map<String, dynamic> toJson() => {
+        'manufacturer': manufacturer,
+        'model': model,
+        'android': android,
+        'sdk': sdk,
+        'app': app,
+        'abi': abi,
+      };
+
+  static const _channel = MethodChannel('madrasa/dakhila_camera');
+
+  /// ফোনের তথ্য পড়ে (Android-এ MethodChannel, অন্যায় খালি মান)।
+  ///
+  /// গুরুত্বপূর্ণ: এখানে ফোনের ইউনিক-আইডি নেই — শুধু যে তথ্য যেকোনো
+  /// ফোনেই সেটিংস-এ দেখা যায় (ম্যানুফ্যাকচারার, মডেল, Android সংস্করণ)।
+  /// চ্যানেল না থাকলেও লগইন ব্যর্থ হয় না, খালি মান যায়।
+  static Future<Map<String, dynamic>> read() async {
+    try {
+      if (Platform.isAndroid) {
+        final m = await _channel.invokeMapMethod<String, dynamic>('deviceInfo');
+        if (m != null) {
+          return {
+            'manufacturer': '${m['manufacturer'] ?? ''}'.trim(),
+            'model': '${m['model'] ?? ''}'.trim(),
+            'android': '${m['android'] ?? ''}'.trim(),
+            'sdk': int.tryParse('${m['sdk'] ?? ''}') ?? 0,
+            'app': '${m['app'] ?? ''}'.trim(),
+            'abi': '${m['abi'] ?? ''}'.trim(),
+          };
+        }
+      }
+    } catch (_) {
+      // চ্যানেল না থাকলে বা ব্যর্থ হলে — নীরবে খালি মানে যাও
+    }
+    return const <String, dynamic>{
+      'manufacturer': '',
+      'model': '',
+      'android': '',
+      'sdk': 0,
+      'app': '',
+      'abi': '',
+    };
   }
 }

@@ -1,5 +1,5 @@
 <?php
-/** POST {email, password, device_id?} → {ok, token, user{...}, expires_at} */
+/** POST {email, password, device_id?, device{...}?} → {ok, token, user{...}, expires_at} */
 require_once __DIR__ . '/config.php';
 
 if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') fail('METHOD', 'POST প্রয়োজন', 405);
@@ -8,6 +8,21 @@ $b = body();
 $email = trim((string)($b['email'] ?? ''));
 $pass  = (string)($b['password'] ?? '');
 $dev   = substr(trim((string)($b['device_id'] ?? '')), 0, 180);
+
+// ডিভাইস-তথ্য ঐচ্ছিক (অ্যাপ MethodChannel-এ পাঠায়) — মডেল-নাম ও সিস্টেম-তথ্য,
+// কোনো ব্যক্তিগত শনাক্তকারী আইডি (IMEI/ফোন-নম্বর) নেই। পুরোনো অ্যাপ ছাড়াও
+// লগইন কাজ করে, তাই মিসিং ফিল্ড থাকলেও কোনো সমস্যা হবে না।
+$dClean = function (string $key, int $max) use ($b): string {
+    $v = trim((string)($b['device'][$key] ?? ''));
+    $v = preg_replace('/[^\x20-\x7E]/', '', $v) ?? '';   // কন্ট্রোল-ক্যারেক্টার বাদ
+    return substr($v, 0, $max);
+};
+$dMfr   = $dClean('manufacturer', 90);
+$dModel = $dClean('model', 120);
+$dAnd   = $dClean('android', 24);
+$dSdk   = (int)($b['device']['sdk'] ?? 0);
+$dApp   = $dClean('app', 40);
+$dAbi   = $dClean('abi', 40);
 
 if ($email === '' || $pass === '') fail('ARGS', 'ইমেইল ও পাসওয়ার্ড দিন');
 
@@ -28,9 +43,12 @@ db()->query('DELETE FROM auth_tokens WHERE expires_at < NOW()');
 $token  = new_token();
 $days   = TOKEN_DAYS;
 $stmt = db()->prepare(
-    'INSERT INTO auth_tokens (token, user_id, device_id, expires_at)
-     VALUES (?, ?, ?, DATE_ADD(NOW(), INTERVAL ? DAY))');
-$stmt->bind_param('sssi', $token, $user['id'], $dev, $days);
+    'INSERT INTO auth_tokens (token, user_id, device_id, device_manufacturer,
+                              device_model, android_version, sdk_int, app_version,
+                              abi, last_seen_at, expires_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), DATE_ADD(NOW(), INTERVAL ? DAY))');
+$stmt->bind_param('ssssssissi', $token, $user['id'], $dev, $dMfr, $dModel,
+    $dAnd, $dSdk, $dApp, $dAbi, $days);
 $stmt->execute();
 
 unset($user['password_hash'], $user['password_plain']);

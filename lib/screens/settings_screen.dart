@@ -9,14 +9,17 @@ import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
 
 import '../models/document.dart';
-import '../db/database_helper.dart' show ReplaceReport;
+import '../db/database_helper.dart' show DatabaseHelper, ReplaceReport;
+import '../import/master_import_service.dart';
 import '../providers/student_provider.dart';
+import '../providers/teacher_provider.dart';
 import '../services/backup_service.dart';
 import '../services/storage_service.dart';
 import '../services/sync_service.dart';
 import '../utils/case_notes_guard.dart';
 import '../utils/image_processor.dart';
 import '../widgets/update_flow.dart';
+import 'import_report_screen.dart';
 import 'sync_screen.dart';
 import 'teacher_call_screen.dart';
 import 'teacher_manage_screen.dart';
@@ -121,6 +124,103 @@ class _SettingsScreenState extends State<SettingsScreen> {
       extensions: ['xlsx'],
       label: 'Excel ইমপোর্ট',
       run: provider.importFromExcelFile,
+    );
+  }
+
+  /// **মাস্টার ফাইল** (Institute · Classes · Students) — আগে খসড়া দেখে
+  /// ব্যবহারকারী "হ্যাঁ" বললেই বসানো হয় (dry-run → confirm → apply)।
+  Future<void> _importMasterFile() async {
+    final List<PlatformFile> files;
+    try {
+      files = await FilePicker.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: ['xlsx'],
+      );
+    } catch (e) {
+      debugPrint('Master pick error: $e');
+      return;
+    }
+    if (files.isEmpty) return;
+    final path = files.single.path;
+    if (path == null) return;
+    if (!mounted) return;
+
+    setState(() => _importing = true);
+    try {
+      final bytes = await File(path).readAsBytes();
+      // ১) খসড়া — কিছু লেখা হয় না
+      final result = await MasterImportService.dryRun(bytes);
+      if (!mounted) return;
+      if (!result.isOk) {
+        _snack(result.fatalMessage ?? 'ফাইল পড়া যায়নি');
+        return;
+      }
+      setState(() => _importing = false);
+      final ok = await Navigator.of(context).push<bool>(
+        MaterialPageRoute(
+          builder: (_) => ImportReportScreen(result: result, fileName: path),
+        ),
+      );
+      if (ok != true) return; // বাতিল — কিছু লেখা হয়নি
+      if (!mounted) return;
+      setState(() => _importing = true);
+
+      // ২) বসানো
+      final report = await MasterImportService.apply(result);
+      if (!mounted) return;
+      final studentProvider = context.read<StudentProvider>();
+      final teacherProvider = context.read<TeacherProvider>();
+      await studentProvider.load();
+      await teacherProvider.reload();
+      if (!mounted) return;
+      _snack(report.message);
+    } catch (e) {
+      debugPrint('Master import error: $e');
+      if (mounted) _snack('মাস্টার ইমপোর্ট ব্যর্থ — $e');
+    } finally {
+      if (mounted) setState(() => _importing = false);
+    }
+  }
+
+  /// শিক্ষক-তালিকা ফাইল (.xlsx) — ক্লাস + স্টাফ দুটোই মিলিয়ে বসে।
+  Future<void> _importTeacherFile() async {
+    final List<PlatformFile> files;
+    try {
+      files = await FilePicker.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: ['xlsx'],
+      );
+    } catch (e) {
+      debugPrint('Teacher pick error: $e');
+      return;
+    }
+    if (files.isEmpty) return;
+    final path = files.single.path;
+    if (path == null) return;
+    if (!mounted) return;
+
+    setState(() => _importing = true);
+    try {
+      final bytes = await File(path).readAsBytes();
+      final count =
+          await DatabaseHelper.instance.importTeachersFromBytes(bytes);
+      if (!mounted) return;
+      await context.read<TeacherProvider>().reload();
+      if (!mounted) return;
+      _snack('$count জন শিক্ষক ইমপোর্ট হয়েছে ✓');
+    } catch (e) {
+      debugPrint('Teacher import error: $e');
+      if (mounted) {
+        _snack('শিক্ষক-ফাইল পড়া যায়নি — CLASS_NAME বা UID_NO কলাম দরকার');
+      }
+    } finally {
+      if (mounted) setState(() => _importing = false);
+    }
+  }
+
+  void _snack(String msg) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(msg), duration: const Duration(seconds: 4)),
     );
   }
 
@@ -1024,6 +1124,27 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           'ফেরত দিন — শুধু ভরা সেল কার্যকর হবে; দাখিলা মিলিয়ে '
                           'আপডেট হয় (নাম×৩-লিপি, পিতা-মাতা, মোবাইল, নম্বর, জন্ম-তথ্য)।'),
                       onTap: _importing ? null : _importRoundTrip,
+                    ),
+                    const Divider(height: 1),
+                    ListTile(
+                      leading: const Icon(Icons.workspaces_outline,
+                          color: Colors.teal),
+                      title: const Text('মাস্টার ফাইল ইমপোর্ট (একাধিক শিট)'),
+                      subtitle: const Text(
+                          'মাদ্রাসার নিজের একটি xlsx — Institute · Classes · '
+                          'Students শিট থেকে নাম, ক্লাস-ক্রম ও ছাত্র-তালিকা '
+                          'আসে। আগে খসড়া দেখানো হয়, তারপর "হ্যাঁ" বললেই বসে।'),
+                      onTap: _importing ? null : _importMasterFile,
+                    ),
+                    const Divider(height: 1),
+                    ListTile(
+                      leading: const Icon(Icons.groups_outlined,
+                          color: Colors.teal),
+                      title: const Text('শিক্ষক-তালিকা ফাইল থেকে ইমপোর্ট'),
+                      subtitle: const Text(
+                          'আপনার মাদ্রাসার শিক্ষক-ফাইল (.xlsx) — ক্লাস-ভিত্তিক ও '
+                          'প্রাতিষ্ঠানিক স্টাফ দুটোই পড়া হয়; শিক্ষকের ছবি অক্ষত থাকে।'),
+                      onTap: _importing ? null : _importTeacherFile,
                     ),
                     const Divider(height: 1),
                     ListTile(

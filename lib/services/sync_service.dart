@@ -279,7 +279,10 @@ class SyncService extends ChangeNotifier {
     final api = SyncApi(baseUrl: base);
     // আগে ping — লগইনের ভুল কেন ব্যর্থ হলো তা স্পষ্ট হয়
     await api.ping();
-    final res = await api.login(email.trim(), password);
+    // device_id যোগ করা হয়েছে যাতে অ্যাডমিন-প্যানেলে কোন ফোন থেকে
+    // লগইন করেছে তা দেখা যায় (সার্ভার ডিভাইস-তথ্যও লগইনের সাথে যায়)।
+    final res = await api.login(email.trim(), password,
+        deviceId: _settings.deviceId);
     _settings.serverUrl = base;
     _settings.email = email.trim();
     _settings.token = res.token;
@@ -759,7 +762,7 @@ class SyncService extends ChangeNotifier {
       return 0;
     }
     if (list.isEmpty) return 0;
-    final payload = <Map<String, String>>[
+    final payload = <Map<String, dynamic>>[
       for (final t in list)
         {
           'class_name': t.className,
@@ -767,6 +770,10 @@ class SyncService extends ChangeNotifier {
           'name_bn': t.nameBn,
           'name_en': t.nameEn,
           'mobile': t.mobile,
+          // প্রাতিষ্ঠানিক তথ্য — admin-প্যানেলেও দেখা যায় (uid null হলে বাদ)
+          if (t.uid != null) 'uid': t.uid,
+          'department': t.department,
+          'designation': t.designation,
         },
     ];
     try {

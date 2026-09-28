@@ -69,6 +69,39 @@ if ($hasTDoc) {
 }
 
 // সার্ভারের সময় — উপরে নেওয়া `$now`-ই ফেরত যায় (delta-র জন্য)
+// সার্ভারের সময় — উপরে নেওয়া `$now`-ই ফেরত যায় (delta-র জন্য)
+
+// ---- সার্ভার-সাইড সিঙ্ক-সেশন রেকর্ড ----
+// এটি আগে কখনোই হত না (টেবিল ছিল, কেউ লেখত না) — ফলে অ্যাডমিনের "সিঙ্ক লগ"
+// পেজ সবসময় খালি থাকত। এখন প্রতিটি pull-এ একটি সারি যায়, তাই কে কখন
+// কত ডেটা নিয়েছে তা দেখা যায়। লেখা ব্যর্থ হলেও pull চলবে (সিঙ্ক ভাঙা উচিত নয়)।
+try {
+    $st = db()->prepare(
+        'INSERT INTO sync_log (user_id, device_id, device_manufacturer, device_model,
+                               android_version, sdk_int, app_version, abi, ip,
+                               students_rev, documents_rev, failures)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)');
+    // bind_param()-এ ভ্যারিয়েবল দিতে হয় (by-reference) — ক্যাস্ট-এক্সপ্রেশন
+    // দিলে PHP fatal দেয়, আর চারপাশের try/catch সেটি লুকিয়ে দেয়।
+    $sUid  = (string)($user['id'] ?? '');
+    $sDev  = (string)($user['tk_device_id'] ?? '');
+    $sMfr  = (string)($user['tk_device_manufacturer'] ?? '');
+    $sMod  = (string)($user['tk_device_model'] ?? '');
+    $sAnd  = (string)($user['tk_android_version'] ?? '');
+    $iSdk  = (int)($user['tk_sdk_int'] ?? 0);
+    $sApp  = (string)($user['tk_app_version'] ?? '');
+    $sAbi  = (string)($user['tk_abi'] ?? '');
+    $sIp   = substr((string)($_SERVER['REMOTE_ADDR'] ?? ''), 0, 45);
+    $iStu  = count($students);
+    $iDoc  = count($documents);
+    $st->bind_param('sssssisssii', $sUid, $sDev, $sMfr, $sMod, $sAnd,
+        $iSdk, $sApp, $sAbi, $sIp, $iStu, $iDoc);
+    $st->execute();
+    $st->close();
+} catch (Throwable $e) {
+    // নীরবে এড়ানো
+}
+
 json_out([
     'ok'        => true,
     'now'       => $now,

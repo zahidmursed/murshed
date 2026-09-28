@@ -454,11 +454,14 @@ void main() {
       final prov = TeacherProvider();
       await prov.ensureLoaded();
       await prov.upsert(const TeacherInfo(
+        uid: 132,
         className: 'ক্লাস-৩',
         forik: '1',
         nameBn: 'তালিকা শিক্ষক',
         nameEn: 'List Teacher',
         mobile: '01700000000',
+        department: 'কিতাব বিভাগ',
+        designation: 'মুহাদ্দিস',
       ));
 
       // নাম-তালিকা ডাউনলোডে ধরা
@@ -475,6 +478,51 @@ void main() {
       expect(me['name_bn'], 'তালিকা শিক্ষক');
       expect(me['forik'], '1');
       expect(me['mobile'], '01700000000');
+      // v18: প্রাতিষ্ঠানিক তথ্যও যায় (admin-প্যানেলে দেখানোর জন্য)
+      expect(me['uid'], 132);
+      expect(me['department'], 'কিতাব বিভাগ');
+      expect(me['designation'], 'মুহাদ্দিস');
+    });
+
+    test('provider.upsert নাম বদলালেও UID/বিভাগ/পদবি হারায় না', () async {
+      final prov = TeacherProvider();
+      await prov.ensureLoaded();
+      await prov.upsert(const TeacherInfo(
+        uid: 42,
+        className: 'ক্লাস-৪',
+        forik: '2',
+        nameBn: 'প্রথম নাম',
+        nameEn: '',
+        mobile: '01700000002',
+        department: 'বাংলা বিভাগ',
+        designation: 'শিক্ষক',
+      ));
+      // শুধু নাম বদলানো হয় (যেভাবে স্ক্রিনের ডায়ালগ কাজ করে)
+      await prov.upsert(const TeacherInfo(
+        uid: 42,
+        className: 'ক্লাস-৪',
+        forik: '2',
+        nameBn: 'বদলানো নাম',
+        nameEn: '',
+        mobile: '01700000002',
+        department: 'বাংলা বিভাগ',
+        designation: 'শিক্ষক',
+      ));
+      final t = prov.find('ক্লাস-৪', '2');
+      expect(t, isNotNull);
+      expect(t!.nameBn, 'বদলানো নাম');
+      expect(t.uid, 42);
+      expect(t.department, 'বাংলা বিভাগ');
+      expect(t.designation, 'শিক্ষক');
+
+      // DB-তেও ঠিক আছে
+      final db = await DatabaseHelper.instance.database;
+      final row = (await db.query('teachers',
+          where: 'class_name = ? AND forik = ?', whereArgs: ['ক্লাস-৪', '2']))
+          .single;
+      expect(row['uid'], 42);
+      expect(row['department'], 'বাংলা বিভাগ');
+      expect(row['designation'], 'শিক্ষক');
     });
 
     test('ফোনে কোনো শিক্ষক না থাকলে তালিকা-পাঠানো এড়িয়ে যায়', () async {
@@ -521,9 +569,9 @@ void main() {
       }
     });
 
-    test('নতুন ডিবিতে teacher_docs টেবিল আছে ও ভার্সন ১৭', () async {
+    test('নতুন ডিবিতে teacher_docs টেবিল আছে ও ভার্সন ১৮', () async {
       final db = await DatabaseHelper.instance.database;
-      expect(await db.getVersion(), 17);
+      expect(await db.getVersion(), 20);
       final t = await db.rawQuery("SELECT name FROM sqlite_master "
           "WHERE type='table' AND name='teacher_docs'");
       expect(t, isNotEmpty);

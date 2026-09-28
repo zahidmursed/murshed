@@ -41,14 +41,21 @@ class TeacherProvider extends ChangeNotifier {
 
   /// শিক্ষক যোগ/সম্পাদনা — (class_name, forik) natural key দিয়ে replace।
   /// true = সফল।
+  ///
+  /// ⚠️ `uid`/`department`/`designation` ইচ্ছাকৃতভাবে সাথে যায় — না পাঠালে
+  /// DB-র `upsertTeacher` ওগুলো NULL/খালি করে দিত, ফলে স্ক্রিন থেকে নাম
+  /// সম্পাদনা করলেই প্রাতিষ্ঠানিক তথ্য (UID, বিভাগ, পদবি) হারিয়ে যেত।
   Future<bool> upsert(TeacherInfo t) async {
     final ok = await DatabaseHelper.instance.upsertTeacher(
       TeacherInfo(
+        uid: t.uid,
         className: TeacherDirectory.normText(t.className),
         forik: TeacherDirectory.normText(t.forik),
         nameBn: TeacherDirectory.normText(t.nameBn),
         nameEn: TeacherDirectory.normText(t.nameEn),
         mobile: TeacherDirectory.normMobile(t.mobile),
+        department: TeacherDirectory.normText(t.department),
+        designation: TeacherDirectory.normText(t.designation),
       ),
     );
     if (ok) await _reload();

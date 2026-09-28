@@ -257,3 +257,48 @@ SET @add := IF((SELECT COUNT(*) FROM information_schema.COLUMNS
                'ALTER TABLE teachers ADD COLUMN designation VARCHAR(190) NULL AFTER department',
                'DO 0');
 PREPARE mig FROM @add; EXECUTE mig; DEALLOCATE PREPARE mig;
+
+-- ---------------------------------------------------------------------------
+-- ১০. ডিভাইস-বিবরণী (অ্যাপ ইউজার কোন ফোন ব্যবহার করে)
+--
+-- ফোনের ব্যক্তিগত শনাক্তকারী (IMEI/ফোন-নম্বর) কখনোই সংগ্রহ করা হয় না —
+-- শুধু মডেল-নাম ও সিস্টেম-তথ্য, যা সহজে বের হয় এবং ব্যক্তিগত শনাক্ত
+-- করে না। অ্যাপ এগুলো MethodChannel-এ পাঠায় (MainActivity.deviceInfo)।
+-- পুরোনো সারি-গুলো NULL থাকবে, তাই কোনো ডেটা নষ্ট হয় না।
+-- ---------------------------------------------------------------------------
+SET @add := IF((SELECT COUNT(*) FROM information_schema.COLUMNS
+                 WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'auth_tokens'
+                   AND COLUMN_NAME = 'device_model') = 0,
+               'ALTER TABLE auth_tokens
+                  ADD COLUMN device_manufacturer VARCHAR(90)  NULL AFTER device_id,
+                  ADD COLUMN device_model        VARCHAR(120) NULL AFTER device_manufacturer,
+                  ADD COLUMN android_version     VARCHAR(24)  NULL AFTER device_model,
+                  ADD COLUMN sdk_int             INT          NULL AFTER android_version,
+                  ADD COLUMN app_version        VARCHAR(40)  NULL AFTER sdk_int,
+                  ADD COLUMN abi                 VARCHAR(40)  NULL AFTER app_version,
+                  ADD COLUMN last_seen_at        DATETIME     NULL AFTER abi',
+               'DO 0');
+PREPARE mig FROM @add; EXECUTE mig; DEALLOCATE PREPARE mig;
+
+SET @add := IF((SELECT COUNT(*) FROM information_schema.COLUMNS
+                 WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'sync_log'
+                   AND COLUMN_NAME = 'device_model') = 0,
+               'ALTER TABLE sync_log
+                  ADD COLUMN device_manufacturer VARCHAR(90)  NULL AFTER device_id,
+                  ADD COLUMN device_model        VARCHAR(120) NULL AFTER device_manufacturer,
+                  ADD COLUMN android_version     VARCHAR(24)  NULL AFTER device_model,
+                  ADD COLUMN sdk_int             INT          NULL AFTER android_version,
+                  ADD COLUMN app_version        VARCHAR(40)  NULL AFTER sdk_int,
+                  ADD COLUMN abi                 VARCHAR(40)  NULL AFTER app_version,
+                  ADD COLUMN ip                  VARCHAR(45)  NULL AFTER abi',
+               'DO 0');
+PREPARE mig FROM @add; EXECUTE mig; DEALLOCATE PREPARE mig;
+
+-- ইনডেক্স-অস্তিত্ব যাচাই কলাম-নয়, INDEX_NAME দিয়ে করতে হয় (ইনডেক্সটি
+-- device_id+synced_at-এর উপর, তাই device_model দেখলে ভুল হিসাব হতো)।
+SET @idx := IF((SELECT COUNT(*) FROM information_schema.STATISTICS
+                 WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'sync_log'
+                   AND INDEX_NAME = 'idx_sync_device') = 0,
+               'ALTER TABLE sync_log ADD KEY idx_sync_device (device_id, synced_at)',
+               'DO 0');
+PREPARE mig FROM @idx; EXECUTE mig; DEALLOCATE PREPARE mig;

@@ -34,7 +34,7 @@ void main() {
       if (await outDir.exists()) await outDir.delete(recursive: true);
     });
     await databaseFactory.setDatabasesPath(dbDir.path);
-    await DatabaseHelper.instance.importJsonIfEmpty();
+    await DatabaseHelper.instance.importJsonIfEmpty(force: true);
 
     // 281: PHOTO (updateImage → PHOTO doc অটো) + BIRTH (upsertDocument)
     final photoPath = '${dbDir.path}/281_PHOTO.jpg';
@@ -92,7 +92,7 @@ void main() {
       if (await outDir.exists()) await outDir.delete(recursive: true);
     });
     await databaseFactory.setDatabasesPath(dbDir.path);
-    await DatabaseHelper.instance.importJsonIfEmpty();
+    await DatabaseHelper.instance.importJsonIfEmpty(force: true);
 
     await expectLater(
       ExportService.exportZip(outDir: outDir.path),

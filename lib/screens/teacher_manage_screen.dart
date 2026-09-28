@@ -53,7 +53,9 @@ class _TeacherManageScreenState extends State<TeacherManageScreen> {
                 t.className.toLowerCase().contains(q) ||
                 t.nameBn.toLowerCase().contains(q) ||
                 t.nameEn.toLowerCase().contains(q) ||
-                t.mobile.contains(q))
+                t.mobile.contains(q) ||
+                t.department.toLowerCase().contains(q) ||
+                t.designation.toLowerCase().contains(q))
             .toList();
 
     return Scaffold(
@@ -118,12 +120,13 @@ class _TeacherManageScreenState extends State<TeacherManageScreen> {
                             subtitle: Text(
                               'ক্লাস: ${t.className}'
                               '${t.forik.isEmpty ? '' : ' · ফরিক: ${t.forik}'}'
-                              '${t.mobile.isEmpty ? '' : '\nমোবাইল: ${t.mobile}'}'
+                              // বাকি তথ্য এক লাইনে — ListTile ৩ লাইনের সীমার ভেতরে
+                              '${_metaLine(t)}'
                               '${_photoNote(t)}',
                               style: const TextStyle(fontSize: 12),
                             ),
-                            isThreeLine:
-                                t.mobile.isNotEmpty || _photoNote(t).isNotEmpty,
+                            isThreeLine: _metaLine(t).isNotEmpty ||
+                                _photoNote(t).isNotEmpty,
                             onTap: () => _photoSheet(t),
                             trailing: Row(
                               mainAxisSize: MainAxisSize.min,
@@ -163,6 +166,18 @@ class _TeacherManageScreenState extends State<TeacherManageScreen> {
         ],
       ),
     );
+  }
+
+  /// বিভাগ/পদবি/UID/মোবাইল — এক লাইনে জোড়া দিয়ে (ListTile ৩ লাইনের সীমা
+  /// রাখতে)। সব খালি হলে খালি স্ট্রিং — নইলে অযথা ফাঁকা লাইন বসত।
+  String _metaLine(TeacherInfo t) {
+    final parts = <String>[
+      if (t.department.isNotEmpty) 'বিভাগ: ${t.department}',
+      if (t.designation.isNotEmpty) 'পদবি: ${t.designation}',
+      if (t.uid != null) 'UID: ${t.uid}',
+      if (t.mobile.isNotEmpty) 'মোবাইল: ${t.mobile}',
+    ];
+    return parts.isEmpty ? '' : '\n${parts.join(' · ')}';
   }
 
   /// ছবি-অবস্থার ছোট নোট (সাব-টাইটেলে) — সার্ভারের অবস্থা বোঝাতে।
@@ -420,6 +435,11 @@ class _TeacherManageScreenState extends State<TeacherManageScreen> {
     final bnCtl = TextEditingController(text: existing?.nameBn ?? '');
     final enCtl = TextEditingController(text: existing?.nameEn ?? '');
     final mobCtl = TextEditingController(text: existing?.mobile ?? '');
+    // প্রাতিষ্ঠানিক তথ্য (Teacher_info.xlsx সিড/সম্পাদনার জন্য)
+    final uidCtl = TextEditingController(
+        text: existing?.uid == null ? '' : '${existing!.uid}');
+    final deptCtl = TextEditingController(text: existing?.department ?? '');
+    final desigCtl = TextEditingController(text: existing?.designation ?? '');
 
     String? validate() {
       if (TeacherDirectory.normText(classCtl.text).isEmpty) {
@@ -432,6 +452,10 @@ class _TeacherManageScreenState extends State<TeacherManageScreen> {
       if (mobCtl.text.trim().isNotEmpty &&
           TeacherDirectory.normMobile(mobCtl.text).isEmpty) {
         return 'মোবাইল নম্বর সঠিক নয়';
+      }
+      final uidRaw = uidCtl.text.trim();
+      if (uidRaw.isNotEmpty && int.tryParse(uidRaw) == null) {
+        return 'UID সংখ্যায় হতে হবে (যেমন: 132)';
       }
       return null;
     }
@@ -520,6 +544,37 @@ class _TeacherManageScreenState extends State<TeacherManageScreen> {
                   isDense: true,
                 ),
               ),
+              const SizedBox(height: 10),
+              TextFormField(
+                controller: uidCtl,
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(
+                  labelText: 'UID (প্রাতিষ্ঠানিক নম্বর)',
+                  hintText: 'যেমন: ১৩২',
+                  border: OutlineInputBorder(),
+                  isDense: true,
+                ),
+              ),
+              const SizedBox(height: 10),
+              TextFormField(
+                controller: deptCtl,
+                decoration: const InputDecoration(
+                  labelText: 'বিভাগ',
+                  hintText: 'যেমন: কিতাব বিভাগ',
+                  border: OutlineInputBorder(),
+                  isDense: true,
+                ),
+              ),
+              const SizedBox(height: 10),
+              TextFormField(
+                controller: desigCtl,
+                decoration: const InputDecoration(
+                  labelText: 'পদবি',
+                  hintText: 'যেমন: মুহাদ্দিস',
+                  border: OutlineInputBorder(),
+                  isDense: true,
+                ),
+              ),
             ],
           ),
         ),
@@ -541,11 +596,14 @@ class _TeacherManageScreenState extends State<TeacherManageScreen> {
               final ok = await dialogContext
                   .read<TeacherProvider>()
                   .upsert(TeacherInfo(
+                    uid: int.tryParse(uidCtl.text.trim()),
                     className: classCtl.text,
                     forik: forikCtl.text,
                     nameBn: bnCtl.text,
                     nameEn: enCtl.text,
                     mobile: mobCtl.text,
+                    department: deptCtl.text,
+                    designation: desigCtl.text,
                   ));
               if (!dialogContext.mounted) return;
               Navigator.pop(dialogContext);

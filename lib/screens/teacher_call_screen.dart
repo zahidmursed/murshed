@@ -83,7 +83,9 @@ class _TeacherCallScreenState extends State<TeacherCallScreen> {
               t.className.toLowerCase().contains(q) ||
               t.nameBn.toLowerCase().contains(q) ||
               t.nameEn.toLowerCase().contains(q) ||
-              t.mobile.contains(q))
+              t.mobile.contains(q) ||
+              t.department.toLowerCase().contains(q) ||
+              t.designation.toLowerCase().contains(q))
           .toList();
     }
     // ক্লাস অনুযায়ী সাজানো — একই ক্লাসের শিক্ষকরা পাশাপাশি
@@ -191,6 +193,9 @@ class _TeacherCallScreenState extends State<TeacherCallScreen> {
           subtitle: Text(
             'ক্লাস: ${t.className}'
             '${t.forik.isEmpty ? '' : ' · ফরিক: ${t.forik}'}'
+            // পদবি/বিভাগ থাকলে দেখানো হয় — কাকে কল করা হচ্ছে বোঝাতে
+            '${t.designation.isEmpty ? '' : ' · ${t.designation}'}'
+            '${t.designation.isNotEmpty || t.department.isEmpty ? '' : ' · ${t.department}'}'
             '${canCall ? '\n📞 ${t.mobile}' : '\nমোবাইল নেই'}',
             style: const TextStyle(fontSize: 12),
           ),

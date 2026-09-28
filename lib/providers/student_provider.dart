@@ -443,6 +443,10 @@ class StudentProvider extends ChangeNotifier {
       // স্টোরেজ ফিক্স: অ্যাপ রানে একবার পুরনো ট্র্যাশ ফাইল পরিষ্কার (নিচে দেখুন)
       unawaited(_sweepTrashOnce());
       await DatabaseHelper.instance.importJsonIfEmpty();
+      // v19: হাতে বদলানো নাম না থাকলে মাস্টার-ফাইলের নাম (app_meta) দেখাও
+      if (institutionName.isEmpty) {
+        institutionName = await DatabaseHelper.instance.instituteName();
+      }
       final String? classFilter = selectedClass.isEmpty ? null : selectedClass;
       classes = await DatabaseHelper.instance.getDistinctClasses();
       foriks = await DatabaseHelper.instance.getForiksForClass(

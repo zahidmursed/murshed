@@ -24,13 +24,13 @@ void main() {
     await databaseFactory.setDatabasesPath(tmpDir.path);
 
     // প্রথম রান: assets/Data_basic.json থেকে ইমপোর্ট হবে (isolate-এ ডিকোড)
-    await DatabaseHelper.instance.importJsonIfEmpty();
+    await DatabaseHelper.instance.importJsonIfEmpty(force: true);
 
     final all = await DatabaseHelper.instance.getAllStudents();
     expect(all.length, greaterThan(1000));
 
     // দ্বিতীয়বার চালালে পুনরায় ইমপোর্ট হয় না (count > 0)
-    await DatabaseHelper.instance.importJsonIfEmpty();
+    await DatabaseHelper.instance.importJsonIfEmpty(force: true);
     expect((await DatabaseHelper.instance.getAllStudents()).length, all.length);
 
     // ফরিক ফিল্টার
@@ -114,7 +114,7 @@ void main() {
 
     // রিসেট → বান্ডেল ডেটা ফিরে আসে
     await DatabaseHelper.instance.deleteAllStudents();
-    await DatabaseHelper.instance.importJsonIfEmpty();
+    await DatabaseHelper.instance.importJsonIfEmpty(force: true);
     final restored = await DatabaseHelper.instance.getAllStudents();
     expect(restored.length, greaterThan(1000));
     expect(await DatabaseHelper.instance.getDistinctClasses(), isNotEmpty);
@@ -132,7 +132,7 @@ void main() {
     });
     await databaseFactory.setDatabasesPath(tmpDir.path);
 
-    await DatabaseHelper.instance.importJsonIfEmpty();
+    await DatabaseHelper.instance.importJsonIfEmpty(force: true);
     final first = (await DatabaseHelper.instance.getAllStudents()).first;
 
     final classStats = await DatabaseHelper.instance

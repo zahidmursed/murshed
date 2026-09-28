@@ -85,11 +85,41 @@ class MainActivity : FlutterActivity() {
         return String(c.doFinal(raw, 12, raw.size - 12), Charsets.UTF_8)
     }
 
+    /**
+     * ফোনের মডেল-ও সিস্টেম-তথ্য (সিঙ্ক-লগ দেখানোর জন্য)।
+     *
+     * গুরুত্বপূর্ণ: কোনো ব্যক্তিগত শনাক্তকারী আইডি (IMEI, ফোন-নম্বর,
+     * অ্যাপ-সাইনেচার, MAC, লোকেশন) এখানে নেই — শুধু যে তথ্য যেকোনো ফোনেই
+     * সেটিংস-এ দেখা যায়। ফলে এটি ব্যক্তিগত শনাক্ত করে না।
+     */
+    private fun deviceInfoMap(): Map<String, Any> {
+        val pkg = packageManager.getPackageInfo(packageName, 0)
+        val ver = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            pkg.versionName ?: ""
+        } else {
+            @Suppress("DEPRECATION") pkg.versionName ?: ""
+        }
+        return mapOf(
+            "manufacturer" to (Build.MANUFACTURER ?: ""),
+            "brand"       to (Build.BRAND ?: ""),
+            "model"       to (Build.MODEL ?: ""),
+            "device"      to (Build.DEVICE ?: ""),
+            "android"     to Build.VERSION.RELEASE,
+            "sdk"         to Build.VERSION.SDK_INT,
+            "app"         to ver,
+            "appBuild"    to (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P)
+                                  pkg.longVersionCode else
+                                  @Suppress("DEPRECATION") pkg.versionCode.toLong()).toString(),
+            "abi"         to (Build.SUPPORTED_ABIS.firstOrNull() ?: "")
+        )
+    }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channelName)
             .setMethodCallHandler { call, result ->
                 when (call.method) {
+                    "deviceInfo" -> result.success(deviceInfoMap())
                     "saveToGallery" -> {
                         val path = call.argument<String>("path")
                         val fileName = call.argument<String>("fileName")

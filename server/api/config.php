@@ -68,13 +68,58 @@ function require_user(): array {
     }
     $token = $m[1];
     $stmt = db()->prepare(
-        'SELECT u.* FROM auth_tokens t JOIN users u ON u.id = t.user_id
-         WHERE t.token = ? AND t.expires_at > NOW() LIMIT 1');
+        'SELECT u.*, t.device_id AS tk_device_id, t.device_manufacturer AS tk_device_manufacturer,
+                t.device_model AS tk_device_model, t.android_version AS tk_android_version,
+                t.sdk_int AS tk_sdk_int, t.app_version AS tk_app_version,
+                t.abi AS tk_abi, t.last_seen_at AS tk_last_seen_at
+           FROM auth_tokens t JOIN users u ON u.id = t.user_id
+          WHERE t.token = ? AND t.expires_at > NOW() LIMIT 1');
     $stmt->bind_param('s', $token);
     $stmt->execute();
     $user = $stmt->get_result()->fetch_assoc();
     if (!$user) fail('BAD_TOKEN', 'সেশন শেষ — আবার লগইন করুন', 401);
+    touch_last_seen($token, $user);
     return $user;
+}
+
+/**
+ * টোকেন-ভিত্তিক সেশনের "শেষ দেখা" হালনাগাদ (অ্যাপ কতদিন পরে সিঙ্ক করেছে)।
+ *
+ * প্রতিটি অনুরোধে UPDATE লেখা টেবিল-লক নিতে পারে, তাই একই মিনিটে আবার লেখা
+ * হয় না — ছোট ট্রাফিকে ঝামেলা হয় না, তবু সময় হালনাগাদ থাকে।
+ */
+function touch_last_seen(string $token, array $user): void
+{
+    static $touched = [];
+    $bucket = (int)(time() / 300);
+    if (isset($touched[$bucket])) {
+        return;
+    }
+    $touched[$bucket] = true;
+    try {
+        $st = db()->prepare('UPDATE auth_tokens
+                             SET last_seen_at = NOW(),
+                                 device_manufacturer = COALESCE(NULLIF(?, \'\'), device_manufacturer),
+                                 device_model        = COALESCE(NULLIF(?, \'\'), device_model),
+                                 android_version     = COALESCE(NULLIF(?, \'\'), android_version),
+                                 sdk_int             = COALESCE(NULLIF(?, 0), sdk_int),
+                                 app_version        = COALESCE(NULLIF(?, \'\'), app_version),
+                                 abi                 = COALESCE(NULLIF(?, \'\'), abi)
+                           WHERE token = ?');
+        // bind_param()-এ ভ্যারিয়েবল দিতে হয় (by-reference) — ক্যাস্ট-এক্সপ্রেশন
+        // দিলে PHP fatal দেয়, আর try/catch সেটি লুকিয়ে দেয়।
+        $mfr  = (string)($user['tk_device_manufacturer'] ?? '');
+        $mod  = (string)($user['tk_device_model'] ?? '');
+        $andr = (string)($user['tk_android_version'] ?? '');
+        $sdk  = (int)($user['tk_sdk_int'] ?? 0);
+        $app  = (string)($user['tk_app_version'] ?? '');
+        $abi  = (string)($user['tk_abi'] ?? '');
+        $st->bind_param('sssisss', $mfr, $mod, $andr, $sdk, $app, $abi, $token);
+        $st->execute();
+        $st->close();
+    } catch (Throwable $e) {
+        // পুরোনো স্কিমায় কলাম না থাকলে — সিঙ্ক যেন ভাঙে না, তাই নীরবে এড়ানো
+    }
 }
 
 /** admin না হলে 403 */

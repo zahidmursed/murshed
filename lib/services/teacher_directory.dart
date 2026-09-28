@@ -15,6 +15,12 @@ class TeacherDirectory {
   /// খালি থাকলে এখান থেকে ভরা হয় (DB helper ব্যবহার করে)।
   static const String assetPath = 'assets/Negran_Teacher_Name.xlsx';
 
+  /// প্রাতিষ্ঠানিক স্টাফ-তথ্যের সিড (`Teacher_info.xlsx`) — Sheet1-এ UID_NO,
+  /// DEPT_NAME_B, DESIG_NAME_B, EMP_NAME, EMP_NAME_B, MOBILE_NO আছে।
+  /// [assetPath]-এর ক্লাস-শিক্ষকদের সাথে **মোবাইল (পরে নাম) মিলিয়ে** যুক্ত হয়;
+  /// মেলেনি এমন স্টাফ (মুহতামিম/নাযেম/কর্মচারী) আলাদা রো হিসেবে বসে।
+  static const String infoAssetPath = 'assets/Teacher_info.xlsx';
+
   /// হেডার → ফিল্ড (case-insensitive; স্পেস→আন্ডারস্কোর করা হয়)।
   static const Map<String, String> _headerMap = {
     'CLASS_NAME': 'CLASS_NAME',
@@ -29,6 +35,19 @@ class TeacherDirectory {
     'MOBILE': 'MOBILE_NO',
     'PHONE': 'MOBILE_NO',
     'PHONE_NO': 'MOBILE_NO',
+    'UID': 'UID_NO',
+    'UID_NO': 'UID_NO',
+    'DEPARTMENT': 'DEPARTMENT',
+    'DEPT': 'DEPARTMENT',
+    'DEPT_NAME_B': 'DEPARTMENT',
+    'DESIGNATION': 'DESIGNATION',
+    'DESIG': 'DESIGNATION',
+    'DESIG_NAME_B': 'DESIGNATION',
+    // প্রাতিষ্ঠানিক তথ্য-শিটের (Teacher_info.xlsx) নাম-কলাম
+    'EMP_NAME': 'TEACHER_NAME',
+    'EMP_NAME_B': 'TEACHER_NAME_B',
+    'EMPLOYEE_NAME': 'TEACHER_NAME',
+    'EMP_SL': 'EMP_SL',
   };
 
   /// টেক্সট নরমালাইজ — একাধিক স্পেস/ট্যাব → এক স্পেস + trim
@@ -82,17 +101,159 @@ class TeacherDirectory {
         if (className.isEmpty || (nameBn.isEmpty && nameEn.isEmpty)) {
           continue; // খালি/অসম্পূর্ণ রো স্কিপ
         }
+        final uidStr = normText(cell('UID_NO'));
+        final uid = int.tryParse(uidStr);
+        final department = normText(cell('DEPARTMENT'));
+        final designation = normText(cell('DESIGNATION'));
+
         out.add(TeacherInfo(
+          uid: uid,
           className: className,
           forik: normText(cell('FORIK_NAME')),
           nameBn: nameBn,
           nameEn: nameEn,
           mobile: normMobile(cell('MOBILE_NO')),
+          department: department,
+          designation: designation,
         ));
       }
       if (out.isNotEmpty) return out;
     }
     return const <TeacherInfo>[];
+  }
+
+  // ------------------------------------------- প্রাতিষ্ঠানিক স্টাফ (UID) ---
+
+  /// `assets/Teacher_info.xlsx` bytes → স্টাফ-তালিকা।
+  ///
+  /// ওই শিটে CLASS_NAME/FORIK নেই (ওটা কারিকুলাম-ক্লাসের তালিকা নয়) — তাই
+  /// `class_name` ঘরে **বিভাগ** (DEPT_NAME_B) আর `forik` ঘরে **UID** বসানো হয়;
+  /// এতে (class_name, forik) natural key অনন্য থাকে ও লিস্টে স্টাফরা
+  /// বিভাগ-অনুযায়ী পাশাপাশি দেখায়। CLASS_NAME-কলামওয়ালা শিট এড়িয়ে যাওয়া হয়
+  /// ([parseFromBytes] ওই ফরম্যাটের)।
+  static List<TeacherInfo> parseInfoFromBytes(List<int> bytes) {
+    final excel = Excel.decodeBytes(bytes);
+    for (final sheet in excel.tables.values) {
+      final rows = sheet.rows;
+      if (rows.isEmpty) continue;
+
+      final header = rows.first;
+      final col = <int, String>{};
+      for (var c = 0; c < header.length; c++) {
+        final raw = header[c]?.value?.toString().trim() ?? '';
+        final key = raw.toUpperCase().replaceAll(' ', '_');
+        final mapped = _headerMap[key];
+        if (mapped != null) col[c] = mapped;
+      }
+      final values = col.values.toSet();
+      // ক্লাস-তালিকার শিট (CLASS_NAME আছে) = parseFromBytes-এর কাজ
+      if (values.contains('CLASS_NAME')) continue;
+      if (!values.contains('UID_NO') && !values.contains('TEACHER_NAME')) {
+        continue; // স্টাফ-শিটও নয়
+      }
+
+      String cellOf(List<dynamic> row, String field) {
+        final c = col.entries
+            .firstWhere((e) => e.value == field,
+                orElse: () => const MapEntry(-1, ''))
+            .key;
+        if (c < 0 || c >= row.length) return '';
+        final v = row[c]?.value;
+        return v == null ? '' : v.toString();
+      }
+
+      final out = <TeacherInfo>[];
+      for (var r = 1; r < rows.length; r++) {
+        final row = rows[r];
+        final nameBn = normText(cellOf(row, 'TEACHER_NAME_B'));
+        final nameEn = normText(cellOf(row, 'TEACHER_NAME'));
+        if (nameBn.isEmpty && nameEn.isEmpty) continue; // খালি রো স্কিপ
+        final department = normText(cellOf(row, 'DEPARTMENT'));
+        final staffSl = normText(cellOf(row, 'EMP_SL'));
+        final uid = int.tryParse(normText(cellOf(row, 'UID_NO')));
+        out.add(TeacherInfo(
+          uid: uid,
+          className: department.isEmpty ? 'স্টাফ' : department,
+          // forik = UID (স্টাফ-আইডি); UID না থাকলে EMP_SL
+          forik: uid != null
+              ? '$uid'
+              : (staffSl.isEmpty ? '' : 'S$staffSl'),
+          nameBn: nameBn,
+          nameEn: nameEn,
+          mobile: normMobile(cellOf(row, 'MOBILE_NO')),
+          department: department,
+          designation: normText(cellOf(row, 'DESIGNATION')),
+        ));
+      }
+      if (out.isNotEmpty) return out;
+    }
+    return const <TeacherInfo>[];
+  }
+
+  /// ক্লাস-তালিকা + স্টাফ-তথ্য জোড়া দেয়:
+  ///
+  /// * স্টাফ-রো যদি কোনো শিক্ষকের **একই মোবাইল** (না পেলে একই নাম) হয় →
+  ///   ওই রো-তেই শুধু `uid`/`department`/`designation` বসে (ডুপ্লিকেট হয় না)।
+  /// * না মিললে স্টাফ-রো নতুন এন্ট্রি হিসেবে যোগ হয় (বিভাগ + UID কী)।
+  ///
+  /// নাম-মিল শুধু তখনই ধরা হয় যখন নামটি স্টাফ-তালিকায় অনন্য (একই নামের দুজন
+  /// থাকলে ভুল ব্যক্তিকে UID বসানো ঠেকাতে)।
+  static List<TeacherInfo> mergeStaff(
+    List<TeacherInfo> teachers,
+    List<TeacherInfo> staff,
+  ) {
+    String nameKey(String s) => normText(s).toLowerCase();
+    String tag(TeacherInfo t) => '${t.className}\u0001${t.forik}';
+
+    // নাম → ইনডেক্স; একই নাম একাধিকবার থাকলে অচল (ambiguous) চিহ্ন
+    final byName = <String, int>{};
+    final ambiguous = <String>{};
+    for (var i = 0; i < teachers.length; i++) {
+      for (final n in [nameKey(teachers[i].nameEn), nameKey(teachers[i].nameBn)]) {
+        if (n.isEmpty) continue;
+        if (byName.containsKey(n)) {
+          ambiguous.add(n);
+        } else {
+          byName[n] = i;
+        }
+      }
+    }
+
+    final out = List<TeacherInfo>.of(teachers);
+    final byMobile = <String, int>{};
+    for (var i = 0; i < out.length; i++) {
+      final m = normMobile(out[i].mobile);
+      if (m.isNotEmpty) byMobile.putIfAbsent(m, () => i);
+    }
+    final seenKeys = out.map(tag).toSet();
+
+    for (final s in staff) {
+      final m = normMobile(s.mobile);
+      int? idx = m.isEmpty ? null : byMobile[m];
+      idx ??= () {
+        for (final n in [nameKey(s.nameEn), nameKey(s.nameBn)]) {
+          if (n.isEmpty || ambiguous.contains(n)) continue;
+          final hit = byName[n];
+          if (hit != null) return hit;
+        }
+        return null;
+      }();
+
+      if (idx != null) {
+        // পরিচিত শিক্ষক — শুধু প্রাতিষ্ঠানিক তথ্য যোগ/হালনাগাদ
+        out[idx] = out[idx].copyWith(
+          uid: s.uid,
+          department: s.department.isEmpty ? null : s.department,
+          designation: s.designation.isEmpty ? null : s.designation,
+        );
+        continue;
+      }
+
+      // অজানা স্টাফ — বিভাগ-কী দিয়ে নতুন রো (একই কী আগে থাকলে স্কিপ)
+      if (!seenKeys.add(tag(s))) continue;
+      out.add(s);
+    }
+    return out;
   }
 
   /// ছাত্রের ক্লাস+ফরিক দিয়ে দায়িত্বপ্রাপ্ত শিক্ষক।

@@ -100,7 +100,7 @@ void main() {
       if (await dbDir.exists()) await dbDir.delete(recursive: true);
     });
     await databaseFactory.setDatabasesPath(dbDir.path);
-    await DatabaseHelper.instance.importJsonIfEmpty();
+    await DatabaseHelper.instance.importJsonIfEmpty(force: true);
 
     final db = await DatabaseHelper.instance.database;
     final tables = await db.rawQuery(

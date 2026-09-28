@@ -12,6 +12,62 @@ import '../models/student.dart';
 import '../models/teacher.dart';
 import '../models/teacher_document.dart';
 import '../services/teacher_directory.dart';
+/// `app_meta` টেবিলের কী-সংজ্ঞা (v19)।
+///
+/// অ্যাপ এখন "যেকোনো মাদ্রাসার" হওয়ায় বান্ডেল করা কোনো প্রতিষ্ঠানের ডেটা
+/// নিজে থেকে ঢোকানো হয় না — কে কী ইম্পোর্ট করেছে, প্রতিষ্ঠানের পরিচয় কী,
+/// প্রথমবার সেটআপ হয়েছে কি না — সব এই key-value টেবিলে থাকে।
+class MetaKeys {
+  MetaKeys._();
+
+  /// ডেটা কোথা থেকে এসেছে: `none` | `bundled` | `imported`
+  static const String dataSource = 'data_source';
+
+  /// প্রথমবার ওনবোর্ডিং সম্পন্ন হয়েছে কি না (`1`/`0`)
+  static const String onboardingDone = 'onboarding_done';
+
+  /// শেষবারের মাস্টার-ফাইল ইমপোর্টের ISO-সময়
+  static const String masterImportedAt = 'master_imported_at';
+
+  /// শেষবার ইমপোর্ট করা ফাইলের নাম (সমস্যা হলে কোন ফাইল ছিল বোঝার জন্য)
+  static const String masterImportedFile = 'master_imported_file';
+
+  // --- প্রতিষ্ঠানের পরিচয় (Institute শিট) ---
+  static const String instituteName = 'institute_name';
+  static const String instituteNameEn = 'institute_name_en';
+  static const String instituteCode = 'institute_code';
+  static const String instituteAddress = 'institute_address';
+  static const String institutePhone = 'institute_phone';
+  static const String principalName = 'principal_name';
+  static const String academicSession = 'academic_session';
+
+  /// প্রতিষ্ঠান-সংক্রান্ত সব কী (মাস্টার-ফাইল এক্সপোর্টে ব্যবহার হয়)।
+  static const List<String> instituteKeys = [
+    instituteName,
+    instituteNameEn,
+    instituteCode,
+    instituteAddress,
+    institutePhone,
+    principalName,
+    academicSession,
+  ];
+}
+
+/// ডেটার উৎসের অবস্থা (app_meta.data_source-এর মান)।
+class DataSource {
+  DataSource._();
+
+  /// কিছু ইম্পোর্ট হয়নি — ফ্রেশ ইনস্টল, ওনবোর্ডিং বাকি।
+  static const String none = 'none';
+
+  /// অ্যাপের সাথে আসা ডেমো/বাণ্ডেল তথ্য (শুধু ডেভেলপমেন্ট ও মালিক-মাদ্রাসা)।
+  static const String bundled = 'bundled';
+
+  /// ব্যবহারকারীর নিজের এক্সেল ফাইল থেকে আসা (সত্যিকারের অবস্থা)।
+  static const String imported = 'imported';
+}
+
+
 
 /// replaceAllStudents()-এর ফল-রিপোর্ট (Phase 1 H2 collision-গার্ড)।
 class ReplaceReport {
@@ -88,7 +144,7 @@ class DatabaseHelper {
     final path = join(dbPath, filePath);
     return await openDatabase(
       path,
-      version: 17,
+      version: 20,
       onCreate: _createDB,
       onUpgrade: _upgradeDB,
       onConfigure: _configureDatabase,
@@ -175,11 +231,34 @@ class DatabaseHelper {
     await _createDocumentsTable(db);
     await _createTeachersTable(db);
     await _createTeacherDocsTable(db);
-    await _seedTeachersFromAsset(db);
     await _createCaseNotesTable(db);
     await _createNameCacheTable(db);
     // v13: ক্লাউড-সিঙ্ক কলাম + cloud_docs/sync_log টেবিল (ফ্রেশ ইনস্টলেও)
     await _upgradeToV13(db);
+    // v19: মাল্টি-মাদ্রাসা ভিত্তি — পরিচয় টেবিল তৈরি, কিন্তু কোনো তথ্য ঢোকে না।
+    //
+    // ⚠️ **ফ্রেশ ইনস্টলে আর বান্ডেল করা কোনো মাদ্রাসার ছাত্র/শিক্ষক তালিকা
+    // সিড হয় না।** নয়তো অন্য মাদ্রাসার নাম-মোবাইল-ছবি ভুল ফোনে ঢুকে যেত।
+    // এখন ফ্রেশ ইনস্টল খালি থাকে → ওনবোর্ডিং স্ক্রিনে ব্যবহারকারী নিজের
+    // মাদ্রাসার এক্সেল ফাইল ইম্পোর্ট করে (বা চাইলে ডেমো তথ্য লোড করে)।
+    await _createAppMetaTable(db);
+    await _putMeta(db, MetaKeys.dataSource, DataSource.none);
+    await _putMeta(db, MetaKeys.onboardingDone, '0');
+    // v20: ক্লাস-সংজ্ঞা টেবিল (খালি — মাস্টার ফাইল থেকে ভরবে)
+    await _createClassDefsTable(db);
+  }
+
+  /// ক্লাস-সংজ্ঞা টেবিল — ক্লাস-সাজানোর ক্রম ফাইল-নির্ভর করে।
+  Future _createClassDefsTable(DatabaseExecutor db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS class_defs(
+        class_name   TEXT PRIMARY KEY,
+        display_name TEXT,
+        level        INTEGER,
+        is_active    INTEGER DEFAULT 1,
+        sort_hint    TEXT
+      )
+    ''');
   }
 
   Future _upgradeDB(Database db, int oldVersion, int newVersion) async {
@@ -229,6 +308,172 @@ class DatabaseHelper {
     if (oldVersion < 17) {
       await _upgradeToV17(db);
     }
+    if (oldVersion < 18) {
+      await _upgradeToV18(db);
+    }
+    if (oldVersion < 19) {
+      await _upgradeToV19(db);
+    }
+    if (oldVersion < 20) {
+      await _upgradeToV20(db);
+    }
+  }
+
+  /// v18 → v19: **মাল্টি-মাদ্রাসা ভিত্তি** — `app_meta` টেবিল।
+  ///
+  /// * কী-ভ্যালু টেবিল: `data_source`, `onboarding_done`, প্রতিষ্ঠানের পরিচয়
+  ///   (নাম/কোড/ঠিকানা/ফোন/অধ্যক্ষতা) ইত্যাদি।
+  ///
+  /// ⚠️ **পুরনো ইনস্টল (v18 বা কম) যেখানে আগে থেকেই ছাত্র/শিক্ষক আছে, সেখানে
+  /// `onboarding_done=1` ও `data_source=bundled` বসে** — তাদের ডেটা একটুও নড়ে না,
+  /// শুধু পরিচয় টেবিলটি তৈরি হয়। ফলে ওনবোর্ডিং স্ক্রিন আবার দেখাবে না।
+  ///
+  /// শুধু **ফ্রেস ইনস্টল** (onCreate) খালি থাকে ও ওনবোর্ডিং দেখায়।
+  Future _upgradeToV19(Database db) async {
+    await _createAppMetaTable(db);
+    final students = Sqflite.firstIntValue(
+            await db.rawQuery('SELECT COUNT(*) FROM students')) ??
+        0;
+    final teachers = Sqflite.firstIntValue(
+            await db.rawQuery('SELECT COUNT(*) FROM teachers')) ??
+        0;
+    if (students > 0 || teachers > 0) {
+      // আগে থেকেই তথ্য আছে — ওনবোর্ডিং লাগবে না, ডেটা 'বাণ্ডেল' হিসেবে চিহ্নিত
+      await _putMeta(db, MetaKeys.onboardingDone, '1');
+      await _putMeta(db, MetaKeys.dataSource, DataSource.bundled);
+    }
+    await _optimize(db);
+  }
+
+  /// v19 → v20: **ক্লাস-সংজ্ঞা টেবিল** (`class_defs`) — ক্লাস-সাজানোর ক্রম ফাইল-নির্ভর।
+  ///
+  /// * `class_name` PK — ছাত্র-টেবিলের ক্লাসের সাথে একই নামে মেলে
+  /// * `display_name` — রিপোর্টে ছাপা নাম (আলাদা হতে পারে)
+  /// * `level` — সাজানোর ক্রম (ছোট আগে); মিলিং টেবিলে যা আছে
+  /// * `is_active` — পুরনো ক্লাস বন্ধ করা যায় (ছবি/ডক থাকে)
+  ///
+  /// ফাইলে `Classes` শিট না থাকলেও কোনো ক্ষতি নেই — `getDistinctClasses()`
+  /// তখন আগের মতোই `students.class_level`-এর সাজানোয় ফিরে যায়।
+  Future _upgradeToV20(Database db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS class_defs(
+        class_name   TEXT PRIMARY KEY,
+        display_name TEXT,
+        level        INTEGER,
+        is_active    INTEGER DEFAULT 1,
+        sort_hint    TEXT
+      )
+    ''');
+    await _optimize(db);
+  }
+
+  /// key-value মেটা-টেবিল (একটানা সাধারণ অবস্থা/পরিচয় রাখার জন্য)।
+  Future _createAppMetaTable(DatabaseExecutor db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS app_meta(
+        key        TEXT PRIMARY KEY,
+        value      TEXT,
+        updated_at TEXT
+      )
+    ''');
+  }
+
+  /// একটি মেটা-কী লেখা (মান null হলে কী মুছে যায়)।
+  Future<void> _putMeta(
+    DatabaseExecutor db,
+    String key,
+    String? value,
+  ) async {
+    if (value == null) {
+      await db.delete('app_meta', where: 'key = ?', whereArgs: [key]);
+      return;
+    }
+    await db.insert(
+      'app_meta',
+      {
+        'key': key,
+        'value': value,
+        'updated_at': DateTime.now().toIso8601String(),
+      },
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  /// একটি মেটা-কী পড়া (না থাকলে null)।
+  Future<String?> getMeta(String key) async {
+    final db = await database;
+    final rows = await db.query('app_meta',
+        columns: ['value'], where: 'key = ?', whereArgs: [key], limit: 1);
+    if (rows.isEmpty) return null;
+    return rows.first['value'] as String?;
+  }
+
+  /// সব মেটা-কী একসাথে (ডিবাগ/এক্সপোর্টে কাজে লাগে)।
+  Future<Map<String, String>> allMeta() async {
+    final db = await database;
+    final rows = await db.query('app_meta', columns: ['key', 'value']);
+    return {
+      for (final r in rows)
+        if (r['key'] != null && r['value'] != null)
+          r['key'] as String: r['value'] as String,
+    };
+  }
+
+  /// ডেটা কোথা থেকে এসেছে (`none` | `bundled` | `imported`; ডিফল্ট `none`)।
+  Future<String> dataSource() async =>
+      await getMeta(MetaKeys.dataSource) ?? DataSource.none;
+
+  /// প্রতিষ্ঠানের পরিচয় — শুধু non-empty মান (UI-তে দেখানোর জন্য)।
+  Future<Map<String, String>> instituteProfile() async {
+    final all = await allMeta();
+    return {
+      for (final k in MetaKeys.instituteKeys)
+        if ((all[k] ?? '').trim().isNotEmpty) k: all[k]!.trim(),
+    };
+  }
+
+  /// প্রতিষ্ঠানের পরিচয় লেখা (এক ট্রানজ্যাকশনে সব কী)।
+  Future<void> setInstituteProfile(Map<String, String> values) async {
+    final db = await database;
+    await db.transaction((txn) async {
+      for (final entry in values.entries) {
+        if (!MetaKeys.instituteKeys.contains(entry.key)) continue; // অচেনা কী বাদ
+        final v = entry.value.trim();
+        await _putMeta(txn, entry.key, v.isEmpty ? null : v);
+      }
+    });
+  }
+
+  /// প্রতিষ্ঠানের নাম (AppBar/রিপোর্টে) — না থাকলে খালি স্ট্রিং।
+  Future<String> instituteName() async =>
+      (await getMeta(MetaKeys.instituteName))?.trim() ?? '';
+
+  /// ওনবোর্ডিং হয়েছে কি না (ফ্রেশ ইনস্টলে `false`)।
+  Future<bool> isOnboarded() async =>
+      (await getMeta(MetaKeys.onboardingDone)) == '1';
+
+  /// ওনবোর্ডিং শেষ বলে চিহ্নিত করা + ডেটার উৎস লেখা।
+  Future<void> markOnboarded(String source) async {
+    final db = await database;
+    await db.transaction((txn) async {
+      await _putMeta(txn, MetaKeys.onboardingDone, '1');
+      await _putMeta(txn, MetaKeys.dataSource, source);
+    });
+  }
+
+  /// v17 → v18: **প্রাতিষ্ঠানিক শিক্ষক/স্টাফ ডিরেক্টরি** (UID, ডিপার্টমেন্ট, পদবি)।
+  ///
+  /// * `uid` INTEGER — প্রাতিষ্ঠানিক স্থায়ী UID (1–440)
+  /// * `department` TEXT — বিভাগ (যেমন: কিতাব বিভাগ, হিফজ বিভাগ, বাংলা বিভাগ)
+  /// * `designation` TEXT — পদবি (যেমন: মুহতামিম, নাযেমে তা’লীমাত, মুহাদ্দিস)
+  ///
+  /// বিদ্যমান ডেটা অক্ষত রেখে কলাম যোগ ও নতুন স্টাফ সিড আপডেট করা হয়।
+  Future _upgradeToV18(Database db) async {
+    await _addColumnIfMissing(db, 'teachers', 'uid INTEGER');
+    await _addColumnIfMissing(db, 'teachers', 'department TEXT');
+    await _addColumnIfMissing(db, 'teachers', 'designation TEXT');
+    await _seedTeachersFromAsset(db);
+    await _optimize(db);
   }
 
   /// v16 → v17: **শিক্ষকের ডকুমেন্ট** (ভোটার আইডি, ফরম)।
@@ -578,11 +823,14 @@ class DatabaseHelper {
   Future _createTeachersTable(Database db) async {
     await db.execute('''
     CREATE TABLE IF NOT EXISTS teachers(
+      uid INTEGER,
       class_name TEXT NOT NULL,
       forik TEXT NOT NULL DEFAULT '',
       name_bn TEXT,
       name_en TEXT,
       mobile TEXT,
+      department TEXT,
+      designation TEXT,
       photo_path TEXT,
       photo_server_path TEXT,
       photo_sha256 TEXT,
@@ -607,12 +855,45 @@ class DatabaseHelper {
       final data = await rootBundle.load(TeacherDirectory.assetPath);
       final bytes =
           data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
-      final teachers =
+      var teachers =
           await Isolate.run(() => TeacherDirectory.parseFromBytes(bytes));
+
+      // প্রাতিষ্ঠানিক স্টাফ-তথ্য (`Teacher_info.xlsx`) — থাকলে মোবাইল/নাম মিলিয়ে
+      // UID · বিভাগ · পদবি বসানো হয় ও না-মেলা স্টাফ আলাদা রো হিসেবে যোগ হয়।
+      //
+      // ⚠️ এটি **ঐচ্ছিক enrich** — asset না থাকলে/পার্স না হলে ক্লাস-তালিকাই
+      // সিড হয় (ছবি/নাম হারানোর চেয়ে কম তথ্য থাকা ভালো)। তাই আলাদা try-তে,
+      // বাইরের rethrowOnError এর প্রভাব এখানে নেই।
+      try {
+        final info = await rootBundle.load(TeacherDirectory.infoAssetPath);
+        final infoBytes =
+            info.buffer.asUint8List(info.offsetInBytes, info.lengthInBytes);
+        final staff = await Isolate.run(
+            () => TeacherDirectory.parseInfoFromBytes(infoBytes));
+        if (staff.isNotEmpty) {
+          teachers = TeacherDirectory.mergeStaff(teachers, staff);
+        }
+      } catch (e) {
+        debugPrint('স্টাফ-তথ্য (Teacher_info.xlsx) পড়া যায়নি: $e');
+      }
+
       final batch = db.batch();
       for (final t in teachers) {
         batch.insert('teachers', t.toMap(),
             conflictAlgorithm: ConflictAlgorithm.ignore);
+        // যদি রো ইতোমধ্যে থাকে (যেমন আপগ্রেড v17->v18), UID/ডিপার্টমেন্ট/পদবি আপডেট করা
+        if (t.uid != null || t.department.isNotEmpty || t.designation.isNotEmpty) {
+          batch.update(
+            'teachers',
+            {
+              if (t.uid != null) 'uid': t.uid,
+              if (t.department.isNotEmpty) 'department': t.department,
+              if (t.designation.isNotEmpty) 'designation': t.designation,
+            },
+            where: 'class_name = ? AND forik = ?',
+            whereArgs: [t.className, t.forik],
+          );
+        }
       }
       await batch.commit(noResult: true);
     } catch (e) {
@@ -635,9 +916,13 @@ class DatabaseHelper {
       SELECT t.*,
              (SELECT MIN(CAST(NULLIF(s.class_level, '') AS INTEGER))
                 FROM students s
-               WHERE s.class_name = t.class_name) AS level_order
+               WHERE s.class_name = t.class_name) AS level_order,
+             (SELECT d.level FROM class_defs d
+               WHERE d.class_name = t.class_name) AS def_level
       FROM teachers t
-      ORDER BY level_order IS NULL ASC,
+      ORDER BY def_level IS NULL ASC,
+               def_level ASC,
+               level_order IS NULL ASC,
                level_order ASC,
                t.class_name COLLATE NOCASE ASC,
                CAST(NULLIF(t.forik, '') AS INTEGER) ASC,
@@ -648,7 +933,7 @@ class DatabaseHelper {
 
   /// শিক্ষক যোগ/সম্পাদনা — (class_name, forik) natural key-এ।
   ///
-  /// ⚠️ v16 থেকে **দুই ধাপে**: আগে UPDATE (শুধু নাম/মোবাইল), না পেলে INSERT।
+  /// ⚠️ v16 থেকে **দুই ধাপে**: আগে UPDATE (শুধু নাম/মোবাইল/UID/ডিপার্টমেন্ট/পদবি), না পেলে INSERT।
   /// `ConflictAlgorithm.replace` করলে রো মুছে নতুন বসত — ফলে ক্যামেরায় তোলা
   /// `photo_*` কলাম মুছে যেত (ছবির ফাইল অক্ষত থেকেও DB-তে পথ হারাত)।
   Future<bool> upsertTeacher(TeacherInfo t) async {
@@ -656,7 +941,14 @@ class DatabaseHelper {
       final db = await database;
       final n = await db.update(
         'teachers',
-        {'name_bn': t.nameBn, 'name_en': t.nameEn, 'mobile': t.mobile},
+        {
+          'uid': t.uid,
+          'name_bn': t.nameBn,
+          'name_en': t.nameEn,
+          'mobile': t.mobile,
+          'department': t.department,
+          'designation': t.designation,
+        },
         where: 'class_name = ? AND forik = ?',
         whereArgs: [t.className, t.forik],
       );
@@ -846,12 +1138,17 @@ class DatabaseHelper {
             whereArgs: [className, forik]);
         final local = localRows.isEmpty ? null : localRows.first;
         if (local == null) {
+          final uidRaw = raw['uid'];
+          final uidVal = uidRaw is int ? uidRaw : int.tryParse('$uidRaw');
           await tx.insert('teachers', {
+            'uid': uidVal,
             'class_name': className,
             'forik': forik,
             'name_bn': raw['name_bn'] as String?,
             'name_en': raw['name_en'] as String?,
             'mobile': raw['mobile'] as String?,
+            'department': (raw['department'] as String?) ?? '',
+            'designation': (raw['designation'] as String?) ?? '',
             'photo_path': null,
             'photo_server_path': photoPath.isEmpty ? null : photoPath,
             'photo_sha256': sha.isEmpty ? null : sha,
@@ -1156,6 +1453,82 @@ class DatabaseHelper {
     return touched;
   }
 
+  /// **ফাইল থেকে** শিক্ষক-তালিকা ইম্পোর্ট (যেকোনো মাদ্রাসার নিজের xlsx)।
+  ///
+  /// ফাইলে দুই ধরনের শিট থাকতে পারে — যেমনটি এই অ্যাপের বান্ডেল ফাইলে আছে:
+  /// * ক্লাস-ভিত্তিক (`CLASS_NAME`, `FORIK_NAME`, `TEACHER_NAME_B`, …)
+  /// * প্রাতিষ্ঠানিক স্টাফ (`UID_NO`, `DEPT_NAME_B`, `DESIG_NAME_B`, …)
+  ///
+  /// দুটোই থাকলে আগে ক্লাস-তালিকা নেওয়া হয়, তারপর মোবাইল/নাম মিলিয়ে
+  /// স্টাফ-তথ্য (UID · বিভাগ · পদবি) যোগ হয় বা হালনাগাদ হয়
+  /// ([TeacherDirectory.mergeStaff]) — একই ব্যক্তি দুবার ঢোকে না।
+  ///
+  /// delete+seed **একই ট্রানজ্যাকশনে**, আর পার্স ব্যর্থ হলে
+  /// [rethrowOnError] true হলে রোলব্যাক (পুরনো তালিকা অক্ষত)।
+  ///
+  /// ⚠️ শিক্ষকের ছবি/ডকুমেন্ট এখানে মুছে না — শুধু পরিচয়-সংক্রান্ত কলাম
+  /// (`photo_*`) ব্যাচ-আপডেটেও ছোঁয়া হয় না, তাই ছবি ফাইল ও DB-র পাথ অক্ষত।
+  Future<int> importTeachersFromBytes(
+    List<int> bytes, {
+    bool replaceExisting = true,
+    bool rethrowOnError = true,
+  }) async {
+    List<TeacherInfo> teachers;
+    try {
+      teachers = await Isolate.run(() => _parseTeacherBytes(bytes));
+    } catch (e) {
+      // excel-প্যাকেজ ভিন্ন ভিন্ন ত্রুটি ছুঁড়ে (UnsupportedError/FormatException/…) —
+      // UI একটাই আকারে ধরতে পারে, তাই সবকিছু FormatException-এ বদলাই।
+      if (rethrowOnError) {
+        throw FormatException('শিক্ষক-ফাইল পড়া যায়নি (শুধু .xlsx)', e);
+      }
+      return 0;
+    }
+    if (teachers.isEmpty) {
+      if (rethrowOnError) {
+        throw const FormatException(
+            'ফাইলে শিক্ষক-তালিকা পাওয়া যায়নি (CLASS_NAME বা UID_NO কলাম দরকার)');
+      }
+      return 0;
+    }
+    final db = await database;
+    return await db.transaction((txn) async {
+      if (replaceExisting) {
+        await txn.delete('teachers');
+      }
+      final batch = txn.batch();
+      for (final t in teachers) {
+        batch.insert('teachers', t.toMap(),
+            conflictAlgorithm: ConflictAlgorithm.ignore);
+        // ইতোমধ্যে থাকা রো (replaceExisting=false) — শুধু প্রাতিষ্ঠানিক তথ্য বসাও
+        if (t.uid != null || t.department.isNotEmpty || t.designation.isNotEmpty) {
+          batch.update(
+            'teachers',
+            {
+              if (t.uid != null) 'uid': t.uid,
+              if (t.department.isNotEmpty) 'department': t.department,
+              if (t.designation.isNotEmpty) 'designation': t.designation,
+            },
+            where: 'class_name = ? AND forik = ?',
+            whereArgs: [t.className, t.forik],
+          );
+        }
+      }
+      await batch.commit(noResult: true);
+      return Sqflite.firstIntValue(
+              await txn.rawQuery('SELECT COUNT(*) FROM teachers')) ??
+          0;
+    });
+  }
+
+  /// isolate-এর ভেতরে চলে (ফাইলের দুই ধরনের শিট একসাথে মিলিয়ে ফেরে)।
+  static List<TeacherInfo> _parseTeacherBytes(List<int> bytes) {
+    final classes = TeacherDirectory.parseFromBytes(bytes);
+    final staff = TeacherDirectory.parseInfoFromBytes(bytes);
+    if (classes.isEmpty && staff.isEmpty) return const <TeacherInfo>[];
+    return TeacherDirectory.mergeStaff(classes, staff);
+  }
+
   /// শিক্ষক-তালিকা মুছে bundled xlsx থেকে নতুন করে সিড। রিটার্ন: পুনরুদ্ধারের পরে মোট শিক্ষক সংখ্যা।
   ///
   /// delete+seed **একই ট্রানজেকশনে**: asset পড়া/পার্স ব্যর্থ হলে রোলব্যাক হয়ে
@@ -1289,12 +1662,46 @@ class DatabaseHelper {
         'ON students(class_name, forik_no)');
   }
 
-  Future<void> importJsonIfEmpty() async {
+  /// বান্ডেল `Data_basic.json` থেকে ছাত্র তালিকা সিড — **শুধু ডেমো/ডেভেলপমেন্টের জন্য**।
+  ///
+  /// ⚠️ **ফ্রেশ ইনস্টলে এটি আর চলে না** (v19) — নিজে থেকে কোনো মাদ্রাসার তালিকা
+  /// ঢোকানো বন্ধ, কারণ অন্য মাদ্রাসার ছাত্র-নাম-মোবাইল ভুল ফোনে চলে আসত। এখন
+  /// ফ্রেশ ইনস্টল খালি থাকে; ব্যবহারকারী নিজের এক্সেল ইম্পোর্ট করে, অথবা
+  /// ওনবোর্ডিং-এর "ডেমো তথ্য দেখুন" চাপলে এই ফাংশনটি কল করা হয় ([seedBundledDemo]).
+  ///
+  /// ডেটা ইতোমধ্যে থাকলে কিছুই হয় না (idempotent)।
+  Future<void> importJsonIfEmpty({bool force = false}) async {
     final db = await instance.database;
     final count = Sqflite.firstIntValue(
             await db.rawQuery('SELECT COUNT(*) FROM students')) ??
         0;
     if (count > 0) return;
+    // ফ্রেশ ইনস্টলে নিজে থেকে ঢোকাব না — শুধু force/ডেমো পাথে
+    if (!force && (await dataSource()) != DataSource.bundled) return;
+    await _seedBundledStudents(db);
+  }
+
+  /// ডেমো/মালিক-মাদ্রাসার জন্য: বান্ডেল ছাত্র-তালিকা + শিক্ষক-তালিকা লোড।
+  ///
+  /// ওনবোর্ডিং স্ক্রিনের "ডেমো তথ্য দেখুন" বোতাম এটি কল করে এবং
+  /// `data_source=bundled` লিখে দেয় (পরে UI-তে ডেমো-ব্যাজ দেখানো যায়)।
+  /// রিটার্ন: ছাত্র-সংখ্যা।
+  Future<int> seedBundledDemo() async {
+    final db = await database;
+    await _seedTeachersFromAsset(db);
+    final students = Sqflite.firstIntValue(
+            await db.rawQuery('SELECT COUNT(*) FROM students')) ??
+        0;
+    if (students == 0) {
+      await _seedBundledStudents(db);
+    }
+    await markOnboarded(DataSource.bundled);
+    return Sqflite.firstIntValue(
+            await db.rawQuery('SELECT COUNT(*) FROM students')) ??
+        0;
+  }
+
+  Future<void> _seedBundledStudents(Database db) async {
     final String data = await rootBundle.loadString('assets/Data_basic.json');
     // 1.6MB JSON ডিকোড + হাজার খানেক রেকর্ড ম্যাপিং main isolate-এর বাইরে —
     // নাহলে প্রথম রানে UI freeze/ANR হয়।
@@ -1538,16 +1945,77 @@ class DatabaseHelper {
     return rows.map(ForikStat.fromRow).toList();
   }
 
+  /// **ক্লাস-সংজ্ঞা ফাইল থেকে বসানো** (মাস্টার ফাইলের `Classes` শিট)।
+  ///
+  /// [rows]-এর প্রতিটি মান: `class_name` (আবশ্যিক), `display_name`, `level`
+  /// (সংখ্যা), `is_active`, `sort_hint`। কোনো ক্লাস-নাম খালি হলে রো বাদ।
+  /// রিটার্ন: বসানো রো-সংখ্যা।
+  Future<int> saveClassDefs(List<Map<String, dynamic>> rows) async {
+    final db = await database;
+    final prepared = <Map<String, dynamic>>[];
+    for (final r in rows) {
+      final name = (r['class_name'] ?? '').toString().trim();
+      if (name.isEmpty) continue;
+      final levelRaw = (r['level'] ?? '').toString().trim();
+      final activeRaw = (r['is_active'] ?? '').toString().trim().toLowerCase();
+      prepared.add({
+        'class_name': name,
+        'display_name': (r['display_name'] ?? '').toString().trim().isEmpty
+            ? name
+            : (r['display_name']).toString().trim(),
+        'level': int.tryParse(levelRaw),
+        // "0"/"false"/"না" = বন্ধ; অন্য সব = চালু
+        'is_active': (activeRaw == '0' || activeRaw == 'false' || activeRaw == 'না')
+            ? 0
+            : 1,
+        'sort_hint': (r['sort_hint'] ?? '').toString().trim(),
+      });
+    }
+    if (prepared.isEmpty) return 0;
+    await db.transaction((txn) async {
+      await txn.delete('class_defs');
+      final batch = txn.batch();
+      for (final m in prepared) {
+        batch.insert('class_defs', m,
+            conflictAlgorithm: ConflictAlgorithm.replace);
+      }
+      await batch.commit(noResult: true);
+    });
+    return prepared.length;
+  }
+
+  /// সব ক্লাস-সংজ্ঞা (ক্রম অনুযায়ী) — খালি থাকলে `[]`।
+  Future<List<Map<String, dynamic>>> getClassDefs() async {
+    final db = await database;
+    return db.query('class_defs', orderBy: '''
+      level IS NULL ASC, level ASC, class_name COLLATE NOCASE ASC
+    ''');
+  }
+
   /// ডিস্টিংক্ট ক্লাস লিস্ট — ক্লাস ফিল্টার dropdown-এর জন্য।
+  ///
+  /// **সাজানোর ক্রম** `class_defs.level` থেকে (মাস্টার ফাইলের `Classes` শিট) —
+  /// ফাইল না থাকলে আগের মতো `students.class_level` ব্যবহার হয়। ফাইলের ক্রম
+  /// **সবসময় প্রাধান** — তাই মাদ্রাসা নিজের শিক্ষা-ক্রম ঠিক করতে পারে।
   Future<List<String>> getDistinctClasses() async {
     final db = await database;
     final rows = await db.rawQuery('''
-      SELECT class_name,
-             MIN(CAST(NULLIF(class_level, '') AS INTEGER)) AS level_order
-      FROM students
-      WHERE class_name IS NOT NULL AND class_name != ''
-      GROUP BY class_name
-      ORDER BY level_order IS NULL ASC, level_order ASC, class_name COLLATE NOCASE ASC
+      SELECT s.class_name AS class_name,
+             MIN(CAST(NULLIF(s.class_level, '') AS INTEGER)) AS level_order,
+             MIN(d.level) AS def_level,
+             MIN(CAST(NULLIF(d.sort_hint, '') AS INTEGER)) AS hint
+      FROM students s
+      LEFT JOIN class_defs d ON d.class_name = s.class_name
+      WHERE s.class_name IS NOT NULL AND s.class_name != ''
+      GROUP BY s.class_name
+      ORDER BY
+        def_level IS NULL ASC,
+        def_level ASC,
+        hint IS NULL ASC,
+        hint ASC,
+        level_order IS NULL ASC,
+        level_order ASC,
+        s.class_name COLLATE NOCASE ASC
     ''');
     return rows
         .map((r) => (r['class_name'] as String?) ?? '')

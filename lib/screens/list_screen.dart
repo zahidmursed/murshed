@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../db/database_helper.dart';
 import '../models/document.dart';
 import '../models/student.dart';
 import '../providers/student_provider.dart';
@@ -13,6 +14,7 @@ import 'camera_screen.dart';
 import 'document_dashboard_screen.dart';
 import 'export_screen.dart';
 import 'gallery_screen.dart';
+import 'onboarding_screen.dart';
 import 'settings_screen.dart';
 import 'student_edit_screen.dart';
 import 'student_report_screen.dart';
@@ -31,6 +33,11 @@ class ListScreen extends StatefulWidget {
 class _ListScreenState extends State<ListScreen> {
   final _searchCtrl = TextEditingController();
 
+  /// v19: ফ্রেশ ইনস্টলে ওনবোর্ডিং বাকি — তখন এই স্ক্রিনের বদলে
+  /// ওনবোর্ডিং দেখানো হয় (ফাইল ইমপোর্ট/ডেমো তথ্য)।
+  bool _checkingOnboarding = true;
+  bool _needsOnboarding = false;
+
   @override
   void initState() {
     super.initState();
@@ -40,10 +47,42 @@ class _ListScreenState extends State<ListScreen> {
     Future.microtask(provider.load);
     // S2: অ্যাপ খুললেই সুযোগ পেলে নিজে নিজে সিঙ্ক (লগইন না থাকলে নিষ্ক্রিয়)
     Future.microtask(() => sync.maybeAutoSync());
+    _checkOnboarding();
+  }
+
+  Future<void> _checkOnboarding() async {
+    var need = false;
+    try {
+      need = !(await DatabaseHelper.instance.isOnboarded());
+    } catch (_) {
+      need = false; // DB না থাকলে সাধারণ তালিকাই দেখাও
+    }
+    if (!mounted) return;
+    setState(() {
+      _needsOnboarding = need;
+      _checkingOnboarding = false;
+    });
+    if (!need) return;
+    // ব্যবহারকারী ইমপোর্ট/ডেমো না করা পর্যন্ত এই স্ক্রিনেই থাকবে
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        fullscreenDialog: true,
+        builder: (_) => const OnboardingScreen(),
+      ),
+    );
+    if (mounted) await context.read<StudentProvider>().load();
   }
 
   @override
   Widget build(BuildContext context) {
+    if (_checkingOnboarding) {
+      return const Scaffold(
+        body: Center(child: CircularProgressIndicator()),
+      );
+    }
+    if (_needsOnboarding) {
+      return const OnboardingScreen();
+    }
     return Scaffold(
       appBar: AppBar(
         title: Consumer<StudentProvider>(

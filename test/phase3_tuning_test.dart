@@ -31,7 +31,7 @@ void main() {
     });
 
     test('খোলার সময় WAL + synchronous=NORMAL + foreign_keys=ON বসে', () async {
-      await DatabaseHelper.instance.importJsonIfEmpty();
+      await DatabaseHelper.instance.importJsonIfEmpty(force: true);
       final db = await DatabaseHelper.instance.database;
 
       final journal = (await db.rawQuery('PRAGMA journal_mode')).first;
@@ -47,7 +47,7 @@ void main() {
     });
 
     test('নতুন DB-তে ক্লাস/ফরিক ইনডেক্স তৈরি হয় ও কোয়েরি ঠিক থাকে', () async {
-      await DatabaseHelper.instance.importJsonIfEmpty();
+      await DatabaseHelper.instance.importJsonIfEmpty(force: true);
       final db = await DatabaseHelper.instance.database;
 
       final indexNames = (await db.rawQuery(
@@ -82,7 +82,7 @@ void main() {
       );
     });
 
-    test('v13 ডেটাবেস খুললেই v14…v17 মাইগ্রেশন — ডেটা অটুট, ইনডেক্স/কলাম বসে',
+    test('v13 ডেটাবেস খুললেই v14…v20 মাইগ্রেশন — ডেটা অটুট, ইনডেক্স/কলাম বসে',
         () async {
       final path = p.join(tmpDir.path, 'dakhila.db');
 
@@ -116,9 +116,9 @@ void main() {
           reason: 'পুরনো ফাইল ডিফল্টে rollback-journal-এ থাকে');
       await legacy.close();
 
-      // helper খুললেই onConfigure + onUpgrade → v17
+      // helper খুললেই onConfigure + onUpgrade → v18
       final db = await DatabaseHelper.instance.database;
-      expect(await db.getVersion(), 17);
+      expect(await db.getVersion(), 20);
 
       final indexNames = (await db.rawQuery(
         "SELECT name FROM sqlite_master WHERE type = 'index' "
@@ -170,6 +170,17 @@ void main() {
             'sync_state',
           ]),
           reason: 'v17: ডক-কলাম');
+
+      // v18: প্রাতিষ্ঠানিক শিক্ষক/স্টাফ তথ্য (UID, বিভাগ, পদবি) — একই teachers
+      // টেবিলে যোগ হয়েছে এবং xlsx সিড থেকে মান বসেছে
+      expect(
+          teacherCols,
+          containsAll(<String>['uid', 'department', 'designation']),
+          reason: 'v18: UID/বিভাগ/পদবি');
+      final staffRow = await db.query('teachers',
+          where: 'uid IS NOT NULL', limit: 1);
+      expect(staffRow, isNotEmpty,
+          reason: 'v18: সিড থেকে UID-সহ স্টাফ-রো বসেছে');
 
       // ডেটা অটুট
       final rows =

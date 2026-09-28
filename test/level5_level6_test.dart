@@ -60,7 +60,7 @@ void main() {
     });
     await databaseFactory.setDatabasesPath(tmpDir.path);
 
-    await DatabaseHelper.instance.importJsonIfEmpty();
+    await DatabaseHelper.instance.importJsonIfEmpty(force: true);
     final s = await DatabaseHelper.instance.getStudentByDakhila('281');
     expect(s, isNotNull);
     expect(s!.motherName, 'রাহিমা');
