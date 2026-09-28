@@ -1,7 +1,7 @@
 name: dakhila_camera
 description: Camera app that saves image by DAKHILA value
 publish_to: 'none'
-version: 2.1.1+37
+version: 2.1.1+39
 environment:
   sdk: '>=3.0.0 <4.0.0'
 
@@ -24,7 +24,8 @@ dependencies:
   excel: ^4.0.6
   shared_preferences: ^2.5.5
   cunning_document_scanner: ^3.0.3
-  # APK à¦†à¦ªà¦¡à§‡à¦Ÿà§‡à¦° sha256 à¦¯à¦¾à¦šà¦¾à¦‡ (à¦†à¦—à§‡ à¦¥à§‡à¦•à§‡à¦‡ transitive â€” à¦¶à§à¦§à§ à¦¸à¦°à¦¾à¦¸à¦°à¦¿ à¦¬à§à¦¯à¦¬à¦¹à¦¾à¦° à¦˜à§‹à¦·à¦£à¦¾)
+  # APK ডাউনলোডে sha256 যাচাই (অ্যাপটি নিজেই হিসাব করে, কোনো
+      সার্ভার-সাইড হিসাব দরকার নেই — এটি শুধু যাচাইয়ের নিয়ম লেখা)
   crypto: ^3.0.7
 
 dev_dependencies:
@@ -39,6 +40,7 @@ flutter:
   assets:
     - assets/Data_basic.json
     - assets/Negran_Teacher_Name.xlsx
+    - assets/Teacher_info.xlsx
 
 flutter_launcher_icons:
   image_path: "assets/icon.png"
