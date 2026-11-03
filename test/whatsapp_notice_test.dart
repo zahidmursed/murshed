@@ -1,5 +1,5 @@
-import 'package:dakhila_camera/models/student.dart';
-import 'package:dakhila_camera/services/whatsapp_template_service.dart';
+import 'package:jamiatussunnah_apps/models/student.dart';
+import 'package:jamiatussunnah_apps/services/whatsapp_template_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {

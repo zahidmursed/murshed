@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 
 import '../models/sync_models.dart';
 import '../models/teacher_document.dart';
+import '../utils/lan_tls.dart';
 
 /// সার্ভার-কল ব্যর্থ হলে ছোঁড়া হয়। [status] = HTTP কোড (0 = নেটওয়ার্ক/টাইমআউট)।
 class SyncApiException implements Exception {
@@ -58,8 +59,13 @@ class SyncApi {
   }
 
   /// এককালীন HttpClient — কল শেষে বন্ধ করা হয় (লিক নয়)।
+  ///
+  /// F1: `https://` LAN সার্ভারের self-signed সার্টিফিকেট Dart-র নিজস্ব
+  /// রুট-স্টোরে থাকে না (Android-এ `network_security_config`-ও Dart-র জন্য
+  /// প্রযোজ্য নয়), তাই অ্যাসেটে পিন করা CA-র context বসে (`LanTls`)। context
+  /// না-মিললে ডিফল্ট — অর্থাৎ পুরোনো `http://` ফ্লো অক্ষত থাকে।
   HttpClient _client(int timeoutMs) {
-    return HttpClient()
+    return HttpClient(context: LanTls.context)
       ..connectionTimeout = Duration(milliseconds: timeoutMs)
       ..idleTimeout = const Duration(seconds: 5);
   }
@@ -72,12 +78,14 @@ class SyncApi {
     int timeoutMs = 20000,
   }) async {
     if (baseUrl.isEmpty) {
-      throw const SyncApiException(0, 'NO_SERVER', 'সার্ভারের ঠিকানা দেওয়া হয়নি');
+      throw const SyncApiException(
+          0, 'NO_SERVER', 'সার্ভারের ঠিকানা দেওয়া হয়নি');
     }
     final client = _client(timeoutMs);
     final limit = Duration(milliseconds: timeoutMs);
     try {
-      final req = await client.openUrl(method, _uri(file, query)).timeout(limit);
+      final req =
+          await client.openUrl(method, _uri(file, query)).timeout(limit);
       req.headers.set(HttpHeaders.acceptHeader, 'application/json');
       if (token.isNotEmpty) {
         req.headers.set(HttpHeaders.authorizationHeader, 'Bearer $token');
@@ -90,8 +98,7 @@ class SyncApi {
         req.add(bytes);
       }
       final res = await req.close().timeout(limit);
-      final text =
-          await res.transform(utf8.decoder).join().timeout(limit);
+      final text = await res.transform(utf8.decoder).join().timeout(limit);
       return _decode(res.statusCode, text);
     } on SyncApiException {
       rethrow;
@@ -138,6 +145,164 @@ class SyncApi {
   // endpoint-ভিত্তিক মেথড
   // ---------------------------------------------------------------------
 
+  // ---------------------------------------------------------------------
+  // চ্যাট (P১) — সরল GET/POST র‍্যাপার; endpoint-গুলো টোকেন-গার্ডে সার্ভার-সাইড
+  // অনুমোদন করে (সদস্যপদ না থাকলে 403 NOT_MEMBER), এখানে শুধু JSON আনা-নেওয়া।
+  // ---------------------------------------------------------------------
+
+  Future<Map<String, dynamic>> chatGet(String file,
+      [Map<String, String>? query, int timeoutMs = 20000]) {
+    return _json('GET', file, query: query, timeoutMs: timeoutMs);
+  }
+
+  Future<Map<String, dynamic>> chatPost(String file, Map<String, dynamic> body,
+      [int timeoutMs = 20000]) {
+    return _json('POST', file, body: body, timeoutMs: timeoutMs);
+  }
+
+  // ---------------------------------------------------------------------
+  // চ্যাটের ফাইল (P৭) — টুকরো-আপলোদ (raw PUT) ও Range-সহ ডাউনলোড
+  // ---------------------------------------------------------------------
+
+  /// `file_chunk.php` — একটি টুকরো raw body-তে পাঠায় (multipart নয়)।
+  ///
+  /// কেন raw PUT: `api/.htaccess`-এর `upload_max_filesize` ১২MB multipart
+  /// POST-কে আটকায়, কিন্তু ১MB টুকরোর raw বডি সেই সীমার বাইরে — ফলে ৫০MB
+  /// ভিডিও ছোট-ছোট রিট্রাই-যোগ্য অংশে যায়। [chunkSha256] দিলে সার্ভার প্রতি
+  /// টুকরো আলাদা মেলে (লাইনে করাপশন ধরা পড়ে, পুরো ফাইল নষ্ট হয় না)।
+  Future<Map<String, dynamic>> chatPutChunk(
+    String file,
+    Map<String, String> query,
+    List<int> bytes, {
+    String? chunkSha256,
+    int timeoutMs = 60000,
+  }) async {
+    if (baseUrl.isEmpty) {
+      throw const SyncApiException(
+          0, 'NO_SERVER', 'সার্ভারের ঠিকানা দেওয়া হয়নি');
+    }
+    final client = _client(timeoutMs);
+    final limit = Duration(milliseconds: timeoutMs);
+    try {
+      final req = await client.openUrl('PUT', _uri(file, query)).timeout(limit);
+      req.headers.set(HttpHeaders.acceptHeader, 'application/json');
+      req.headers
+          .set(HttpHeaders.contentTypeHeader, 'application/octet-stream');
+      if (token.isNotEmpty) {
+        req.headers.set(HttpHeaders.authorizationHeader, 'Bearer $token');
+      }
+      if (chunkSha256 != null && chunkSha256.isNotEmpty) {
+        req.headers.set('X-Chunk-Sha256', chunkSha256);
+      }
+      req.headers.contentLength = bytes.length;
+      req.add(bytes);
+      final res = await req.close().timeout(limit);
+      final text = await res.transform(utf8.decoder).join().timeout(limit);
+      return _decode(res.statusCode, text);
+    } on SyncApiException {
+      rethrow;
+    } on TimeoutException {
+      throw const SyncApiException(
+          0, 'TIMEOUT', 'টুকরো পাঠানো সময় শেষ হয়েছে');
+    } on SocketException catch (e) {
+      throw SyncApiException(
+          0, 'NETWORK', 'সংযোগ ব্যর্থ: ${e.osError?.message ?? e.message}');
+    } catch (e) {
+      if (e is SyncApiException) rethrow;
+      throw SyncApiException(0, 'UPLOAD_FAILED', 'টুকরো পাঠানো ব্যর্থ: $e');
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  /// `file_get.php?id=` → [savePath]-এ স্ট্রিম; `X-File-Sha256` মিলিয়ে দেখা হয়।
+  ///
+  /// [rangeFrom]/[rangeTo] দিলে `Range:` হেডার যায় (২০৬) — বড় ফাইল ছোট
+  /// মোবাইল-স্টোরেজে অর্ধেক থেকে চালিয়ে নামাতে, আর ভিডিও প্রগ্রেসিভ প্লে-এ।
+  Future<File> downloadAttachment({
+    required String attachmentId,
+    required String savePath,
+    int? rangeFrom,
+    int? rangeTo,
+    String? expectSha256,
+    void Function(int received, int total)? onProgress,
+    int timeoutMs = 300000,
+  }) async {
+    if (baseUrl.isEmpty) {
+      throw const SyncApiException(
+          0, 'NO_SERVER', 'সার্ভারের ঠিকানা দেওয়া হয়নি');
+    }
+    if (attachmentId.isEmpty) {
+      throw const SyncApiException(0, 'NO_FILE', 'ফাইলের আইডি নেই');
+    }
+    final client = _client(timeoutMs);
+    final limit = Duration(milliseconds: timeoutMs);
+    final dest = File(savePath);
+    if (await dest.exists()) await dest.delete();
+    await dest.parent.create(recursive: true);
+    try {
+      final req = await client
+          .getUrl(_uri('file_get.php', {'id': attachmentId}))
+          .timeout(limit);
+      req.headers.set(HttpHeaders.acceptHeader, '*/*');
+      if (token.isNotEmpty) {
+        req.headers.set(HttpHeaders.authorizationHeader, 'Bearer $token');
+      }
+      if (rangeFrom != null) {
+        req.headers
+            .set(HttpHeaders.rangeHeader, 'bytes=$rangeFrom-${rangeTo ?? ''}');
+      }
+      final res = await req.close().timeout(limit);
+      if (res.statusCode >= 400) {
+        throw SyncApiException(res.statusCode, 'HTTP_${res.statusCode}',
+            'ফাইল নামানো ব্যর্থ (${res.statusCode})');
+      }
+      final headerSha = res.headers.value('x-file-sha256');
+      await _writeResponse(res, dest,
+          onProgress: onProgress,
+          // অংশ (২০৬) নামালে পুরো-ফাইলের হ্যাশ মিলবে না — সেটি যাচাই বাদ
+          expectSha256: rangeFrom == null ? (expectSha256 ?? headerSha) : null);
+      return dest;
+    } on SyncApiException {
+      rethrow;
+    } on TimeoutException {
+      throw const SyncApiException(0, 'TIMEOUT', 'ফাইল নামানো সময় শেষ হয়েছে');
+    } on SocketException catch (e) {
+      throw SyncApiException(
+          0, 'NETWORK', 'সংযোগ ব্যর্থ: ${e.osError?.message ?? e.message}');
+    } catch (e) {
+      if (e is SyncApiException) rethrow;
+      throw SyncApiException(0, 'DOWNLOAD_FAILED', 'ফাইল নামানো ব্যর্থ: $e');
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  /// Range-সহ হেড-অনুরোধ: ফাইলটি আছে কি না + সাইজ/হ্যাশ (ডাউনলোডের আগে)।
+  Future<({int status, int size, String sha256})> attachmentProbe(
+      String attachmentId) async {
+    final client = _client(20000);
+    try {
+      final req = await client
+          .getUrl(_uri('file_get.php', {'id': attachmentId}))
+          .timeout(const Duration(seconds: 20));
+      req.headers.set(HttpHeaders.authorizationHeader, 'Bearer $token');
+      // মাত্র প্রথম ১ বাইট — হেডার (Content-Range/Size) পেলেই চলবে
+      req.headers.set(HttpHeaders.rangeHeader, 'bytes=0-0');
+      final res = await req.close().timeout(const Duration(seconds: 20));
+      final total = int.tryParse(RegExp(r'/(\d+)\s*$')
+                  .firstMatch(res.headers.value('content-range') ?? '')
+                  ?.group(1) ??
+              '') ??
+          res.contentLength;
+      final sha = (res.headers.value('x-file-sha256') ?? '').trim();
+      await res.drain<void>();
+      return (status: res.statusCode, size: total, sha256: sha);
+    } finally {
+      client.close(force: true);
+    }
+  }
+
   /// সার্ভার সচল কি না (লগইন ছাড়াই) — সেটিংসের "সংযোগ পরীক্ষা"।
   Future<PingResult> ping() async {
     final m = await _json('GET', 'ping.php', timeoutMs: 12000);
@@ -158,6 +323,21 @@ class SyncApi {
       'device': await DeviceInfo.read(),
     });
     return parseLogin(m);
+  }
+
+  Future<String> register({
+    required String email,
+    required String username,
+    required String fullName,
+    required String password,
+  }) async {
+    final m = await _json('POST', 'register.php', body: {
+      'email': email.trim(),
+      'username': username.trim(),
+      'full_name': fullName.trim(),
+      'password': password,
+    });
+    return '${m['message'] ?? 'আবেদন জমা হয়েছে।'}';
   }
 
   /// `login.php`-এর রেসপন্স → [LoginResult] (pure — টেস্টে সরাসরি ডাকা যায়)।
@@ -227,7 +407,8 @@ class SyncApi {
     int timeoutMs = 120000,
   }) async {
     if (baseUrl.isEmpty) {
-      throw const SyncApiException(0, 'NO_SERVER', 'সার্ভারের ঠিকানা দেওয়া হয়নি');
+      throw const SyncApiException(
+          0, 'NO_SERVER', 'সার্ভারের ঠিকানা দেওয়া হয়নি');
     }
     if (!await file.exists()) {
       throw const SyncApiException(0, 'NO_FILE', 'ফাইল খুঁজে পাওয়া যায়নি');
@@ -422,7 +603,8 @@ class SyncApi {
     int timeoutMs = 120000,
   }) async {
     if (baseUrl.isEmpty) {
-      throw const SyncApiException(0, 'NO_SERVER', 'সার্ভারের ঠিকানা দেওয়া হয়নি');
+      throw const SyncApiException(
+          0, 'NO_SERVER', 'সার্ভারের ঠিকানা দেওয়া হয়নি');
     }
     final client = _client(timeoutMs);
     final limit = Duration(milliseconds: timeoutMs);
@@ -466,8 +648,13 @@ class SyncApi {
   }
 
   /// সার্ভারে নতুন সংস্করণ আছে কি না যাচাই করে।
-  Future<AppUpdateInfo> checkVersion() async {
-    final m = await _json('GET', 'version.php', timeoutMs: 12000);
+  ///
+  /// [abi] দিলে সার্ভার সেই ABI-র ভ্যারিয়েন্ট দেখায় (`apk_pick()`) — split-per-abi
+  /// বিল্ডে ফোন তাই ১০০MB universal-এর বদলে নিজের ~৩৫MB ফাইল নামে, আর
+  /// ৩২-বিট ফোনে ৬৪-বিট ফাইল নেমে ইনস্টল-ব্যর্থ হওয়া আটকায়।
+  Future<AppUpdateInfo> checkVersion({String abi = ''}) async {
+    final m = await _json('GET', 'version.php',
+        query: abi.isEmpty ? null : {'abi': abi}, timeoutMs: 12000);
     return AppUpdateInfo.fromJson(m);
   }
 
@@ -479,12 +666,13 @@ class SyncApi {
     int timeoutMs = 300000,
   }) async {
     if (baseUrl.isEmpty) {
-      throw const SyncApiException(0, 'NO_SERVER', 'সার্ভারের ঠিকানা দেওয়া হয়নি');
+      throw const SyncApiException(
+          0, 'NO_SERVER', 'সার্ভারের ঠিকানা দেওয়া হয়নি');
     }
-    final cleanPath = downloadPath.startsWith('/')
-        ? downloadPath.substring(1)
-        : downloadPath;
-    final fileUrl = downloadPath.startsWith('http://') || downloadPath.startsWith('https://')
+    final cleanPath =
+        downloadPath.startsWith('/') ? downloadPath.substring(1) : downloadPath;
+    final fileUrl = downloadPath.startsWith('http://') ||
+            downloadPath.startsWith('https://')
         ? Uri.parse(downloadPath)
         : Uri.parse('$baseUrl/$cleanPath');
 
@@ -500,13 +688,14 @@ class SyncApi {
       final req = await client.getUrl(fileUrl).timeout(limit);
       final res = await req.close().timeout(limit);
       if (res.statusCode >= 400) {
-        throw SyncApiException(res.statusCode, 'HTTP_${res.statusCode}', 'ডাউনলোড ব্যর্থ (${res.statusCode})');
+        throw SyncApiException(res.statusCode, 'HTTP_${res.statusCode}',
+            'ডাউনলোড ব্যর্থ (${res.statusCode})');
       }
       await _writeResponse(res, destFile, onProgress: onProgress);
       return destFile;
     } on SocketException catch (e) {
-      throw SyncApiException(
-          0, 'NETWORK', 'ডাউনলোড সংযোগ ব্যর্থ: ${e.osError?.message ?? e.message}');
+      throw SyncApiException(0, 'NETWORK',
+          'ডাউনলোড সংযোগ ব্যর্থ: ${e.osError?.message ?? e.message}');
     } catch (e) {
       if (e is SyncApiException) rethrow;
       throw SyncApiException(0, 'DOWNLOAD_FAILED', 'APK ডাউনলোড ব্যর্থ: $e');
@@ -532,7 +721,8 @@ class SyncApi {
     int timeoutMs = 120000,
   }) async {
     if (baseUrl.isEmpty) {
-      throw const SyncApiException(0, 'NO_SERVER', 'সার্ভারের ঠিকানা দেওয়া হয়নি');
+      throw const SyncApiException(
+          0, 'NO_SERVER', 'সার্ভারের ঠিকানা দেওয়া হয়নি');
     }
     final client = _client(timeoutMs);
     final limit = Duration(milliseconds: timeoutMs);
@@ -564,11 +754,12 @@ class SyncApi {
     } on TimeoutException {
       throw const SyncApiException(0, 'TIMEOUT', 'ডাউনলোড টাইমআউট');
     } on SocketException catch (e) {
-      throw SyncApiException(
-          0, 'NETWORK', 'ডাউনলোড সংযোগ ব্যর্থ: ${e.osError?.message ?? e.message}');
+      throw SyncApiException(0, 'NETWORK',
+          'ডাউনলোড সংযোগ ব্যর্থ: ${e.osError?.message ?? e.message}');
     } catch (e) {
       if (e is SyncApiException) rethrow;
-      throw SyncApiException(0, 'DOWNLOAD_FAILED', 'ডকুমেন্ট ডাউনলোড ব্যর্থ: $e');
+      throw SyncApiException(
+          0, 'DOWNLOAD_FAILED', 'ডকুমেন্ট ডাউনলোড ব্যর্থ: $e');
     } finally {
       client.close(force: true);
     }
@@ -585,7 +776,8 @@ class SyncApi {
     int timeoutMs = 120000,
   }) async {
     if (baseUrl.isEmpty) {
-      throw const SyncApiException(0, 'NO_SERVER', 'সার্ভারের ঠিকানা দেওয়া হয়নি');
+      throw const SyncApiException(
+          0, 'NO_SERVER', 'সার্ভারের ঠিকানা দেওয়া হয়নি');
     }
     final client = _client(timeoutMs);
     final limit = Duration(milliseconds: timeoutMs);
@@ -594,8 +786,8 @@ class SyncApi {
     await dest.parent.create(recursive: true);
     try {
       final req = await client
-          .getUrl(_uri('fetch_teacher.php',
-              {'class_name': className, 'forik': forik}))
+          .getUrl(_uri(
+              'fetch_teacher.php', {'class_name': className, 'forik': forik}))
           .timeout(limit);
       req.headers.set(HttpHeaders.acceptHeader, '*/*');
       if (token.isNotEmpty) {
@@ -691,7 +883,7 @@ class DeviceInfo {
 
   // চ্যানেলের নাম MainActivity-এর channelName-এর হুবহু সমান হতে হবে —
   // ভিন্ন হলে কলটি নীরবে ফাঁকা ফেরত দেয় (ভুল নাম হলে কোনো ত্রুটিও দেখায় না)।
-  static const _channel = MethodChannel('dakhila_camera/gallery');
+  static const _channel = MethodChannel('jamiatussunnah_apps/gallery');
 
   /// ফোনের তথ্য পড়ে (Android-এ MethodChannel, অন্যায় খালি মান)।
   ///

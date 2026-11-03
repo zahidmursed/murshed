@@ -57,6 +57,13 @@ $st = db()->prepare('SELECT photo_path FROM teachers WHERE class_name = ? AND fo
 $st->bind_param('ss', $className, $forik);
 $st->execute();
 $prev = $st->get_result()->fetch_assoc();
+$st = db()->prepare('SELECT uid FROM teachers WHERE class_name = ? AND forik = ? LIMIT 1');
+$st->bind_param('ss', $className, $forik);
+$st->execute();
+$teacher = $st->get_result()->fetch_assoc() ?: [];
+$st->close();
+$teacherUid = (int)($teacher['uid'] ?? 0);
+if ($teacherUid <= 0) fail('UID', 'এই শিক্ষকের UID সেট করা নেই; আগে UID যোগ করুন', 422);
 
 $slug = function (string $s): string {
     // অনুমোদিত: অক্ষর, সংখ্যা ও **মার্ক** (\p{M})। মার্ক না রাখলে বাংলার
@@ -68,14 +75,14 @@ $slug = function (string $s): string {
     // দুটি ভিন্ন ক্লাস-নাম একই ফোল্ডারে গিয়ে একে অন্যের ছবি মুছে ফেলত
     return $clean === $s ? $clean : $clean . '-' . substr(sha1($s), 0, 8);
 };
-$relDir  = 'teachers/' . $slug($className) . '/' . ($forik === '' ? 'all' : $slug($forik));
+$relDir  = 'teachers/' . $teacherUid;
 $absDir  = UPLOAD_DIR . '/' . $relDir;
 if (!is_dir($absDir) && !mkdir($absDir, 0755, true) && !is_dir($absDir)) {
     fail('IO', 'আপলোড-ফোল্ডার তৈরি ব্যর্থ', 500);
 }
 // ফাইলের নামে **শিক্ষকের নাম** (admin প্যানেল/ফাইল-ম্যানেজারে চেনা সহজ হয়);
 // নাম না থাকলে আগের মতো `photo`
-$fileBase = $slug($nameBn !== '' ? $nameBn : ($nameEn !== '' ? $nameEn : 'photo'));
+$fileBase = 'PHOTO';
 $relPath = "$relDir/$fileBase.$ext";
 $absPath = UPLOAD_DIR . '/' . $relPath;
 if (!move_uploaded_file($file['tmp_name'], $absPath)) {

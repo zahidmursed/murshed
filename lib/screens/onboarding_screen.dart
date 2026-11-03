@@ -12,9 +12,15 @@ import '../db/database_helper.dart';
 import '../import/master_import_service.dart';
 import '../providers/student_provider.dart';
 import 'import_report_screen.dart';
+import 'import_guide_screen.dart';
 
 class OnboardingScreen extends StatefulWidget {
-  const OnboardingScreen({super.key});
+  const OnboardingScreen({super.key, this.onDone});
+
+  /// S1: `ListScreen` এই স্ক্রিনটি **নিজের বডি** হিসেবে দেখায় (পুশ নয়) — তখন
+  /// সফল ইমপোর্ট/ডেমোর পরে রুট পপ না করে এই কলব্যাকটি ডাকা হয় (নইলে স্ক্রিনটি
+  /// আবার দেখা যেত / অ্যাপ বন্ধ হয়ে যেত)। `null` হলে পুরনো আচরণ: `pop(true)`।
+  final VoidCallback? onDone;
 
   @override
   State<OnboardingScreen> createState() => _OnboardingScreenState();
@@ -83,6 +89,17 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                           style: TextStyle(fontSize: 15)),
                     ),
                   ),
+                  const SizedBox(height: 6),
+                  // 📗 কোন কলাম-নামে এক্সেল বানাবেন — হাতের কাছেই
+                  TextButton.icon(
+                    onPressed: () => Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                          builder: (_) => const ImportGuideScreen()),
+                    ),
+                    icon: const Icon(Icons.menu_book, size: 18),
+                    label: const Text('📗 এক্সেল-ফাইলের কলাম-নাম গাইড'),
+                  ),
                   if (_busy) ...[
                     const SizedBox(height: 20),
                     const Center(child: CircularProgressIndicator()),
@@ -128,18 +145,31 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
       // ৩) বসানো
       final report = await MasterImportService.apply(result);
       if (!mounted) return;
-      await context.read<StudentProvider>().load();
-      if (!mounted) return;
+      if (widget.onDone == null) {
+        // পুশ-করা রুট (পুরনো ব্যবহার) — নিজেই ডেটা রিফ্রেশ করে রুট পপ করি
+        await context.read<StudentProvider>().load();
+        if (!mounted) return;
+      }
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('✅ ${report.message}')),
       );
-      Navigator.of(context).pop(true);
+      _finish();
     } catch (e) {
       if (mounted) {
         setState(() => _error = 'ফাইল পড়া যায়নি — $e');
       }
     } finally {
       if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  /// সফল শেষে — `onDone` থাকলে সেটাই ডাকি, নইলে পুরনো মতো রুট পপ।
+  void _finish() {
+    final done = widget.onDone;
+    if (done != null) {
+      done();
+    } else {
+      Navigator.of(context).pop(true);
     }
   }
 
@@ -151,9 +181,11 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
     try {
       await DatabaseHelper.instance.seedBundledDemo();
       if (!mounted) return;
-      await context.read<StudentProvider>().load();
-      if (!mounted) return;
-      Navigator.of(context).pop(true);
+      if (widget.onDone == null) {
+        await context.read<StudentProvider>().load();
+        if (!mounted) return;
+      }
+      _finish();
     } catch (e) {
       if (mounted) setState(() => _error = 'ডেমো তথ্য লোড ব্যর্থ — $e');
     } finally {

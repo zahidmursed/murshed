@@ -1,5 +1,5 @@
 <#
-  Dakhila Camera — সার্ভার স্মোক-টেস্ট (XAMPP / cPanel)
+  Jamiatussunnah Apps — সার্ভার স্মোক-টেস্ট (XAMPP / cPanel)
   ---------------------------------------------------------------
   কী যাচাই করে: লগইন (সফল+ব্যর্থ), টোকেন-গার্ড, তালিকা-pull,
   ছবি-আপলোড (sha256-dedup সহ), ছবি-ডাউনলোড (hash মিলিয়ে), admin পরিসংখ্যান,
@@ -69,7 +69,7 @@ function Send-Photo([string]$url, [string]$token, [string]$dakhila, [string]$doc
   return @{ status = [int]$resp.StatusCode; data = $json; raw = $body }
 }
 
-Write-Host "`n=== Dakhila Camera সার্ভার-পরীক্ষা — $Base ===" -ForegroundColor Cyan
+Write-Host "`n=== Jamiatussunnah Apps সার্ভার-পরীক্ষা — $Base ===" -ForegroundColor Cyan
 
 # ১. লগইন
 $r = Call 'POST' "$Base/login.php" '' (@{ email = $Email; password = $Password; device_id = 'smoke-test' } | ConvertTo-Json)

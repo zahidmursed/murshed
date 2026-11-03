@@ -1,0 +1,101 @@
+{
+  // Dakhila Camera — VS Code টাস্ক। Ctrl+Shift+B → ডিফল্ট "APK: বিল্ড (build+1)"।
+  // প্রতিটি বিল্ড-টাস্ক বিল্ড নম্বর স্বয়ংক্রিয়ভাবে +1 করে (tool/build-apk.ps1),
+  // তাই Android-এ আপডেট-ইনস্টল সবসময় কাজ করবে। ভার্সন-নেম বাড়াতে
+  // "APK: বিল্ড (build+1 · patch+1)" ব্যবহার করুন।
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "APK: বিল্ড (build+1)",
+      "detail": "build+1 · split-per-abi · keystore লাগবে · updates/-এ কপি",
+      "type": "shell",
+      "command": "pwsh",
+      "args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "${workspaceFolder}/tool/build-apk.ps1"],
+      "group": { "kind": "build", "isDefault": true },
+      "problemMatcher": [],
+      "presentation": { "reveal": "always", "panel": "shared", "clear": true }
+    },
+    {
+      "label": "APK: বিল্ড (build+1 · patch+1)",
+      "detail": "উপরের মতোই, তবে version-name-ও বাড়ে (2.1.1 → 2.1.2)",
+      "type": "shell",
+      "command": "pwsh",
+      "args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "${workspaceFolder}/tool/build-apk.ps1", "-VersionBump", "patch"],
+      "problemMatcher": [],
+      "presentation": { "reveal": "always", "panel": "shared", "clear": true }
+    },
+    {
+      "label": "APK: ইউনিভার্সাল (build+1)",
+      "detail": "এক ফাইল, সব ABI — ফোনের আর্কিটেকচার না জানা থাকলে",
+      "type": "shell",
+      "command": "pwsh",
+      "args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "${workspaceFolder}/tool/build-apk.ps1", "-Universal"],
+      "problemMatcher": [],
+      "presentation": { "reveal": "always", "panel": "shared", "clear": true }
+    },
+    {
+      "label": "APK: ট্রায়াল ৩০ দিন (build+1)",
+      "type": "shell",
+      "command": "pwsh",
+      "args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "${workspaceFolder}/tool/build-apk.ps1", "-Trial", "-TrialDays", "30"],
+      "problemMatcher": [],
+      "presentation": { "reveal": "always", "panel": "shared", "clear": true }
+    },
+    {
+      "label": "APK: ট্রায়াল ৬০ দিন (build+1)",
+      "type": "shell",
+      "command": "pwsh",
+      "args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "${workspaceFolder}/tool/build-apk.ps1", "-Trial", "-TrialDays", "60"],
+      "problemMatcher": [],
+      "presentation": { "reveal": "always", "panel": "shared", "clear": true }
+    },
+    {
+      "label": "APK: বিল্ড (নম্বর না বাড়িয়ে)",
+      "detail": "একই build number দিয়ে আবার বিল্ড (পরীক্ষার জন্য)",
+      "type": "shell",
+      "command": "pwsh",
+      "args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "${workspaceFolder}/tool/build-apk.ps1", "-NoBump"],
+      "problemMatcher": [],
+      "presentation": { "reveal": "always", "panel": "shared", "clear": true }
+    },
+    {
+      "label": "বিল্ড: শুধু হিসাব দেখাও (DryRun)",
+      "detail": "কিছু বিল্ড না করে কোন ভার্সন/বিল্ড-নম্বর হতো তা দেখায়",
+      "type": "shell",
+      "command": "pwsh",
+      "args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "${workspaceFolder}/tool/build-apk.ps1", "-DryRun"],
+      "problemMatcher": [],
+      "presentation": { "reveal": "always", "panel": "shared", "clear": true }
+    },
+    {
+      "label": "যাচাই: flutter analyze",
+      "type": "shell",
+      "command": "flutter",
+      "args": ["analyze"],
+      "problemMatcher": [],
+      "presentation": { "reveal": "always", "panel": "shared", "clear": true }
+    },
+    {
+      "label": "যাচাই: flutter test",
+      "type": "shell",
+      "command": "flutter",
+      "args": ["test"],
+      "problemMatcher": [],
+      "presentation": { "reveal": "always", "panel": "shared", "clear": true }
+    },
+    {
+      "label": "যাচাই: analyze + test",
+      "detail": "analyze পাস করলে test চালায় (একই টার্মিনালে)",
+      "type": "shell",
+      "command": "pwsh",
+      "args": [
+        "-NoProfile",
+        "-ExecutionPolicy", "Bypass",
+        "-Command",
+        "flutter analyze; if ($LASTEXITCODE -eq 0) { flutter test } else { exit $LASTEXITCODE }"
+      ],
+      "problemMatcher": [],
+      "presentation": { "reveal": "always", "panel": "shared", "clear": true }
+    }
+  ]
+}

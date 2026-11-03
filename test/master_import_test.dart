@@ -1,11 +1,13 @@
 /// **পর্ব ২ — মাস্টার-ফাইল ইমপোর্ট ইঞ্জিন** (ড্রাই-রান + বসানো)।
 /// যাচাই করে: ডেটা-ভিত্তিক কলাম-ম্যাপিং, ফ্যাটাল-নয়-ব্যর্থতা, ড্রাই-রানে
 /// কিছু না লেখা, ক্লাস-ক্রম ফাইল থেকে, ছবি/সম্পাদনা অক্ষত থাকা।
+library;
+
 import 'dart:io';
 
-import 'package:dakhila_camera/db/database_helper.dart';
-import 'package:dakhila_camera/import/master_file_parser.dart';
-import 'package:dakhila_camera/import/master_import_service.dart';
+import 'package:jamiatussunnah_apps/db/database_helper.dart';
+import 'package:jamiatussunnah_apps/import/master_file_parser.dart';
+import 'package:jamiatussunnah_apps/import/master_import_service.dart';
 import 'package:excel/excel.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
@@ -290,7 +292,7 @@ void main() {
       await databaseFactory.setDatabasesPath(tmpDir.path);
 
       final empty = Excel.createExcel();
-      empty['Something']..appendRow([TextCellValue('a')]);
+      empty['Something'].appendRow([TextCellValue('a')]);
       final report = await MasterImportService.apply(
           MasterFileParser.parse(empty.encode()!));
       expect(report.applied, isFalse);

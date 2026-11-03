@@ -11,11 +11,13 @@ import '../db/database_helper.dart';
 import '../models/document.dart';
 import '../models/forik_stat.dart';
 import '../models/student.dart';
+import '../services/app_boot.dart';
 import '../services/storage_service.dart';
 import '../utils/excel_parser.dart';
 import '../utils/gallery_saver.dart';
 import '../utils/image_processor.dart';
 import '../utils/name_transliterator.dart';
+import '../utils/task_controller.dart';
 
 class StudentProvider extends ChangeNotifier {
   StudentProvider({SharedPreferences? prefs}) : _prefs = prefs {
@@ -264,7 +266,14 @@ class StudentProvider extends ChangeNotifier {
   /// (পারমিশন/ফোন-বদল) ডেটা হারানোর ঝুঁকি এড়াতে heal শুধু মেরামত করে।
   Future<void> _healPhotoPaths() async {
     final fixed = <String, String>{};
+    var scanned = 0;
     for (final s in _students) {
+      // S5: প্রতি ১৫০ জন পর একবার ইভেন্ট-লুপে ছাড়ি — হাজার ফাইল-চেক হলেও
+      // main-isolate আটকে না (UI জ্যাম হয় না)।
+      if (scanned > 0 && scanned % 150 == 0) {
+        await Future<void>.delayed(Duration.zero);
+      }
+      scanned++;
       final photoDoc = _docs[s.dakhila]?[DocType.PHOTO];
       // এই ছাত্রের কোনো photo আলামতই নেই — দ্রুত বাদ
       if (photoDoc == null && s.isCaptured != 1) continue;
@@ -328,13 +337,21 @@ class StudentProvider extends ChangeNotifier {
   /// নম্বর, জন্ম-তথ্য…) দিয়ে ছাত্র-তথ্য আপডেট; খালি সেল অ্যাপ-মান নষ্ট করে না।
   /// রিটার্ন: (matched = ফাইলের রো-সংখ্যা, applied = সত্যিই আপডেট হওয়া ছাত্র)।
   Future<({int matched, int applied})> importStudentUpdatesFromXlsx(
-      String path) async {
+      String path, {
+    TaskController? task,
+  }) async {
     final bytes = await File(path).readAsBytes();
+    task?.progress(0, total: 2);
+    task?.checkpoint(); // পার্সের আগে — এখনো কিছু লেখা হয়নি
     final updates = await Isolate.run(
         () => ExcelParser.parseUpdateFromBytes(bytes));
+    task?.progress(1, total: 2);
+    task?.checkpoint(); // লেখার ঠিক আগে (নিয়ম: ট্রানজ্যাকশনের আগে ক্যানসেল)
+    task?.committing(label: 'আপডেট লেখা হচ্ছে...');
     final applied =
         await DatabaseHelper.instance.bulkApplyStudentUpdates(updates);
     await load(); // মেমোরি রিফ্রেশ — লিস্ট/রিপোর্টে সাথে সাথে দেখা যায়
+    task?.progress(2, total: 2);
     return (matched: updates.length, applied: applied);
   }
 
@@ -421,22 +438,49 @@ class StudentProvider extends ChangeNotifier {
 
   Future<void>? _loadQueue;
 
+  /// ব্যাকগ্রাউন্ড enrich চলছে কি না (একই সময়ে দুটি না চলার জন্য)।
+  bool _enriching = false;
+
+  /// dispose হয়েছে কি না — ব্যাকগ্রাউন্ড কাজ শেষে ভুল notify এড়াতে।
+  bool _disposed = false;
+
   /// reentrancy guard: চলমান load থাকলে সেটার পরে নতুনটা চলে — দ্রুত
   /// ফিল্টার ট্যাপে পুরনো/নতুন ফলাফল মিশে যাওয়া (interleaving) আটকায়;
   /// শেষে সর্বশেষ ফিল্টারের ফলাফলই পর্দায় থাকে।
-  Future<void> load() {
+  Future<void> load() => _enqueueLoad(deferHeavy: false);
+
+  /// **প্রথম-ফ্রেম দ্রুত পথ (S1)** — তালিকা আনে, কিন্তু ভারী ধাপ
+  /// (`_healPhotoPaths` — হাজারো ফাইল-চেক, ও `getForikStats`) **ব্যাকগ্রাউন্ডে**
+  /// যায়, তাই অ্যাপ খোলার সময় পর্দা আটকায় না। enrich শেষ হলে তালিকা নিজে
+  /// থেকেই হালনাগাদ হয় (`notifyListeners`)।
+  ///
+  /// নিশ্চিত/ডিটারমিনিস্টিক আচরণ দরকার হলে (ইমপোর্ট, সম্পাদনা, টেস্ট) — আগের
+  /// মতো `load()` ব্যবহার করুন; সেটি সব ধাপ শেষ করে ফেরে।
+  Future<void> loadFast() => _enqueueLoad(deferHeavy: true);
+
+  Future<void> _enqueueLoad({required bool deferHeavy}) {
     final prev = _loadQueue;
     final future = () async {
       try {
         await prev;
       } catch (_) {}
-      await _doLoad();
+      await _doLoad(deferHeavy: deferHeavy);
     }();
     _loadQueue = future;
     return future;
   }
 
-  Future<void> _doLoad() async {
+  /// ব্যাকগ্রাউন্ড enrich শেষ হওয়া পর্যন্ত অপেক্ষা (টেস্টের জন্য)।
+  @visibleForTesting
+  Future<void> waitForBackground() async {
+    // enrich শুরু হতেই পারে (এক টিক দেরিতে) — তাই আগে এক ফ্রেম ছেড়ে দিই
+    await Future<void>.delayed(Duration.zero);
+    while (_enriching) {
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+    }
+  }
+
+  Future<void> _doLoad({bool deferHeavy = false}) async {
     isLoading = true;
     notifyListeners();
     try {
@@ -446,6 +490,10 @@ class StudentProvider extends ChangeNotifier {
       // v19: হাতে বদলানো নাম না থাকলে মাস্টার-ফাইলের নাম (app_meta) দেখাও
       if (institutionName.isEmpty) {
         institutionName = await DatabaseHelper.instance.instituteName();
+        if (institutionName.isNotEmpty) {
+          // পরের রানে প্রথম ফ্রেমেই প্রতিষ্ঠানের নাম দেখা যাবে (prefs ক্যাশ)
+          unawaited(AppBoot.setInstituteName(institutionName));
+        }
       }
       final String? classFilter = selectedClass.isEmpty ? null : selectedClass;
       classes = await DatabaseHelper.instance.getDistinctClasses();
@@ -460,10 +508,12 @@ class StudentProvider extends ChangeNotifier {
       // মূল সত্য; নইলে ডক আছে কিন্তু is_captured=0 এমন রেকর্ড মেরামত হতো না
       // (হেডারের তোলা/বাকি, ফরিক chip ও ZIP export ভুল দেখাত)।
       _docs = await DatabaseHelper.instance.getAllDocumentsMap();
-      await _healPhotoPaths();
-      _forikStats = await DatabaseHelper.instance.getForikStats(
-        classFilter: classFilter,
-      );
+      if (!deferHeavy) {
+        await _healPhotoPaths();
+        _forikStats = await DatabaseHelper.instance.getForikStats(
+          classFilter: classFilter,
+        );
+      }
       isLoading = false;
       if (_query.isEmpty) {
         _filtered = _students;
@@ -472,11 +522,27 @@ class StudentProvider extends ChangeNotifier {
         // ফরিক পরিবর্তনের পরেও চলমান সার্চ প্রযোজ্য থাকবে
         await _runSearch(_query);
       }
+      if (deferHeavy) unawaited(_enrichInBackground());
     } finally {
       // যেকোনো DB/IO এরর হলেও `isLoading` সত্য আটকে থাকে না — নইলে লিস্ট
       // স্ক্রিন চিরকালের স্পিনারে ঢাকা পড়ে থাকত (আগে try/finally ছিল না)।
       isLoading = false;
       notifyListeners();
+    }
+  }
+
+  /// ভারী ধাপ (S1): ফটো-পাথ সেলফ-হিল + ফরিক-পরিসংখ্যান — UI আটকাবে না।
+  Future<void> _enrichInBackground() async {
+    if (_enriching) return;
+    _enriching = true;
+    try {
+      await _healPhotoPaths();
+      await _refreshForikStats();
+      if (!_disposed) notifyListeners();
+    } catch (e) {
+      debugPrint('Background enrich failed: $e');
+    } finally {
+      _enriching = false;
     }
   }
 
@@ -564,6 +630,43 @@ class StudentProvider extends ChangeNotifier {
     } else {
       await _prefs?.setString('institutionLogoPath', path);
     }
+    notifyListeners();
+  }
+
+  // ---- S1/S2: ওনবোর্ডিং-অবস্থা ----------------------------------------------
+
+  /// ওনবোর্ডিং স্ক্রিন দেখানো দরকার কি না — প্রিফস-ক্যাশ (`AppBoot`) থেকে শুরু
+  /// হয়, DB-যাচাই (`ListScreen._verifyOnboarding`) বা রিসেটে হালনাগাদ হয়।
+  /// `ListScreen` শুধু এটিই দেখে সিদ্ধান্ত নেয়, তাই রিসেটের পর রিস্টার্ট
+  /// ছাড়াই ওনবোর্ডিং পর্দা ফিরে আসে।
+  bool needsOnboarding = !AppBoot.onboarded;
+
+  void setNeedsOnboarding(bool value) {
+    if (needsOnboarding == value) return;
+    needsOnboarding = value;
+    AppBoot.setOnboarded(!value); // ক্যাশ — পরের খোলাতেও মিলবে
+    notifyListeners();
+  }
+
+  /// **S2 — নতুন মাদ্রাসার জন্য ইন-মেমরি পরিষ্কার**: প্রতিষ্ঠান-নাম/লোগো,
+  /// ফিল্টার, তালিকা, ডক-ম্যাপ, ফরিক-পরিসংখ্যান সব ফাঁকা + ওনবোর্ডিং পর্দায়
+  /// ফিরে যাই। (ডেটাবেস ও প্রিফসের কাজ `ResetService` করে।)
+  Future<void> clearForNewMadrasa() async {
+    institutionName = '';
+    institutionLogoPath = null;
+    selectedClass = '';
+    selectedForik = '';
+    _query = '';
+    _students = <Student>[];
+    _filtered = <Student>[];
+    _docs = {};
+    _forikStats = <ForikStat>[];
+    classes = <String>[];
+    foriks = <String>[];
+    await _prefs?.remove('institutionName');
+    await _prefs?.remove('institutionLogoPath');
+    needsOnboarding = true;
+    await AppBoot.setOnboarded(false);
     notifyListeners();
   }
 
@@ -794,6 +897,7 @@ class StudentProvider extends ChangeNotifier {
   /// রিটার্ন: রিকভার হওয়া ছবির সংখ্যা।
   Future<int> recoverFromGallery({
     void Function(int done, int total)? onProgress,
+    TaskController? task,
   }) async {
     final names = (await GallerySaver.listGalleryPhotos()).toSet();
     final all = await DatabaseHelper.instance.getAllStudents();
@@ -811,7 +915,9 @@ class StudentProvider extends ChangeNotifier {
 
     var done = 0;
     var restored = 0;
+    task?.setTotal(targets.length);
     for (final s in targets) {
+      task?.checkpoint(); // S6: "বাতিল" চাইলে এখানেই থেমে যায়
       final name = '${s.dakhila}.jpg';
       // বাগ ফিক্স: v2 লেআউটে রিকভারি — documentPath নিজেই ফোল্ডার তৈরি করে দেয়।
       final dest = await StorageService.documentPath(
@@ -845,6 +951,7 @@ class StudentProvider extends ChangeNotifier {
       }
       done++;
       onProgress?.call(done, targets.length);
+      task?.progress(done);
     }
     if (restored > 0) {
       await _refreshForikStats();
@@ -858,6 +965,7 @@ class StudentProvider extends ChangeNotifier {
   /// ব্যর্থ হলেও পুরনো ফাইল অক্ষত থাকে।
   Future<int> migrateStorageToV2({
     void Function(int done, int total)? onProgress,
+    TaskController? task,
   }) async {
     final all = await DatabaseHelper.instance.getAllStudents();
     final docsByDakhila = await DatabaseHelper.instance.getAllDocumentsMap();
@@ -888,7 +996,9 @@ class StudentProvider extends ChangeNotifier {
     }
     var done = 0;
     var moved = 0;
+    task?.setTotal(targets.length);
     for (final (student, doc) in targets) {
+      task?.checkpoint(); // S6: "বাতিল" চাইলে এখানেই থেমে যায়
       final oldPath = doc.filePath; // mutation-এর আগে source path ধরে রাখি
       final newPath = await StorageService.copyToStudentFolder(
         className: student.className,
@@ -938,6 +1048,7 @@ class StudentProvider extends ChangeNotifier {
       }
       done++;
       onProgress?.call(done, targets.length);
+      task?.progress(done);
     }
     if (moved > 0) notifyListeners();
     return moved;
@@ -1071,10 +1182,14 @@ class StudentProvider extends ChangeNotifier {
 
   /// Phase 7: `281_BIRTH.pdf` নামের একাধিক ফাইল একসাথে ইমপোর্ট।
   Future<({int assigned, int skipped})> bulkImportDocuments(
-      List<String> paths) async {
+      List<String> paths, {
+    TaskController? task,
+  }) async {
     var assigned = 0;
     var skipped = 0;
+    task?.setTotal(paths.length);
     for (final path in paths) {
+      task?.checkpoint(); // S6: "বাতিল" চাইলে এখানেই থেমে যায়
       final parsed = parseBulkDocName(p.basename(path));
       if (parsed == null) {
         skipped++;
@@ -1087,6 +1202,7 @@ class StudentProvider extends ChangeNotifier {
       } catch (_) {
         skipped++;
       }
+      task?.progress(assigned + skipped);
     }
     return (assigned: assigned, skipped: skipped);
   }
@@ -1100,6 +1216,7 @@ class StudentProvider extends ChangeNotifier {
     DocType type, {
     void Function(int done, int total)? onProgress,
     bool Function()? shouldStop,
+    TaskController? task,
   }) async {
     final stagedCount = await GallerySaver.pickAndStageFolder();
     if (stagedCount == null) throw StateError('বাতিল করা হয়েছে');
@@ -1142,6 +1259,7 @@ class StudentProvider extends ChangeNotifier {
       } catch (_) {}
       done++;
       onProgress?.call(done, files.length);
+      task?.progress(done);
     }
     try {
       if (await stageDir.exists()) await stageDir.delete(recursive: true);
@@ -1159,6 +1277,7 @@ class StudentProvider extends ChangeNotifier {
   /// PDF অ্যাপের নিজের FORM folder-এ থাকে; MediaStore image album-এ PDF রাখা হয় না।
   Future<int> backupAllToGallery({
     void Function(int done, int total)? onProgress,
+    TaskController? task,
   }) async {
     final docs = await DatabaseHelper.instance.getAllDocumentsMap();
     final imageDocs = docs.values
@@ -1167,7 +1286,9 @@ class StudentProvider extends ChangeNotifier {
         .toList();
     var done = 0;
     var ok = 0;
+    task?.setTotal(imageDocs.length);
     for (final doc in imageDocs) {
+      task?.checkpoint(); // S6: "বাতিল" চাইলে এখানেই থেমে যায়
       final f = File(doc.filePath);
       if (await f.exists()) {
         final fileName = doc.type == DocType.PHOTO
@@ -1181,35 +1302,55 @@ class StudentProvider extends ChangeNotifier {
       }
       done++;
       onProgress?.call(done, imageDocs.length);
+      task?.progress(done);
     }
     return ok;
   }
 
   /// ডিভাইস থেকে বাছাই করা JSON ফাইল ইমপোর্ট (পুরনো ডেটার বদলে)।
-  Future<ReplaceReport> importFromJsonFile(String filePath) async {
+  Future<ReplaceReport> importFromJsonFile(String filePath,
+      {TaskController? task}) async {
     final raw = await File(filePath).readAsString();
+    task?.progress(0, total: 2);
+    task?.checkpoint(); // পড়ার পরে, লেখার আগে
     final List<Map<String, dynamic>> maps =
         await Isolate.run(() => Student.parseJsonToMaps(raw));
     if (maps.isEmpty) return ReplaceReport();
+    task?.progress(1, total: 2);
+    task?.checkpoint();
+    task?.committing(label: 'তালিকা লেখা হচ্ছে...');
     final report = await DatabaseHelper.instance.replaceAllStudents(maps);
     await load();
+    task?.progress(2, total: 2);
     return report;
   }
 
   /// ডিভাইস থেকে বাছাই করা Excel (.xlsx) ফাইল ইমপোর্ট।
-  Future<ReplaceReport> importFromExcelFile(String filePath) async {
+  Future<ReplaceReport> importFromExcelFile(String filePath,
+      {TaskController? task}) async {
     final bytes = await File(filePath).readAsBytes();
+    task?.progress(0, total: 2);
+    task?.checkpoint(); // পড়ার পরে, লেখার আগে
     final maps = await ExcelParser.parseFromBytesInIsolate(bytes);
     if (maps.isEmpty) return ReplaceReport();
+    task?.progress(1, total: 2);
+    task?.checkpoint();
+    task?.committing(label: 'তালিকা লেখা হচ্ছে...');
     final report = await DatabaseHelper.instance.replaceAllStudents(maps);
     await load();
+    task?.progress(2, total: 2);
     return report;
   }
 
   /// সব রেকর্ড মুছে বান্ডেল ডেটা পুনরায় ইমপোর্ট (পরের load()-এ)।
-  Future<void> resetData() async {
+  ///
+  /// S6: `task` দিলে ডিলিট-ট্রানজ্যাকশনের ঠিক আগে ক্যানসেল চেক হয়
+  /// (শুরু হওয়ার পরে ক্যানসেল নয় — আধা-মুছে-ফেলা অবস্থা এড়াতে)।
+  Future<void> resetData({TaskController? task}) async {
     selectedForik = '';
     _query = '';
+    task?.checkpoint();
+    task?.committing(label: 'ডেটা রিসেট হচ্ছে...');
     await DatabaseHelper.instance.deleteAllStudents();
     await load();
   }
@@ -1224,6 +1365,7 @@ class StudentProvider extends ChangeNotifier {
 
   @override
   void dispose() {
+    _disposed = true;
     _debounce?.cancel();
     super.dispose();
   }

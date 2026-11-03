@@ -11,6 +11,8 @@
  * শুধু পড়ার — কোনো ডেটা বদলায় না।
  */
 require_once __DIR__ . '/translit_lib.php';
+if (!defined('TRANSLIT_LIBRARY_ONLY')) define('TRANSLIT_LIBRARY_ONLY', true);
+require_once __DIR__ . '/../admin/transliterate.php';
 
 header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: private, max-age=600');
@@ -44,6 +46,13 @@ if (mb_strlen($name) > 190) {
 }
 
 $r = NameTranslit::lookup($name);
+$mapped = BanglaTransliterator::applyMappings($name, $r['en'], $r['ar']);
+$r['en'] = $mapped['en'];
+$r['ar'] = $mapped['ar'];
+if (!empty($mapped['changed'])) {
+    $r['hit'] = 'mapping';
+    $r['source'] = 'transliterate.php';
+}
 echo json_encode([
     'ok'     => true,
     'en'     => $r['en'],

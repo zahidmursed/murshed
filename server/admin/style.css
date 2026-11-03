@@ -261,6 +261,8 @@ main { max-width: 1280px; }
 .editgrid .tr-auto[disabled] { opacity: .55; cursor: progress; }
 .tr-msg { font-size: 13px; margin: 6px 0 0; color: #166534; }
 .tr-msg.bad { color: #b45309; }
+.editgrid .tr-status { display: block; min-height: 1.35em; margin-top: 2px; color: #166534; font-size: 12px; }
+.editgrid .tr-status.bad { color: #b45309; }
 .cards .card dl.kv { grid-template-columns: 120px 1fr; margin-bottom: 0; }
 .cards .card .k { font-size: 15px; font-weight: 700; margin-bottom: 8px; color: var(--ink); }
 .muted { color: var(--mut); }
@@ -310,6 +312,8 @@ table.tdocs th { font-size: 12.5px; color: var(--mut); font-weight: 600; }
 table.tdocs tr:last-child td { border-bottom: 0; }
 table.tdocs td.nm { font-weight: 600; }
 table.tdocs td.mono { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.phone-actions { display: inline-flex; gap: 6px; margin-left: 5px; font-family: inherit; font-size: 11px; }
+.phone-actions a { text-decoration: none; }
 
 /* ---------- বড় প্রিভিউ (লাইটবক্স) ---------- */
 .lightbox { position: fixed; inset: 0; z-index: 999; background: rgba(0,0,0,.82);
@@ -332,4 +336,70 @@ table.tdocs td.mono { font-variant-numeric: tabular-nums; white-space: nowrap; }
   section.gcard .gsub { padding: 4px 6px 10px; }
   table.tdocs th, table.tdocs td { padding: 6px 5px; font-size: 13px; }
 }
+
+/* ---------- হাজিরা (attendance.php) — PLAN-ATTENDANCE.md পর্যায় ১ ---------- */
+input[type="date"] { padding: 7px 9px; border: 1px solid var(--line); border-radius: 8px;
+  font: inherit; background: #fff; }
+.attbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 10px 0 8px;
+  background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 9px 12px; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px;
+  overflow: hidden; background: #fff; }
+.seg label { position: relative; padding: 4px 10px; font-size: 13px; cursor: pointer;
+  color: var(--mut); border-right: 1px solid var(--line); user-select: none; white-space: nowrap; }
+.seg label:last-child { border-right: 0; }
+.seg input { position: absolute; inset: 0; opacity: 0; margin: 0; cursor: pointer; }
+.seg label:hover { background: #f3f8f7; }
+.seg label:focus-within { outline: 2px solid var(--teal-2); outline-offset: -2px; }
+.seg label.on { font-weight: 700; }
+.seg label.on.p { background: #e3f4ea; color: var(--ok); }
+.seg label.on.a { background: #fdeceb; color: var(--err); }
+.seg label.on.l { background: #fff4e0; color: var(--warn); }
+.seg label.on.d { background: #eceff1; color: var(--mut); }
+.attfoot { position: sticky; bottom: 0; z-index: 5; display: flex; flex-wrap: wrap;
+  gap: 14px; align-items: center; background: var(--card); border: 1px solid var(--line);
+  border-radius: 10px; padding: 10px 12px; margin-top: 10px;
+  box-shadow: 0 -4px 14px rgba(16, 32, 31, .08); }
+.attfoot b { font-size: 16px; }
+.attfoot .np { color: var(--ok); }
+.attfoot .na { color: var(--err); }
+.attfoot .nl { color: var(--warn); }
+.attfoot .nd { color: var(--mut); }
+.attfoot button[disabled] { opacity: .5; cursor: not-allowed; }
+.attfoot .dw { color: var(--warn); }
+.att-empty { background: var(--card); border: 1px dashed var(--line); border-radius: 12px;
+  padding: 26px 18px; text-align: center; color: var(--mut); }
+.attkb { font-size: 12px; margin: -4px 0 10px; }
+.attkb b { color: var(--ink); background: #80808014; border: 1px solid var(--line);
+  border-radius: 5px; padding: 0 5px; font-weight: 600; }
+.seg.pending { opacity: .55; pointer-events: none; }
+
+/* ---------- হাজিরা রিপোর্ট (attendance_report.php) ---------- */
+.rp-tabs { display: flex; gap: 8px; margin-bottom: 10px; flex-wrap: wrap; align-items: center; }
+.rp-tabs .btn { text-decoration: none; }
+.mxwrap { overflow-x: auto; background: var(--card); border: 1px solid var(--line);
+  border-radius: 10px; margin-bottom: 14px; }
+table.mx { border: 0; border-radius: 0; min-width: 100%; }
+table.mx thead th { position: sticky; top: 0; z-index: 2; }
+table.mx th, table.mx td { padding: 6px 7px; text-align: center; font-size: 13px; }
+table.mx th:nth-child(2), table.mx th:nth-child(3),
+table.mx td:nth-child(2), table.mx td:nth-child(3) { text-align: left; }
+table.mx td.cp { color: var(--ok); font-weight: 700; }
+table.mx td.ca { color: var(--err); font-weight: 700; }
+table.mx td.clv { color: var(--warn); font-weight: 700; }
+table.mx td.cz { color: #b9c6c2; }
+table.mx tfoot td { font-weight: 700; background: #eef4f2; }
+.rp-norow { text-align: right; white-space: nowrap; }
+.rp-bar { display: flex; align-items: center; gap: 8px; }
+.rp-bar .bar { flex: 1; }
+@media print {
+  .mxwrap { overflow: visible; border: 0; }
+  table.mx { font-size: 10px; }
+  table.mx th, table.mx td { padding: 3px 4px; }
+  .rp-tabs { display: none; }
+}
+
+/* ---------- পর্যায় ৪: ক্রস-লিংক ও সূক্ষ্ম পলিশ ---------- */
+a.card { text-decoration: none; color: inherit; }
+a.card:hover { border-color: var(--teal-2); box-shadow: 0 4px 12px rgba(16,32,31,.08); }
+td.att-state { white-space: nowrap; }
 

@@ -226,6 +226,36 @@ class StorageService {
     }
   }
 
+  // ------------------------------------------------------------ S2 রিসেট ---
+
+  /// **S2 — সম্পূর্ণ রিসেটে ডিস্কের সব ডেটা-ফাইল মুছে ফেলা** (ছবি · ডক · লোগো)।
+  ///
+  /// ⚠️ এটিই অ্যাপের একমাত্র জায়গা যেখানে ব্যবহারকারীর **তোলা ছবি** ডিস্ক থেকে
+  /// মুছে যায় — তাই UI-তে আলাদা চেকবক্স + সতর্কবার্তা থাকে, আর আগে অটো-ব্যাকআপ
+  /// নেওয়া হয় (নীতি ২)। ডিফল্টে বন্ধ।
+  ///
+  /// রিটার্ন: মুছে ফেলা ফাইলের সংখ্যা (রিপোর্টে দেখানোর জন্য)।
+  static Future<int> purgeAllFiles() async {
+    var count = 0;
+    final appDir = await _baseDir();
+    // `DakhilaCamera` = v2 ছবি/ডক, Teachers, teacher_docs, branding ·
+    // `Trash` = Undo-র অপেক্ষমাণ ফাইল
+    for (final rel in const ['DakhilaCamera', 'Trash']) {
+      final dir = Directory('${appDir.path}/$rel');
+      if (!await dir.exists()) continue;
+      try {
+        await for (final e in dir.list(recursive: true, followLinks: false)) {
+          if (e is File) count++;
+        }
+        await dir.delete(recursive: true);
+      } catch (e) {
+        // ব্যর্থ হলেও রিসেট আটকাবে না — রিপোর্টে সংখ্যা কম দেখাবে
+        debugPrint('purgeAllFiles ($rel) ব্যর্থ: $e');
+      }
+    }
+    return count;
+  }
+
   // ------------------------------------------------------------ শিক্ষকের ছবি ---
 
   /// শিক্ষক-ছবির পথ — `<app-dir>/DakhilaCamera/Teachers/<ক্লাস>/<ফরিক|all>/

@@ -50,6 +50,118 @@ class ClassesSheet {
   );
 }
 
+/// `Teachers` শিট — শিক্ষক-তালিকা (ক্লাস-ভিত্তিক; DB-র `teachers` টেবিল)।
+///
+/// ⚠️ এখানে শিক্ষকের **ছবির কথা নেই** — ছবি ক্যামেরা/ফাইল-আপলোড পথে আসে এবং
+/// ইমপোর্টে ছোঁয়া হয় না (`photo_*` কলাম অটুট)।
+class TeachersSheet {
+  TeachersSheet._();
+
+  static const SheetDef def = SheetDef(
+    names: ['Teachers', 'Teacher', 'শিক্ষক', 'শিক্ষক তালিকা'],
+    keyColumn: null,
+    fields: [
+      FieldDef(
+        key: 'class_name',
+        aliases: ['CLASS_NAME', 'class', 'ক্লাস'],
+        required: true,
+        label: 'ক্লাস',
+      ),
+      FieldDef(
+        key: 'forik',
+        aliases: ['FORIK_NAME', 'FORIK', 'FORIK_NO', 'forik', 'ফরিক'],
+        label: 'ফরিক',
+      ),
+      FieldDef(
+        key: 'name_bn',
+        aliases: [
+          'TEACHER_NAME_B',
+          'TEACHER_NAME_BANGLA',
+          'EMP_NAME_B',
+          'name_bn',
+          'নাম (বাংলা)',
+          'শিক্ষকের নাম',
+        ],
+        label: 'নাম (বাংলা)',
+      ),
+      FieldDef(
+        key: 'name_en',
+        aliases: [
+          'TEACHER_NAME',
+          'TEACHER',
+          'EMP_NAME',
+          'EMPLOYEE_NAME',
+          'name_en',
+          'নাম (ইংরেজি)',
+        ],
+        label: 'নাম (ইংরেজি)',
+      ),
+      FieldDef(
+        key: 'mobile',
+        aliases: ['MOBILE_NO', 'MOBILE', 'PHONE', 'PHONE_NO', 'মোবাইল'],
+        label: 'মোবাইল',
+      ),
+      FieldDef(key: 'uid', aliases: ['UID', 'UID_NO', 'uid'], label: 'UID'),
+      FieldDef(
+        key: 'department',
+        aliases: ['DEPARTMENT', 'DEPT', 'DEPT_NAME_B', 'বিভাগ'],
+        label: 'বিভাগ',
+      ),
+      FieldDef(
+        key: 'designation',
+        aliases: ['DESIGNATION', 'DESIG', 'DESIG_NAME_B', 'পদবি'],
+        label: 'পদবি',
+      ),
+    ],
+  );
+}
+
+/// `Staff` শিট — প্রাতিষ্ঠানিক স্টাফ (মুহতামিম/নাযেম/কর্মচারী)।
+///
+/// এতে ক্লাস/ফরিক থাকে না — তাই স্কিমা অনুযায়ী `class_name` ঘরে **বিভাগ** আর
+/// `forik` ঘরে **UID** বসে (`TeacherDirectory.parseInfoFromBytes`-এর মতোই), ফলে
+/// (class_name, forik) natural key অনন্য থাকে ও তালিকায় বিভাগ-ভিত্তিক দেখায়।
+class StaffSheet {
+  StaffSheet._();
+
+  static const SheetDef def = SheetDef(
+    names: ['Staff', 'Employees', 'কর্মচারী', 'স্টাফ'],
+    keyColumn: null,
+    fields: [
+      FieldDef(
+        key: 'staff_name',
+        aliases: [
+          'STAFF_NAME',
+          'EMP_NAME',
+          'TEACHER_NAME',
+          'EMPLOYEE_NAME',
+          'name',
+          'কর্মচারীর নাম',
+          'নাম',
+        ],
+        required: true,
+        label: 'নাম',
+      ),
+      FieldDef(
+        key: 'department',
+        aliases: ['DEPARTMENT', 'DEPT', 'DEPT_NAME_B', 'বিভাগ'],
+        label: 'বিভাগ',
+      ),
+      FieldDef(
+        key: 'designation',
+        aliases: ['DESIGNATION', 'DESIG', 'DESIG_NAME_B', 'পদবি'],
+        label: 'পদবি',
+      ),
+      FieldDef(
+        key: 'mobile',
+        aliases: ['MOBILE_NO', 'MOBILE', 'PHONE', 'PHONE_NO', 'মোবাইল'],
+        label: 'মোবাইল',
+      ),
+      FieldDef(key: 'uid', aliases: ['UID', 'UID_NO', 'uid'], label: 'UID'),
+    ],
+  );
+}
+
 /// `Students` শিট — ছাত্র-তালিকা (DB-র `students` স্কিমা)।
 class StudentsSheet {
   StudentsSheet._();

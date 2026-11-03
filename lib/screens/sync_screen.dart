@@ -1,11 +1,15 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
-import '../models/sync_models.dart' show DiagCheck, DiagReport, DiagStatus, SyncFix;
+import '../models/sync_models.dart'
+    show DiagCheck, DiagReport, DiagStatus, SyncFix;
+import '../providers/chat_provider.dart';
 import '../providers/student_provider.dart';
 import '../services/sync_api.dart';
 import '../services/sync_service.dart';
 import '../utils/gallery_saver.dart';
+import '../utils/task_controller.dart';
+import '../widgets/task_progress_dialog.dart';
 import '../widgets/update_flow.dart';
 import 'sync_history_screen.dart';
 
@@ -24,10 +28,14 @@ class _SyncScreenState extends State<SyncScreen> with WidgetsBindingObserver {
   final _urlCtrl = TextEditingController();
   final _emailCtrl = TextEditingController();
   final _passCtrl = TextEditingController();
+  final _usernameCtrl = TextEditingController();
+  final _nameCtrl = TextEditingController();
 
   bool _obscure = true;
   bool _testing = false;
   bool _loggingIn = false;
+  bool _registering = false;
+  bool _showRegister = false;
   bool _uploadOld = true;
   bool _replaceStudents = false;
 
@@ -80,6 +88,8 @@ class _SyncScreenState extends State<SyncScreen> with WidgetsBindingObserver {
     _urlCtrl.dispose();
     _emailCtrl.dispose();
     _passCtrl.dispose();
+    _usernameCtrl.dispose();
+    _nameCtrl.dispose();
     super.dispose();
   }
 
@@ -98,7 +108,8 @@ class _SyncScreenState extends State<SyncScreen> with WidgetsBindingObserver {
       _message = '';
     });
     try {
-      final res = await context.read<SyncService>().testConnection(_urlCtrl.text);
+      final res =
+          await context.read<SyncService>().testConnection(_urlCtrl.text);
       _setMessage(
           'সার্ভার ঠিক আছে ✓ (ডাটাবেজ: ${res.dbOk ? "সচল" : "ত্রুটি"}, '
           'সার্ভারে ${res.students} জন)',
@@ -137,13 +148,49 @@ class _SyncScreenState extends State<SyncScreen> with WidgetsBindingObserver {
             password: _passCtrl.text,
           );
       _passCtrl.clear();
-      _setMessage('লগইন সফল ✓ (${res.name} — ${res.role == 'admin' ? "প্রধান" : "শিক্ষক"})');
+      _setMessage(
+          'লগইন সফল ✓ (${res.name} — ${res.role == 'admin' ? "প্রধান" : "শিক্ষক"})');
     } on SyncApiException catch (e) {
       _setMessage(e.isAuth ? 'ইমেইল বা পাসওয়ার্ড ভুল' : e.message, ok: false);
     } catch (e) {
       _setMessage('লগইন ব্যর্থ: $e', ok: false);
     } finally {
       if (mounted) setState(() => _loggingIn = false);
+    }
+  }
+
+  Future<void> _register() async {
+    if (_nameCtrl.text.trim().isEmpty ||
+        _usernameCtrl.text.trim().isEmpty ||
+        _emailCtrl.text.trim().isEmpty ||
+        _passCtrl.text.length < 8) {
+      _setMessage(
+          'নাম, ইউজারনেম, ইমেইল দিন; পাসওয়ার্ড কমপক্ষে ৮ অক্ষরের হতে হবে।',
+          ok: false);
+      return;
+    }
+    setState(() {
+      _registering = true;
+      _message = '';
+    });
+    try {
+      final api = SyncApi(baseUrl: _urlCtrl.text);
+      await api.ping();
+      final message = await api.register(
+        email: _emailCtrl.text,
+        username: _usernameCtrl.text,
+        fullName: _nameCtrl.text,
+        password: _passCtrl.text,
+      );
+      _passCtrl.clear();
+      _setMessage(message);
+      setState(() => _showRegister = false);
+    } on SyncApiException catch (e) {
+      _setMessage(e.message, ok: false);
+    } catch (e) {
+      _setMessage('আবেদন পাঠানো যায়নি: $e', ok: false);
+    } finally {
+      if (mounted) setState(() => _registering = false);
     }
   }
 
@@ -223,11 +270,25 @@ class _SyncScreenState extends State<SyncScreen> with WidgetsBindingObserver {
 
   Future<void> _runSync({required bool uploadStudents}) async {
     final svc = context.read<SyncService>();
-    await svc.syncNow(
-      uploadStudents: uploadStudents,
-      replaceStudents: uploadStudents && _replaceStudents,
-      force: true, // ইউজার নিজে চাপ দিয়েছেন — শুধু-ওয়াইফাই নিয়ম শিথিল
+    // S6: সিঙ্ক চলাকালীন প্রগ্রেস-ডায়ালগ + "বাতিল" বাটন। আপলোডের লুপগুলোতে
+    // `task.checkpoint()` বসানো আছে, তাই বাতিল সত্যিই কাজ করে — যা আপলোড হয়ে গেছে
+    // তা থেকে যায়, পরের সিঙ্কে বাকিটা যাবে।
+    final task = TaskController(label: 'সিঙ্ক চলছে...');
+    final result = await TaskRunner.run(
+      context: context,
+      task: task,
+      title: 'সার্ভার সিঙ্ক',
+      work: () => svc.syncNow(
+        uploadStudents: uploadStudents,
+        replaceStudents: uploadStudents && _replaceStudents,
+        force: true, // ইউজার নিজে চাপ দিয়েছেন — শুধু-ওয়াইফাই নিয়ম শিথিল
+        task: task,
+      ),
     );
+    if (result == null) {
+      _setMessage('⏹ বাতিল হয়েছে — যা হয়ে গেছে তা সংরক্ষিত আছে', ok: true);
+      return;
+    }
     final r = svc.lastReport;
     _setMessage(
       r == null
@@ -279,7 +340,8 @@ class _SyncScreenState extends State<SyncScreen> with WidgetsBindingObserver {
             Icon(_messageOk ? Icons.check_circle : Icons.error_outline,
                 color: _messageOk ? Colors.teal : Colors.red),
             const SizedBox(width: 8),
-            Expanded(child: Text(_message, style: const TextStyle(fontSize: 13))),
+            Expanded(
+                child: Text(_message, style: const TextStyle(fontSize: 13))),
           ]),
         ),
       );
@@ -299,16 +361,16 @@ class _SyncScreenState extends State<SyncScreen> with WidgetsBindingObserver {
                   child: _sectionTitle(
                     Icons.health_and_safety_outlined,
                     'সব ঠিক করুন',
-                    r == null ? Colors.blueGrey : (r.allOk ? Colors.teal : Colors.orange),
+                    r == null
+                        ? Colors.blueGrey
+                        : (r.allOk ? Colors.teal : Colors.orange),
                   ),
                 ),
                 if (r != null && !r.allOk)
                   IconButton(
                     tooltip: r.allOk ? 'সব ঠিক' : 'লুকান',
                     icon: Icon(
-                      _diagnoseExpanded
-                          ? Icons.expand_less
-                          : Icons.expand_more,
+                      _diagnoseExpanded ? Icons.expand_less : Icons.expand_more,
                     ),
                     onPressed: () =>
                         setState(() => _diagnoseExpanded = !_diagnoseExpanded),
@@ -346,7 +408,8 @@ class _SyncScreenState extends State<SyncScreen> with WidgetsBindingObserver {
                     SizedBox(width: 6),
                     Text('৯টি পরীক্ষার সবকটি ঠিক আছে',
                         style: TextStyle(
-                            fontSize: 12, color: Colors.teal,
+                            fontSize: 12,
+                            color: Colors.teal,
                             fontWeight: FontWeight.bold)),
                   ],
                 )
@@ -385,8 +448,7 @@ class _SyncScreenState extends State<SyncScreen> with WidgetsBindingObserver {
                 Text(c.label,
                     style: const TextStyle(
                         fontSize: 12, fontWeight: FontWeight.w600)),
-                Text(c.detail,
-                    style: TextStyle(fontSize: 11, color: color)),
+                Text(c.detail, style: TextStyle(fontSize: 11, color: color)),
               ],
             ),
           ),
@@ -426,7 +488,7 @@ class _SyncScreenState extends State<SyncScreen> with WidgetsBindingObserver {
               const Text(
                 'স্কুলের কম্পিউটারে XAMPP চালু থাকতে হবে (Apache + MySQL)। '
                 'একই ওয়াইফাইতে থাকলে সার্ভারের ঠিকানা দিন — যেমন '
-                'http://192.168.100.119/dakhila_camera',
+                'http://192.168.100.119/Jamiatussunnah_apps',
                 style: TextStyle(fontSize: 11, color: Colors.black54),
               ),
               const SizedBox(height: 10),
@@ -454,17 +516,40 @@ class _SyncScreenState extends State<SyncScreen> with WidgetsBindingObserver {
                 keyboardType: TextInputType.url,
                 decoration: const InputDecoration(
                   labelText: 'সার্ভারের ঠিকানা',
-                  hintText: 'http://192.168.100.119/dakhila_camera',
+                  hintText: 'http://192.168.100.119/Jamiatussunnah_apps',
                   border: OutlineInputBorder(),
                   isDense: true,
                 ),
               ),
               const SizedBox(height: 8),
+              if (_showRegister) ...[
+                TextField(
+                  controller: _nameCtrl,
+                  textCapitalization: TextCapitalization.words,
+                  decoration: const InputDecoration(
+                      labelText: 'পূর্ণ নাম',
+                      border: OutlineInputBorder(),
+                      isDense: true),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: _usernameCtrl,
+                  autocorrect: false,
+                  decoration: const InputDecoration(
+                      labelText: 'ইউজারনেম',
+                      hintText: 'ইংরেজি অক্ষর/সংখ্যা',
+                      border: OutlineInputBorder(),
+                      isDense: true),
+                ),
+                const SizedBox(height: 8),
+              ],
               TextField(
                 controller: _emailCtrl,
-                keyboardType: TextInputType.emailAddress,
+                keyboardType: _showRegister
+                    ? TextInputType.emailAddress
+                    : TextInputType.text,
                 decoration: const InputDecoration(
-                  labelText: 'ইমেইল',
+                  labelText: _showRegister ? 'ইমেইল' : 'ইমেইল বা ইউজারনেম',
                   border: OutlineInputBorder(),
                   isDense: true,
                 ),
@@ -473,7 +558,9 @@ class _SyncScreenState extends State<SyncScreen> with WidgetsBindingObserver {
               TextField(
                 controller: _passCtrl,
                 obscureText: _obscure,
-                onSubmitted: (_) => _loggingIn ? null : _login(),
+                onSubmitted: (_) => (_loggingIn || _registering)
+                    ? null
+                    : (_showRegister ? _register() : _login()),
                 decoration: InputDecoration(
                   labelText: 'পাসওয়ার্ড',
                   border: const OutlineInputBorder(),
@@ -503,17 +590,33 @@ class _SyncScreenState extends State<SyncScreen> with WidgetsBindingObserver {
                   const SizedBox(width: 8),
                   Expanded(
                     child: FilledButton.icon(
-                      onPressed: _loggingIn ? null : _login,
-                      icon: _loggingIn
+                      onPressed: (_loggingIn || _registering)
+                          ? null
+                          : (_showRegister ? _register : _login),
+                      icon: (_loggingIn || _registering)
                           ? const SizedBox(
                               width: 16,
                               height: 16,
                               child: CircularProgressIndicator(strokeWidth: 2))
                           : const Icon(Icons.login),
-                      label: const Text('লগইন'),
+                      label: Text(_showRegister ? 'আবেদন পাঠান' : 'লগইন'),
                     ),
                   ),
                 ],
+              ),
+              Align(
+                alignment: Alignment.centerRight,
+                child: TextButton(
+                  onPressed: (_loggingIn || _registering)
+                      ? null
+                      : () => setState(() {
+                            _showRegister = !_showRegister;
+                            _message = '';
+                          }),
+                  child: Text(_showRegister
+                      ? 'আগে থেকে অ্যাকাউন্ট আছে? লগইন'
+                      : 'নতুন শিক্ষক? অ্যাকাউন্টের আবেদন করুন'),
+                ),
               ),
             ],
           ),
@@ -645,7 +748,8 @@ class _SyncScreenState extends State<SyncScreen> with WidgetsBindingObserver {
               contentPadding: EdgeInsets.zero,
               value: s.autoSync,
               onChanged: sync.setAutoSync,
-              title: const Text('নিজে নিজে সিঙ্ক', style: TextStyle(fontSize: 13)),
+              title:
+                  const Text('নিজে নিজে সিঙ্ক', style: TextStyle(fontSize: 13)),
               subtitle: const Text('অ্যাপ খুললেই সুযোগ পেলে মিলিয়ে নেবে',
                   style: TextStyle(fontSize: 11)),
             ),
@@ -674,8 +778,18 @@ class _SyncScreenState extends State<SyncScreen> with WidgetsBindingObserver {
   }
 
   Future<void> _logout() async {
-    await context.read<SyncService>().logout();
-    _setMessage('লগআউট হয়েছে — অ্যাপ আগের মতোই অফলাইনে চলবে');
+    // `context` await-এর পরে ব্যবহার করা যাবে না — আগেই দুটো রিড নেওয়া
+    final sync = context.read<SyncService>();
+    final chat = context.read<ChatProvider>();
+    await sync.logout();
+    // শেয়ার-করা স্কুল-ট্যাবলেটের জন্য: লগআউটে ডাউনলোড-করা চ্যাট ফাইলের
+    // লোকাল কপিও মোছে। বার্তার লেখা (SQLite) থাকে, তাই অফলাইন পড়া চলবে;
+    // পরে ঢুকে বাবল ট্যাপ করলে ফাইল আবার নেমে আসে।
+    final removed = await chat.clearDownloadedFiles();
+    if (!mounted) return;
+    _setMessage(removed > 0
+        ? 'লগআউট হয়েছে — অফলাইন কাজ চলবে, ডাউনলোড-করা $removedটি চ্যাট ফাইলও মোছে গেছে'
+        : 'লগআউট হয়েছে — অ্যাপ আগের মতোই অফলাইনে চলবে');
   }
 
   /// তালিকা/পুরনো ছবি সংক্রান্ত কার্ড (admin-এর জন্য তালিকা পাঠানো)।
@@ -748,15 +862,29 @@ class _SyncScreenState extends State<SyncScreen> with WidgetsBindingObserver {
   /// আসে — ফাইল আনা আলাদা ধাপ, তাই এটি ম্যানুয়াল বোতাম (সিংকের মতোই স্পষ্ট
   /// ইউজার-চাপ, তাই `force: true` — "শুধু ওয়াইফাই" নিয়ম এখানে শিথিল)।
   Future<void> _importAll(SyncService svc) async {
-    final report = await svc.importCloudDocs(force: true);
+    // S6: ভুলে চাপলে থামানোর সুযোগ — প্রতি ছবির আগে বাতিল-চেক হয়।
+    final task = TaskController(label: 'সার্ভার থেকে ছবি আনা হচ্ছে...');
+    final report = await TaskRunner.run(
+      context: context,
+      task: task,
+      title: 'সার্ভার থেকে সব ছবি আনুন',
+      work: () => svc.importCloudDocs(force: true, task: task),
+    );
+    if (report == null) {
+      // বাতিল — যা নামানো হয়েছে তা ফোনে বসে গেছে, প্রোভাইডার-ক্যাশ হালনাগাদ
+      if (mounted) {
+        await context.read<StudentProvider>().load();
+        if (mounted) _setMessage('⏹ বাতিল — নামানো ছবি ফোনে সংরক্ষিত আছে');
+      }
+      return;
+    }
     // নামানো ছবি এখন ফোনের ডকুমেন্ট-লিস্টে — প্রোভাইডারের ক্যাশ না
     // হালনাগাদ করলে গ্যালারি/ড্যাশবোর্ড পুরনো তালিকা দেখাতে থাকে
     if (report.imported > 0 && mounted) {
       await context.read<StudentProvider>().load();
     }
     if (!mounted) return;
-    _setMessage(report.summary,
-        ok: report.failed == 0 && report.error == null);
+    _setMessage(report.summary, ok: report.failed == 0 && report.error == null);
   }
 
   /// "সার্ভার থেকে ছবি আনুন" — ক্লাউডে আছে কিন্তু এই ফোনে নেই এমন ছবি।
@@ -790,7 +918,8 @@ class _SyncScreenState extends State<SyncScreen> with WidgetsBindingObserver {
             FilledButton.icon(
               onPressed: busy || total == 0 ? null : () => _importAll(sync),
               icon: const Icon(Icons.download),
-              label: Text(total == 0 ? 'আনার কিছু নেই' : 'সব ছবি আনুন ($total)'),
+              label:
+                  Text(total == 0 ? 'আনার কিছু নেই' : 'সব ছবি আনুন ($total)'),
             ),
           ],
         ),
@@ -823,8 +952,7 @@ class _SyncScreenState extends State<SyncScreen> with WidgetsBindingObserver {
                     MaterialPageRoute(
                         builder: (_) => const SyncHistoryScreen()),
                   ),
-                  child:
-                      const Text('সব দেখুন', style: TextStyle(fontSize: 11)),
+                  child: const Text('সব দেখুন', style: TextStyle(fontSize: 11)),
                 ),
               ],
             ),
@@ -855,8 +983,7 @@ class _SyncScreenState extends State<SyncScreen> with WidgetsBindingObserver {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              _sectionTitle(
-                  Icons.system_update, 'অ্যাপ আপডেট', Colors.indigo),
+              _sectionTitle(Icons.system_update, 'অ্যাপ আপডেট', Colors.indigo),
               const SizedBox(height: 6),
               const Text(
                 'সার্ভারে নতুন ভার্সন থাকলে সেখান থেকেই নামিয়ে ইনস্টল করা '

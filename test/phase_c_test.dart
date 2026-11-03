@@ -1,11 +1,11 @@
 import 'dart:io';
 
 import 'package:archive/archive.dart';
-import 'package:dakhila_camera/db/database_helper.dart';
-import 'package:dakhila_camera/models/document.dart';
-import 'package:dakhila_camera/services/backup_service.dart';
-import 'package:dakhila_camera/services/export_service.dart';
-import 'package:dakhila_camera/utils/excel_parser.dart';
+import 'package:jamiatussunnah_apps/db/database_helper.dart';
+import 'package:jamiatussunnah_apps/models/document.dart';
+import 'package:jamiatussunnah_apps/services/backup_service.dart';
+import 'package:jamiatussunnah_apps/services/export_service.dart';
+import 'package:jamiatussunnah_apps/utils/excel_parser.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 import 'package:path/path.dart' as p;

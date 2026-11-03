@@ -2,9 +2,10 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:archive/archive.dart';
-import 'package:dakhila_camera/db/database_helper.dart';
-import 'package:dakhila_camera/models/document.dart';
-import 'package:dakhila_camera/services/export_service.dart';
+import 'package:jamiatussunnah_apps/db/database_helper.dart';
+import 'package:jamiatussunnah_apps/models/document.dart';
+import 'package:jamiatussunnah_apps/services/export_service.dart';
+import 'package:jamiatussunnah_apps/utils/task_controller.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 import 'package:path/path.dart' as p;
@@ -159,5 +160,71 @@ void main() {
     expect(content, contains('Abdur Rahman'));
     // ফিল্টারের বাইরের ছাত্র (ফরিক ২) থাকবে না
     expect(content.contains('রহিম'), isFalse);
+  });
+
+  test('S5: প্রিন্ট-শিট PDF (isolate-বিল্ড) তৈরি হয় ও প্রগ্রেস হিসাব ঠিক', () async {
+    final dbDir = await Directory.systemTemp.createTemp('dakhila_pdf_db');
+    final outDir = await Directory.systemTemp.createTemp('dakhila_pdf_out');
+    addTearDown(() async {
+      await DatabaseHelper.instance.resetForTest();
+      if (await dbDir.exists()) await dbDir.delete(recursive: true);
+      if (await outDir.exists()) await outDir.delete(recursive: true);
+    });
+    await databaseFactory.setDatabasesPath(dbDir.path);
+    await DatabaseHelper.instance.importJsonIfEmpty(force: true);
+
+    // দুজনের তোলা ছবি
+    for (final d in ['281', '282']) {
+      final fp = '${dbDir.path}/${d}_PHOTO.jpg';
+      await File(fp).writeAsBytes(jpegBytes(r: d == '281' ? 0 : 200));
+      await DatabaseHelper.instance.updateImage(d, fp);
+    }
+
+    var lastDone = 0;
+    var lastTotal = 0;
+    final path = await ExportService.exportPdfSheet(
+      outDir: outDir.path,
+      onProgress: (done, total) {
+        lastDone = done;
+        lastTotal = total;
+      },
+      task: TaskController()..start(label: 'প্রিন্ট শিট'),
+    );
+
+    final f = File(path);
+    expect(f.existsSync(), isTrue, reason: 'PDF ফাইল তৈরি হয়নি');
+    expect(f.lengthSync(), greaterThan(500));
+    expect(path, endsWith('.pdf'));
+    // প্রতিটি ছবির জন্য প্রগ্রেস এবং শেষে done == total
+    expect(lastTotal, 2);
+    expect(lastDone, lastTotal);
+  });
+
+  test('S6: প্রিন্ট-শিট বাতিল করলে কোনো PDF ফাইল লেখা হয় না', () async {
+    final dbDir = await Directory.systemTemp.createTemp('dakhila_pdc_db');
+    final outDir = await Directory.systemTemp.createTemp('dakhila_pdc_out');
+    addTearDown(() async {
+      await DatabaseHelper.instance.resetForTest();
+      if (await dbDir.exists()) await dbDir.delete(recursive: true);
+      if (await outDir.exists()) await outDir.delete(recursive: true);
+    });
+    await databaseFactory.setDatabasesPath(dbDir.path);
+    await DatabaseHelper.instance.importJsonIfEmpty(force: true);
+    final fp = '${dbDir.path}/281_PHOTO.jpg';
+    await File(fp).writeAsBytes(jpegBytes());
+    await DatabaseHelper.instance.updateImage('281', fp);
+
+    final task = TaskController()..start(label: 'প্রিন্ট শিট');
+    task.cancel();
+    await expectLater(
+      ExportService.exportPdfSheet(outDir: outDir.path, task: task),
+      throwsA(isA<TaskCancelled>()),
+    );
+    final pdfs = outDir
+        .listSync()
+        .whereType<File>()
+        .where((f) => f.path.endsWith('.pdf'))
+        .toList();
+    expect(pdfs, isEmpty, reason: 'বাতিলের পরেও অর্ধেক PDF পড়ে গেছে');
   });
 }

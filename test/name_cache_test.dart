@@ -1,7 +1,7 @@
 import 'dart:io';
 
-import 'package:dakhila_camera/db/database_helper.dart';
-import 'package:dakhila_camera/utils/name_transliterator.dart';
+import 'package:jamiatussunnah_apps/db/database_helper.dart';
+import 'package:jamiatussunnah_apps/utils/name_transliterator.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 

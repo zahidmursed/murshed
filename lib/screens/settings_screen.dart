@@ -7,19 +7,24 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/document.dart';
-import '../db/database_helper.dart' show DatabaseHelper, ReplaceReport;
+import '../db/database_helper.dart' show DatabaseHelper, ReplaceReport, ResetScope;
 import '../import/master_import_service.dart';
 import '../providers/student_provider.dart';
 import '../providers/teacher_provider.dart';
 import '../services/backup_service.dart';
+import '../services/reset_service.dart';
 import '../services/storage_service.dart';
 import '../services/sync_service.dart';
 import '../utils/case_notes_guard.dart';
 import '../utils/image_processor.dart';
+import '../utils/task_controller.dart';
+import '../widgets/task_progress_dialog.dart';
 import '../widgets/update_flow.dart';
 import 'import_report_screen.dart';
+import 'import_guide_screen.dart';
 import 'sync_screen.dart';
 import 'teacher_call_screen.dart';
 import 'teacher_manage_screen.dart';
@@ -39,9 +44,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
   bool _migrating = false;
   bool _logoBusy = false;
   bool _folderBusy = false;
-  bool _folderCancel = false;
   bool _dbBackupBusy = false;
   bool _dbRestoreBusy = false;
+  // S2: নতুন মাদ্রাসা রিসেটের অবস্থা (বাটনে স্পিনার + ফলাফল-বার্তা)
+  bool _resetBusy = false;
+  String _resetStatus = '';
   String _dbBackupMsg = '';
   String _dbRestoreMsg = '';
   String _folderStatus = '';
@@ -64,10 +71,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
     }
   }
 
+  /// ফাইল বাছাই → প্রগ্রেস-ডায়ালগ (বাতিল বাটনসহ) → চালানো → ফলাফল-বার্তা।
+  ///
+  /// S6: `run(path, task)` — দীর্ঘ কাজের প্রতিটি লুপে `task.checkpoint()` থাকে,
+  /// তাই ভুলে ক্লিক হয়ে গেলে ব্যবহারকারী "বাতিল" চেপে থামাতে পারেন।
   Future<void> _importData({
     required List<String> extensions,
     required String label,
-    required Future<Object> Function(String path) run,
+    required Future<Object> Function(String path, TaskController task) run,
   }) async {
     final List<PlatformFile> files;
     try {
@@ -83,8 +94,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
     if (path == null) return; // কোনো ফাইল নির্বাচিত হয়নি
     if (!mounted) return;
     setState(() => _importing = true);
+    final task = TaskController(label: '$label চলছে...');
     try {
-      final result = await run(path);
+      final result = await TaskRunner.run<Object>(
+        context: context,
+        task: task,
+        title: label,
+        work: () => run(path, task),
+      );
+      if (result == null) return; // ব্যবহারকারী বাতিল করেছেন
       if (!mounted) return;
       // রিপোর্ট এলে সংখ্যা দেখাই; collisions এখন কেবল অভ্যন্তরীণ
       // (দাখিলা-মিল = একই ছাত্র, বছর-যাচাই নেই — তাই ইউজার-সতর্কতা আর লাগে না)।
@@ -114,7 +132,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     return _importData(
       extensions: ['json'],
       label: 'JSON ইমপোর্ট',
-      run: provider.importFromJsonFile,
+      run: (path, task) => provider.importFromJsonFile(path, task: task),
     );
   }
 
@@ -123,7 +141,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     return _importData(
       extensions: ['xlsx'],
       label: 'Excel ইমপোর্ট',
-      run: provider.importFromExcelFile,
+      run: (path, task) => provider.importFromExcelFile(path, task: task),
     );
   }
 
@@ -148,8 +166,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
     setState(() => _importing = true);
     try {
       final bytes = await File(path).readAsBytes();
-      // ১) খসড়া — কিছু লেখা হয় না
-      final result = await MasterImportService.dryRun(bytes);
+      // ১) খসড়া — কিছু লেখা হয় না (S6: ডায়ালগে "বাতিল" বাটন থাকে)
+      if (!mounted) return;
+      final parseTask = TaskController(label: 'ফাইল পড়া হচ্ছে...');
+      final result = await TaskRunner.run(
+        context: context,
+        task: parseTask,
+        title: 'মাস্টার ফাইল যাচাই',
+        work: () => MasterImportService.dryRun(bytes, task: parseTask),
+      );
+      if (result == null) return; // ব্যবহারকারী বাতিল করেছেন
       if (!mounted) return;
       if (!result.isOk) {
         _snack(result.fatalMessage ?? 'ফাইল পড়া যায়নি');
@@ -165,8 +191,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
       if (!mounted) return;
       setState(() => _importing = true);
 
-      // ২) বসানো
-      final report = await MasterImportService.apply(result);
+      // ২) বসানো — S6: লেখা শুরুর আগে পর্যন্ত বাতিল করা যায়
+      final applyTask = TaskController(label: 'বসানো হচ্ছে...');
+      final report = await TaskRunner.run(
+        context: context,
+        task: applyTask,
+        title: 'মাস্টার ফাইল বসানো',
+        work: () => MasterImportService.apply(result, task: applyTask),
+      );
+      if (report == null) return; // বাতিল — কিছুই বদলায়নি
       if (!mounted) return;
       final studentProvider = context.read<StudentProvider>();
       final teacherProvider = context.read<TeacherProvider>();
@@ -183,6 +216,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   /// শিক্ষক-তালিকা ফাইল (.xlsx) — ক্লাস + স্টাফ দুটোই মিলিয়ে বসে।
+  ///
+  /// S6: পড়া ও লেখা দুই ধাপেই প্রগ্রেস-ডায়ালগ, আর `task` দিয়ে বাতিল-চেক
+  /// (`importTeachersFromBytes` — ট্রানজ্যাকশনের ঠিক আগে ক্যানসেল)।
   Future<void> _importTeacherFile() async {
     final List<PlatformFile> files;
     try {
@@ -202,8 +238,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
     setState(() => _importing = true);
     try {
       final bytes = await File(path).readAsBytes();
-      final count =
-          await DatabaseHelper.instance.importTeachersFromBytes(bytes);
+      if (!mounted) return;
+      final task = TaskController(label: 'শিক্ষক-তালিকা পড়া হচ্ছে...');
+      final count = await TaskRunner.run(
+        context: context,
+        task: task,
+        title: 'শিক্ষক ফাইল ইমপোর্ট',
+        work: () =>
+            DatabaseHelper.instance.importTeachersFromBytes(bytes, task: task),
+      );
+      if (count == null) return; // ব্যবহারকারী বাতিল করেছেন
       if (!mounted) return;
       await context.read<TeacherProvider>().reload();
       if (!mounted) return;
@@ -230,8 +274,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
     return _importData(
       extensions: ['xlsx'],
       label: 'Excel রাউন্ড-ট্রিপ আপডেট',
-      run: (path) => provider
-          .importStudentUpdatesFromXlsx(path)
+      run: (path, task) => provider
+          .importStudentUpdatesFromXlsx(path, task: task)
           .then((r) => r.applied),
     );
   }
@@ -243,17 +287,28 @@ class _SettingsScreenState extends State<SettingsScreen> {
       _dbBackupBusy = true;
       _dbBackupMsg = 'ব্যাকআপ হচ্ছে...';
     });
+    final task = TaskController(label: 'ব্যাকআপ হচ্ছে...');
     try {
-      final path = await BackupService.backup(
-        institutionName: provider.institutionName,
-        onProgress: (done, total) {
-          if (mounted) {
-            setState(
-                () => _dbBackupMsg = 'ব্যাকআপ হচ্ছে... $done/$total ফাইল');
-          }
-        },
+      final path = await TaskRunner.run(
+        context: context,
+        task: task,
+        title: 'পূর্ণ ব্যাকআপ (ZIP)',
+        work: () => BackupService.backup(
+          institutionName: provider.institutionName,
+          task: task,
+          onProgress: (done, total) {
+            if (mounted) {
+              setState(
+                  () => _dbBackupMsg = 'ব্যাকআপ হচ্ছে... $done/$total ফাইল');
+            }
+          },
+        ),
       );
       if (!mounted) return;
+      if (path == null) {
+        setState(() => _dbBackupMsg = 'বাতিল করা হয়েছে');
+        return;
+      }
       setState(() => _dbBackupMsg = '✅ সেভ হয়েছে: $path');
     } catch (e) {
       debugPrint('Backup failed: $e');
@@ -293,18 +348,31 @@ class _SettingsScreenState extends State<SettingsScreen> {
       ),
     );
     if (ok != true) return;
+    if (!mounted) return;
     setState(() {
       _dbRestoreBusy = true;
       _dbRestoreMsg = 'শুরু হচ্ছে...';
     });
+    final task = TaskController(label: 'পুনরুদ্ধার হচ্ছে...');
     try {
-      final res = await BackupService.restore(
-        zipPath: path,
-        institutionName: provider.institutionName,
-        onStep: (step) {
-          if (mounted) setState(() => _dbRestoreMsg = step);
-        },
+      final res = await TaskRunner.run(
+        context: context,
+        task: task,
+        title: 'ব্যাকআপ থেকে পুনরুদ্ধার',
+        work: () => BackupService.restore(
+          zipPath: path,
+          institutionName: provider.institutionName,
+          task: task,
+          onStep: (step) {
+            if (mounted) setState(() => _dbRestoreMsg = step);
+          },
+        ),
       );
+      if (!mounted) return;
+      if (res == null) {
+        setState(() => _dbRestoreMsg = 'বাতিল করা হয়েছে');
+        return;
+      }
       if (res.institutionName != null &&
           res.institutionName!.isNotEmpty &&
           res.institutionName != provider.institutionName) {
@@ -342,8 +410,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final paths = files.map((f) => f.path).whereType<String>().toList();
     if (paths.isEmpty || !mounted) return;
     setState(() => _importing = true);
+    final task = TaskController(label: 'ডকুমেন্ট বসানো হচ্ছে...');
     try {
-      final res = await provider.bulkImportDocuments(paths);
+      final res = await TaskRunner.run(
+        context: context,
+        task: task,
+        title: 'Bulk ডকুমেন্ট ইমপোর্ট',
+        work: () => provider.bulkImportDocuments(paths, task: task),
+      );
+      if (res == null) return; // ব্যবহারকারী বাতিল করেছেন
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -423,19 +498,29 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final provider = context.read<StudentProvider>();
     setState(() {
       _folderBusy = true;
-      _folderCancel = false;
       _folderStatus = 'ফোল্ডার কপি হচ্ছে...';
     });
+    final task = TaskController(label: 'ফোল্ডার ইমপোর্ট হচ্ছে...');
     try {
-      final res = await provider.importFolderDocuments(
-        type,
-        onProgress: (done, total) {
-          if (mounted) {
-            setState(() => _folderStatus = 'ইমপোর্ট হচ্ছে... $done/$total');
-          }
-        },
-        shouldStop: () => _folderCancel,
+      final res = await TaskRunner.run(
+        context: context,
+        task: task,
+        title: '${type.label} ফোল্ডার ইমপোর্ট',
+        work: () => provider.importFolderDocuments(
+          type,
+          onProgress: (done, total) {
+            if (mounted) {
+              setState(() => _folderStatus = 'ইমপোর্ট হচ্ছে... $done/$total');
+            }
+          },
+          shouldStop: () => task.cancelRequested,
+          task: task,
+        ),
       );
+      if (res == null) {
+        if (mounted) setState(() => _folderStatus = 'বাতিল করা হয়েছে');
+        return;
+      }
       if (!mounted) return;
       setState(() {
         _folderStatus = res.cancelled
@@ -457,72 +542,159 @@ class _SettingsScreenState extends State<SettingsScreen> {
     }
   }
 
-  Future<void> _confirmReset() async {
+  /// **S2 — নতুন মাদ্রাসার সেটআপ (রিসেট)**: স্তর বাছাই · ছবি-ফাইল মুছার চেকবক্স ·
+  /// রিসেট-পূর্ব অটো-ব্যাকআপ · "রিসেট" লিখে নিশ্চিতকরণ · প্রগ্রেস+বাতিল (S6)।
+  Future<void> _resetMadrasa() async {
     final provider = context.read<StudentProvider>();
-    final confirmed = await showDialog<bool>(
+    var scope = ResetScope.freshMadrasa;
+    var deleteFiles = false;
+    final typed = TextEditingController();
+    final opts = <(ResetScope, String, String)>[
+      (ResetScope.listsOnly, 'শুধু তালিকা',
+          'ছাত্র · ডক-রেকর্ড · শিক্ষক · কেস-নোট মুছে; প্রতিষ্ঠান-পরিচয় ও ছবি ফাইল অটুট'),
+      (ResetScope.freshMadrasa, 'নতুন মাদ্রাসা (সুপারিশকৃত)',
+          'উপরের সব + সিঙ্ক-ইতিহাস · ক্যাশ · ক্লাস-সংজ্ঞা · প্রতিষ্ঠান-পরিচয় ⇒ এরপর ইমপোর্ট স্ক্রিন আসবে'),
+      (ResetScope.everything, 'সম্পূর্ণ (সেটিংসসহ)',
+          'উপরের সব + অ্যাপের সেটিংস (থিম/লোগো/নাম/সার্ভার-লগইন) — ট্রায়াল-মেয়াদ অটুট'),
+    ];
+
+    final go = await showDialog<bool>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('ডাটা রিসেট করবেন?'),
-        content: const Text(
-            'সব রেকর্ড ও ডকুমেন্ট রেকর্ড মুছে অ্যাপের বান্ডেল করা ডেটা আবার লোড '
-            'হবে। তোলা ছবির ফাইল ডিস্কে থেকে যাবে, তবে রেকর্ডের সংযোগ মুছে যাবে। '
-            'রিসেটের আগে স্বয়ংক্রিয়ভাবে একটি ZIP ব্যাকআপ নেওয়া হবে।'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text('বাতিল'),
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (dialogContext, setLocal) => AlertDialog(
+          title: const Text('🔄 নতুন মাদ্রাসা সেটআপ (রিসেট)'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                RadioGroup<ResetScope>(
+                  groupValue: scope,
+                  onChanged: (v) => setLocal(() => scope = v!),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      for (final (s, title, note) in opts)
+                        RadioListTile<ResetScope>(
+                          dense: true,
+                          contentPadding: EdgeInsets.zero,
+                          value: s,
+                          title:
+                              Text(title, style: const TextStyle(fontSize: 14)),
+                          subtitle: Text(note,
+                              style: const TextStyle(fontSize: 11)),
+                        ),
+                    ],
+                  ),
+                ),
+                const Divider(),
+                CheckboxListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  value: deleteFiles,
+                  onChanged: scope == ResetScope.listsOnly
+                      ? null
+                      : (v) => setLocal(() => deleteFiles = v ?? false),
+                  title: const Text('📷 ডিস্কের ছবি/ডক ফাইলও মুছুন',
+                      style: TextStyle(fontSize: 14)),
+                  subtitle: const Text(
+                      'বন্ধ রাখলে ছবি/PDF ফাইল ডিস্কে থাকে (পরে ব্যাকআপ থেকে ফেরানো যায়)',
+                      style: TextStyle(fontSize: 11)),
+                ),
+                TextField(
+                  controller: typed,
+                  decoration: const InputDecoration(
+                    labelText: 'নিশ্চিত করতে "রিসেট" লিখুন',
+                    border: OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                  onChanged: (_) => setLocal(() {}),
+                ),
+              ],
+            ),
           ),
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, true),
-            child: const Text('রিসেট', style: TextStyle(color: Colors.red)),
-          ),
-        ],
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(dialogContext, false),
+                child: const Text('বাতিল')),
+            TextButton(
+              onPressed: typed.text.trim() == 'রিসেট'
+                  ? () => Navigator.pop(dialogContext, true)
+                  : null,
+              child:
+                  const Text('রিসেট করুন', style: TextStyle(color: Colors.red)),
+            ),
+          ],
+        ),
       ),
     );
-    if (confirmed != true) return;
-    if (!mounted) return;
-    // Phase 1 (H2b): ধ্বংসাত্মক কাজের আগে auto-backup — ব্যর্থ হলে রিসেট আটকায় না
-    // (ইউজার সিদ্ধান্ত জেনেই রিসেট চেয়েছে), শুধু জানিয়ে দেয়।
+    typed.dispose();
+    if (go != true || !mounted) return;
+
+    // ১) রিসেট-পূর্ব অটো-ব্যাকআপ (নীতি ২) — বাতিল করলে রিসেটও থামে
+    final backupTask = TaskController(label: 'ব্যাকআপ হচ্ছে...');
     String? backupPath;
     try {
-      backupPath = await BackupService.backup(
-          institutionName: provider.institutionName);
+      backupPath = await TaskRunner.run(
+        context: context,
+        task: backupTask,
+        title: 'রিসেট-পূর্ব ব্যাকআপ',
+        work: () => BackupService.backup(
+          institutionName: provider.institutionName,
+          task: backupTask,
+        ),
+      );
     } catch (e) {
       debugPrint('Pre-reset auto-backup failed: $e');
     }
-    // দ্বিতীয় নিশ্চিতকরণ (ব্যাকআপ ব্যর্থ হলে আরও স্পষ্ট সতর্কতা)।
     if (!mounted) return;
-    final confirmed2 = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('নিশ্চিত?'),
-        content: Text(backupPath == null
-            ? 'স্বয়ংক্রিয় ব্যাকআপ ব্যর্থ হয়েছে। ব্যাকআপ ছাড়াই রিসেট করবেন? '
-                'এই কাজ ফেরানো যাবে না।'
-            : 'ব্যাকআপ সেভ হয়েছে:\n$backupPath\n\nরিসেট চূড়ান্ত করবেন? '
-                'এই কাজ ফেরানো যাবে না।'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text('বাতিল'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, true),
-            child: const Text('হ্যাঁ, রিসেট করুন',
-                style: TextStyle(color: Colors.red)),
-          ),
-        ],
-      ),
-    );
-    if (confirmed2 != true) return;
-    await provider.resetData();
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-            content: Text(backupPath == null
-                ? 'ডাটা রিসেট সম্পন্ন (ব্যাকআপ ছাড়া)'
-                : 'ডাটা রিসেট সম্পন্ন — ব্যাকআপ: $backupPath')),
+    if (backupPath == null) {
+      setState(
+          () => _resetStatus = 'বাতিল — ব্যাকআপ নেওয়া হয়নি, কিছুই মোছা হয়নি');
+      return;
+    }
+
+    // ২) রিসেট (S6: ডেটা লেখার আগে পর্যন্ত বাতিল করা যায়)
+    final prefs = await SharedPreferences.getInstance();
+    if (!mounted) return;
+    final task = TaskController(label: 'রিসেট হচ্ছে...');
+    setState(() => _resetBusy = true);
+    try {
+      final result = await TaskRunner.run(
+        context: context,
+        task: task,
+        title: 'রিসেট চলছে',
+        work: () => ResetService.reset(
+          prefs: prefs,
+          scope: scope,
+          deleteFiles: deleteFiles,
+          task: task,
+        ),
       );
+      if (result == null) {
+        setState(() => _resetStatus = 'বাতিল করা হয়েছে — ডেটা অপরিবর্তিত');
+        return;
+      }
+      if (!mounted) return;
+      if (result.needsOnboarding) {
+        await provider.clearForNewMadrasa();
+      } else {
+        await provider.loadFast();
+      }
+      if (!mounted) return;
+      setState(() => _resetStatus = result.filesDeleted
+          ? '✅ সম্পন্ন — ${result.filesRemoved} ফাইল মুছে নতুন সেটআপ প্রস্তুত'
+          : '✅ সম্পন্ন — নতুন সেটআপ প্রস্তুত');
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(result.needsOnboarding
+            ? '✅ রিসেট সম্পন্ন — এখন নতুন মাদ্রাসার এক্সেল ইমপোর্ট করুন'
+            : '✅ তালিকা রিসেট সম্পন্ন'),
+      ));
+    } catch (e) {
+      debugPrint('Reset failed: $e');
+      if (mounted) setState(() => _resetStatus = '❌ রিসেট ব্যর্থ: $e');
+    } finally {
+      if (mounted) setState(() => _resetBusy = false);
     }
   }
 
@@ -533,15 +705,26 @@ class _SettingsScreenState extends State<SettingsScreen> {
       _migrating = true;
       _migrateStatus = 'স্ক্যান হচ্ছে...';
     });
+    final task = TaskController(label: 'ছবি সাজানো হচ্ছে...');
     try {
-      final moved = await provider.migrateStorageToV2(
-        onProgress: (done, total) {
-          if (mounted) {
-            setState(() => _migrateStatus = 'সাজানো হচ্ছে... $done/$total');
-          }
-        },
+      final moved = await TaskRunner.run(
+        context: context,
+        task: task,
+        title: 'স্টোরেজ v2-এ সাজানো',
+        work: () => provider.migrateStorageToV2(
+          task: task,
+          onProgress: (done, total) {
+            if (mounted) {
+              setState(() => _migrateStatus = 'সাজানো হচ্ছে... $done/$total');
+            }
+          },
+        ),
       );
       if (!mounted) return;
+      if (moved == null) {
+        setState(() => _migrateStatus = 'বাতিল করা হয়েছে');
+        return;
+      }
       setState(() => _migrateStatus = 'শেষ — $moved টি ছবি নতুন ফোল্ডারে');
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('$moved টি ছবি v2 ফোল্ডারে সাজানো হয়েছে ✓')),
@@ -561,15 +744,26 @@ class _SettingsScreenState extends State<SettingsScreen> {
       _recovering = true;
       _recoverStatus = 'স্ক্যান হচ্ছে...';
     });
+    final task = TaskController(label: 'গ্যালারি স্ক্যান হচ্ছে...');
     try {
-      final restored = await provider.recoverFromGallery(
-        onProgress: (done, total) {
-          if (mounted) {
-            setState(() => _recoverStatus = 'ফেরানো হচ্ছে... $done/$total');
-          }
-        },
+      final restored = await TaskRunner.run(
+        context: context,
+        task: task,
+        title: 'গ্যালারি থেকে ছবি ফেরানো',
+        work: () => provider.recoverFromGallery(
+          task: task,
+          onProgress: (done, total) {
+            if (mounted) {
+              setState(() => _recoverStatus = 'ফেরানো হচ্ছে... $done/$total');
+            }
+          },
+        ),
       );
       if (!mounted) return;
+      if (restored == null) {
+        setState(() => _recoverStatus = 'বাতিল করা হয়েছে');
+        return;
+      }
       setState(() => _recoverStatus = 'শেষ — $restored টি ছবি ফিরে এসেছে');
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('$restored টি ছবি রিকভারি হয়েছে ✓')),
@@ -596,13 +790,26 @@ class _SettingsScreenState extends State<SettingsScreen> {
       _backingUp = true;
       _backupStatus = 'শুরু হচ্ছে...';
     });
+    final task = TaskController(label: 'গ্যালারিতে ব্যাকআপ হচ্ছে...');
     try {
-      final ok = await provider.backupAllToGallery(
-        onProgress: (done, total) {
-          if (mounted) setState(() => _backupStatus = 'চলছে... $done/$total');
-        },
+      final ok = await TaskRunner.run(
+        context: context,
+        task: task,
+        title: 'সব ছবি গ্যালারিতে ব্যাকআপ',
+        work: () => provider.backupAllToGallery(
+          task: task,
+          onProgress: (done, total) {
+            if (mounted) {
+              setState(() => _backupStatus = 'চলছে... $done/$total');
+            }
+          },
+        ),
       );
       if (!mounted) return;
+      if (ok == null) {
+        setState(() => _backupStatus = 'বাতিল করা হয়েছে');
+        return;
+      }
       setState(() => _backupStatus = 'শেষ — $ok টি ছবি ব্যাকআপ হয়েছে');
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('$ok টি ছবি গ্যালারিতে ব্যাকআপ হয়েছে ✓')),
@@ -955,12 +1162,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       if (_folderBusy) ...[
                         const SizedBox(height: 6),
                         const LinearProgressIndicator(),
-                        Align(
+                        const Align(
                           alignment: Alignment.centerRight,
-                          child: TextButton(
-                            onPressed: () => _folderCancel = true,
-                            child: const Text('বাতিল করুন'),
-                          ),
+                          child: Text('বাতিল করতে ডায়ালগের "বাতিল" চাপুন',
+                              style: TextStyle(fontSize: 11)),
                         ),
                       ],
                     ],
@@ -1114,6 +1319,21 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       onTap: _importing ? null : _importExcel,
                     ),
                     const Divider(height: 1),
+                    // 📗 কোন কলাম-নামে ফাইল বানাবেন — কোড-মেলানো গাইড
+                    ListTile(
+                      leading:
+                          const Icon(Icons.menu_book, color: Colors.green),
+                      title: const Text('📗 এক্সেল ইমপোর্ট গাইড (কলাম-নাম)'),
+                      subtitle: const Text(
+                          'কোন শিটে কোন কলাম কী নামে থাকবে — ছাত্র · ক্লাস · '
+                          'প্রতিষ্ঠান · শিক্ষক/স্টাফ (ডাকাত-নাম ও টেমপ্লেটসহ)'),
+                      onTap: () => Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                            builder: (_) => const ImportGuideScreen()),
+                      ),
+                    ),
+                    const Divider(height: 1),
                     ListTile(
                       leading: const Icon(Icons.published_with_changes,
                           color: Colors.deepOrange),
@@ -1206,11 +1426,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     ),
                     const Divider(height: 1),
                     ListTile(
-                      leading: const Icon(Icons.restart_alt, color: Colors.red),
-                      title: const Text('ডাটা রিসেট'),
-                      subtitle: const Text(
-                          'সব রেকর্ড মুছে অ্যাপের বান্ডেল করা ডেটা আবার লোড হবে'),
-                      onTap: _importing ? null : _confirmReset,
+                      leading: _resetBusy
+                          ? const SizedBox(
+                              width: 24,
+                              height: 24,
+                              child: CircularProgressIndicator(strokeWidth: 2))
+                          : const Icon(Icons.restart_alt, color: Colors.red),
+                      title: const Text('🔄 নতুন মাদ্রাসা সেটআপ (রিসেট)'),
+                      subtitle: Text(_resetStatus.isEmpty
+                          ? 'তালিকা/ডক/শিক্ষক মুছে নতুন মাদ্রাসার তালিকা '
+                              'ইমপোর্টের জন্য প্রস্তুত করুন — আগে অটো-ব্যাকআপ নেওয়া হয়'
+                          : _resetStatus),
+                      onTap: (_importing || _resetBusy) ? null : _resetMadrasa,
                     ),
                   ],
                 ),

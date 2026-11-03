@@ -1,6 +1,8 @@
 @echo off
+chcp 65001 >nul 2>nul
 setlocal
-title Dakhila Camera - Release Keystore Setup
+cd /d "%~dp0"
+title Jamiatussunnah Apps - Release Keystore Setup
 
 if exist "android\key.properties" (
   echo ERROR: android\key.properties ইতিমধ্যে আছে। বর্তমান keystore দিয়েই APK build হবে।
@@ -31,7 +33,7 @@ if "%KEY_PASSWORD%"=="" set KEY_PASSWORD=%STORE_PASSWORD%
 echo.
 echo Keystore তৈরি হচ্ছে...
 if not exist "android\key" mkdir "android\key"
-keytool -genkeypair -v -keystore "android\key\upload-keystore.jks" -alias "%KEY_ALIAS%" -keyalg RSA -keysize 2048 -validity 10000 -storepass "%STORE_PASSWORD%" -keypass "%KEY_PASSWORD%" -dname "CN=Dakhila Camera, OU=DakhilaCamera, O=Madrasa, L=Dhaka, ST=Dhaka, C=BD"
+keytool -genkeypair -v -keystore "android\key\upload-keystore.jks" -alias "%KEY_ALIAS%" -keyalg RSA -keysize 2048 -validity 10000 -storepass "%STORE_PASSWORD%" -keypass "%KEY_PASSWORD%" -dname "CN=Jamiatussunnah Apps, OU=DakhilaCamera, O=Madrasa, L=Dhaka, ST=Dhaka, C=BD"
 if errorlevel 1 (
   echo ERROR: Keystore তৈরি হয়নি।
   goto :end
@@ -45,7 +47,7 @@ if errorlevel 1 (
 ) > "android\key.properties"
 
 echo.
-echo সফল। android\app\upload-keystore.jks এবং android\key.properties আলাদা নিরাপদ স্থানে backup করুন।
+echo সফল। android\key\upload-keystore.jks এবং android\key.properties আলাদা নিরাপদ স্থানে backup করুন।
 echo এগুলো কাউকে পাঠাবেন না এবং Git-এ commit করবেন না।
 
 :end

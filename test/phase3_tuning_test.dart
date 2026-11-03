@@ -1,6 +1,6 @@
 import 'dart:io';
 
-import 'package:dakhila_camera/db/database_helper.dart';
+import 'package:jamiatussunnah_apps/db/database_helper.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
@@ -116,9 +116,9 @@ void main() {
           reason: 'পুরনো ফাইল ডিফল্টে rollback-journal-এ থাকে');
       await legacy.close();
 
-      // helper খুললেই onConfigure + onUpgrade → v18
+      // helper খুললেই onConfigure + onUpgrade → সর্বশেষ স্কিমা (v22)
       final db = await DatabaseHelper.instance.database;
-      expect(await db.getVersion(), 20);
+      expect(await db.getVersion(), DatabaseHelper.schemaVersion);
 
       final indexNames = (await db.rawQuery(
         "SELECT name FROM sqlite_master WHERE type = 'index' "

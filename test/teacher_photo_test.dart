@@ -2,13 +2,13 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart';
-import 'package:dakhila_camera/db/database_helper.dart';
-import 'package:dakhila_camera/models/teacher.dart';
-import 'package:dakhila_camera/models/teacher_document.dart';
-import 'package:dakhila_camera/providers/teacher_provider.dart';
-import 'package:dakhila_camera/services/storage_service.dart';
-import 'package:dakhila_camera/services/sync_api.dart';
-import 'package:dakhila_camera/services/sync_service.dart';
+import 'package:jamiatussunnah_apps/db/database_helper.dart';
+import 'package:jamiatussunnah_apps/models/teacher.dart';
+import 'package:jamiatussunnah_apps/models/teacher_document.dart';
+import 'package:jamiatussunnah_apps/providers/teacher_provider.dart';
+import 'package:jamiatussunnah_apps/services/storage_service.dart';
+import 'package:jamiatussunnah_apps/services/sync_api.dart';
+import 'package:jamiatussunnah_apps/services/sync_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
@@ -569,9 +569,9 @@ void main() {
       }
     });
 
-    test('নতুন ডিবিতে teacher_docs টেবিল আছে ও ভার্সন ১৮', () async {
+    test('নতুন ডিবিতে teacher_docs টেবিল আছে ও স্কিমা সর্বশেষ ভার্সনে', () async {
       final db = await DatabaseHelper.instance.database;
-      expect(await db.getVersion(), 20);
+      expect(await db.getVersion(), DatabaseHelper.schemaVersion);
       final t = await db.rawQuery("SELECT name FROM sqlite_master "
           "WHERE type='table' AND name='teacher_docs'");
       expect(t, isNotEmpty);

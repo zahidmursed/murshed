@@ -1,10 +1,12 @@
 /// **মাল্টি-মাদ্রাসা ভিত্তি (DB v19)** — ফ্রেশ ইনস্টলে কোনো বাণ্ডেল তথ্য ঢোকে
 /// না, `app_meta`/প্রতিষ্ঠান-পরিচয় কাজ করে, পুরনো ইনস্টল অক্ষত থাকে এবং
 /// **ফাইল থেকে** শিক্ষক-তালিকা ইম্পোর্ট করা যায়।
+library;
+
 import 'dart:io';
 
-import 'package:dakhila_camera/db/database_helper.dart';
-import 'package:dakhila_camera/services/teacher_directory.dart';
+import 'package:jamiatussunnah_apps/db/database_helper.dart';
+import 'package:jamiatussunnah_apps/services/teacher_directory.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
@@ -27,7 +29,7 @@ void main() {
       await databaseFactory.setDatabasesPath(tmpDir.path);
 
       final db = await DatabaseHelper.instance.database;
-      expect(await db.getVersion(), 20);
+      expect(await db.getVersion(), DatabaseHelper.schemaVersion);
 
       // অন্য মাদ্রাসার ছাত্র/শিক্ষক তালিকা ঢুকবে না
       expect(await DatabaseHelper.instance.getAllStudents(), isEmpty);
@@ -132,7 +134,7 @@ void main() {
       await legacy.close();
 
       final db = await DatabaseHelper.instance.database;
-      expect(await db.getVersion(), 20);
+      expect(await db.getVersion(), DatabaseHelper.schemaVersion);
 
       // ডেটা অক্ষত
       final s = (await db.query('students',

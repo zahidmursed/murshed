@@ -87,8 +87,8 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
 
     $chk = db()->prepare('SELECT id FROM documents WHERE id = ? AND dakhila = ? LIMIT 1');
     $chk->bind_param('is', $docId, $dakhila);
-    $chk->execute();
-    if (!$chk->get_result()->fetch_assoc()) {
+    if ($action !== 'upload_doc') { $chk->execute(); }   // upload_doc-এ এক্সিকিউট করলে ফলাফল পড়া হয় না → out-of-sync
+    if ($action !== 'upload_doc' && !$chk->get_result()->fetch_assoc()) {
         flash('ডকুমেন্টটি পাওয়া যায়নি।', 'err');
         redirect('student.php?dakhila=' . urlencode($dakhila));
     }
@@ -118,6 +118,48 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
     } else {
         flash('অজানা অ্যাকশন।', 'err');
     }
+
+    // ---- ডকুমেন্ট আপলোড / রিপ্লেস (ADD + UPDATE) ----
+    if ($action === 'upload_doc') {
+        $docType = strtoupper(trim((string)($_POST['doc_type'] ?? '')));
+        if (!in_array($docType, ['PHOTO', 'BIRTH', 'FORM'], true)) {
+            flash('অবৈধ ডকুমেন্ট-ধরন।', 'err');
+            redirect('student.php?dakhila=' . urlencode($dakhila));
+        }
+        $file = $_FILES['doc_file'] ?? null;
+        if (!is_array($file) || !isset($file['tmp_name']) || $file['tmp_name'] === '') {
+            flash('কোনো ফাইল পাঠানো যায়নি।', 'err');
+            redirect('student.php?dakhila=' . urlencode($dakhila));
+        }
+        try {
+            $info = save_uploaded_doc($file, $dakhila, $docType);
+            $st = db()->prepare(
+                'INSERT INTO documents (dakhila, doc_type, storage_path, mime_type, file_size, file_sha256, captured_by, captured_at, is_verified, updated_at)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, NOW(), 0, NOW())
+                 ON DUPLICATE KEY UPDATE
+                   storage_path = VALUES(storage_path),
+                   mime_type = VALUES(mime_type),
+                   file_size = VALUES(file_size),
+                   file_sha256 = VALUES(file_sha256),
+                   captured_by = VALUES(captured_by),
+                   captured_at = NOW(),
+                   is_verified = 0,
+                   updated_at = NOW(),
+                   deleted_at = NULL');
+            $st->bind_param('sssssss',
+                $dakhila, $docType,
+                $info['storage_path'], $info['mime_type'],
+                $info['file_size'], $info['file_sha256'],
+                $user['id']);
+            $st->execute();
+            refresh_student_doc_counts($dakhila);
+            flash('ডকুমেন্ট আপলোড করা হলো ✓ (যাচাই বাকি — admin অনুমোদন করবে)');
+        } catch (Throwable $e) {
+            flash($e->getMessage(), 'err');
+        }
+        redirect('student.php?dakhila=' . urlencode($dakhila));
+    }
+
     redirect('student.php?dakhila=' . urlencode($dakhila));
 }
 
@@ -305,6 +347,7 @@ foreach (['PHOTO', 'BIRTH', 'FORM'] as $t) {
                value="<?= h((string)($s[$nf['col']] ?? '')) ?>"
                placeholder="<?= !empty($nf['rtl']) ? 'اكتب الاسم هنا' : 'Not required' ?>">
         <small class="tr-hint">বাংলা: <?= h((string)($s[$nf['bn']] ?? '—')) ?></small>
+        <?php if (!empty($nf['auto'])): ?><small class="tr-status" id="trStatus-<?= h($nf['bn']) ?>" role="status" aria-live="polite"></small><?php endif; ?>
       </label>
     <?php endforeach; ?>
   </fieldset>
@@ -331,8 +374,7 @@ foreach (['PHOTO', 'BIRTH', 'FORM'] as $t) {
 </form>
 
 <script>
-/* বাংলা → ইংরেজি/আরবী — মোবাইলের NameTransliterator-এর হুবহু ফল,
-   ওয়েবে /api/translit.php থেকে (সার্ভারে নাম-ভান্ডার + ICU নিয়ম)। */
+/* বাংলা → ইংরেজি/আরবি: টাইপ থামার পর প্রস্তাব, হাতে সম্পাদনা অক্ষত। */
 (function () {
   'use strict';
   var API = '../api/translit.php';
@@ -342,13 +384,9 @@ foreach (['PHOTO', 'BIRTH', 'FORM'] as $t) {
     father_name: ['father_name_en', 'father_name_ar'],
     mother_name: ['mother_name_en', 'mother_name_ar']
   };
-  var NOTE = {
-    exact: 'ফোনের হুবহু',
-    root:  'শব্দ ধরে',
-    rules: 'নিয়ম অনুযায়ী (ফোনে নেই)',
-    none:  'পাওয়া যায়নি — হাতে লিখুন',
-    skip:  'বাংলা নাম খালি'
-  };
+  var LABEL = { exact: 'নাম-তালিকায় মিল', root: 'শব্দ ধরে মিল', rules: 'নিয়মভিত্তিক প্রস্তাব', mapping: 'শব্দ-ম্যাপ অনুযায়ী সংশোধিত' };
+  var timers = Object.create(null), seq = Object.create(null), generated = Object.create(null);
+  var delay = 550;
 
   function say(msg, bad) {
     var el = document.getElementById('trMsg');
@@ -357,15 +395,12 @@ foreach (['PHOTO', 'BIRTH', 'FORM'] as $t) {
     el.className = 'tr-msg' + (bad ? ' bad' : '');
   }
 
-  function put(el, v) {
-    if (!el) { return; }
-    el.value = v;
-    // ক্যাপিটালাইজ শুধু প্রদর্শনের (CSS) — এখানে মানই বদলাচ্ছি না,
-    // সেভের সময় সার্ভারই mb_convert_case করে।
-    el.dispatchEvent(new Event('input', { bubbles: true }));
+  function sourceStatus(key, text, bad) {
+    var el = document.getElementById('trStatus-' + key);
+    if (el) { el.textContent = text; el.className = 'tr-status' + (bad ? ' bad' : ''); }
   }
 
-  function call(name) {
+  function call(name, requestId, key) {
     return fetch(API, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json; charset=utf-8' },
@@ -373,54 +408,97 @@ foreach (['PHOTO', 'BIRTH', 'FORM'] as $t) {
     }).then(function (r) {
       if (!r.ok) { throw new Error('HTTP ' + r.status); }
       return r.json();
+    }).then(function (d) {
+      if (seq[key] !== requestId) return null;
+      if (!d || d.ok !== true) throw new Error('invalid response');
+      return d;
     });
   }
 
-  function fill(srcField) {
-    var pairs = srcField === '__ALL__'
-      ? Object.keys(MAP)
-      : [srcField];
+  function applyValue(field, value, allowOverwrite) {
+    if (!value) return false;
+    var el = document.querySelector('[name="' + field + '"]');
+    if (!el) return false;
+    var previous = generated[field];
+    var mayReplace = !el.value.trim() || (previous && el.value === previous);
+    if (!mayReplace && !allowOverwrite) return false;
+    el.value = value;
+    generated[field] = value;
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+    return true;
+  }
 
-    // "সব অটো-পূরণ" বোতামের নিজস্ব ফিল্ড নেই — তাই প্রতিটি বাংলা
-    // ফিল্ড আলাদা করে দেখি, আর খালি থাকলে সেটিকে বাদ দিই।
-    var jobs = pairs.map(function (k) {
-      var b = document.querySelector('[name="' + k + '"]');
-      var bn = b ? b.value.trim() : '';
-      if (!bn) { return Promise.resolve({ k: k, skip: true, note: NOTE.skip }); }
-      return call(bn).then(function (d) {
-        if (d.hit === 'none' || !d.en) { return { k: k, ok: false, note: NOTE.none }; }
-        put(document.querySelector('[name="' + MAP[k][0] + '"]'), d.en);
-        put(document.querySelector('[name="' + MAP[k][1] + '"]'), d.ar);
-        return { k: k, ok: true, note: NOTE[d.hit] || d.hit };
-      });
-    });
-
-    say('যাচাই হচ্ছে…');
-    Promise.all(jobs).then(function (rs) {
-      var tried = rs.filter(function (r) { return !r.skip; });
-      var ok    = rs.filter(function (r) { return r.ok; }).length;
-      if (!tried.length) {
-        say('আগে অন্তত একটি বাংলা নাম লিখুন।', true);
-        return;
+  function requestOne(key, allowOverwrite) {
+    var source = document.querySelector('[name="' + key + '"]');
+    var name = source ? source.value.trim() : '';
+    var id = (seq[key] || 0) + 1;
+    seq[key] = id;
+    if (timers[key]) { clearTimeout(timers[key]); timers[key] = null; }
+    if (!name) {
+      sourceStatus(key, 'বাংলা নাম লিখুন।', false);
+      return Promise.resolve({ key: key, skipped: true });
+    }
+    sourceStatus(key, 'প্রস্তাব তৈরি হচ্ছে…', false);
+    return call(name, id, key).then(function (d) {
+      if (!d) return { key: key, stale: true };
+      if (d.hit === 'none' || (!d.en && !d.ar)) {
+        sourceStatus(key, 'প্রস্তাব মেলেনি—হাতে লিখুন।', true);
+        return { key: key, ok: false };
       }
-      var bad = tried.length - ok;
-      // শুধু যেগুলো চেষ্টা করেছি, তার ধরনই দেখাই — খালি ফিল্ডের
-      // কারণ দেখিয়ে হিসাব নষ্ট করি না।
-      var kinds = {};
-      tried.forEach(function (r) { kinds[r.note] = 1; });
-      var tag = Object.keys(kinds).join(', ');
-      say(ok + '/' + tried.length + ' পূরণ হয়েছে' + (tag ? ' (' + tag + ')' : '')
-          + (bad ? ' · ' + bad + 'টি হাতে লিখুন' : ''), bad > 0);
+      var en = applyValue(MAP[key][0], d.en, allowOverwrite);
+      var ar = applyValue(MAP[key][1], d.ar, allowOverwrite);
+      var note = LABEL[d.hit] || 'স্বয়ংক্রিয় প্রস্তাব';
+      var preserved = (!en && d.en ? ' · ইংরেজি ঘরের লেখা রাখা হয়েছে' : '')
+        + (!ar && d.ar ? ' · আরবি ঘরের লেখা রাখা হয়েছে' : '')
+        + (!d.ar ? ' · আরবি প্রস্তাব পাওয়া যায়নি' : '');
+      sourceStatus(key, note + preserved, false);
+      return { key: key, ok: true, hit: d.hit };
     }).catch(function () {
-      say('সার্ভারে সমস্যা — পরে আবার চেষ্টা করুন।', true);
+      if (seq[key] === id) sourceStatus(key, 'সার্ভার পাওয়া যাচ্ছে না—হাতে লিখুন বা আবার চেষ্টা করুন।', true);
+      return { key: key, ok: false };
     });
   }
+
+  function fill(srcField, explicit) {
+    var keys = srcField === '__ALL__' ? Object.keys(MAP) : [srcField];
+    if (explicit) {
+      var willReplace = keys.some(function (key) {
+        return MAP[key].some(function (field) {
+          var el = document.querySelector('[name="' + field + '"]');
+          return el && el.value.trim() && el.value !== generated[field];
+        });
+      });
+      if (willReplace && !window.confirm('আগে লেখা ইংরেজি/আরবি মান বদলাতে চান? বাতিল করলে সেগুলো রাখা হবে।')) return;
+    }
+    var jobs = keys.map(function (key) { return requestOne(key, !!explicit); });
+    say('প্রস্তাব তৈরি হচ্ছে…');
+    Promise.all(jobs).then(function (results) {
+      var active = results.filter(function (r) { return !r.skipped && !r.stale; });
+      var ok = active.filter(function (r) { return r.ok; }).length;
+      say(active.length ? ok + '/' + active.length + ' নামের প্রস্তাব তৈরি হয়েছে; ফল দেখে যাচাই করুন।' : 'আগে অন্তত একটি বাংলা নাম লিখুন।', ok < active.length);
+    });
+  }
+
+  Object.keys(MAP).forEach(function (key) {
+    var source = document.querySelector('[name="' + key + '"]');
+    if (!source) return;
+    source.addEventListener('input', function () {
+      if (timers[key]) clearTimeout(timers[key]);
+      var id = (seq[key] || 0) + 1;
+      seq[key] = id;
+      sourceStatus(key, source.value.trim() ? 'টাইপ শেষ হলে প্রস্তাব আসবে…' : '', false);
+      if (!source.value.trim()) return;
+      timers[key] = setTimeout(function () {
+        if (seq[key] === id) requestOne(key, false);
+      }, delay);
+    });
+  });
 
   document.addEventListener('click', function (e) {
     var b = e.target.closest('.tr-auto');
     if (!b) { return; }
     e.preventDefault();
-    fill(b.getAttribute('data-src'));
+    fill(b.getAttribute('data-src'), true);
   });
 })();
 </script>
@@ -481,7 +559,7 @@ foreach (['PHOTO', 'BIRTH', 'FORM'] as $t) {
   </div>
 </div>
 
-<h2>ডকুমেন্ট স্লট</h2>
+<h2>ডকুমেন্ট স্লট <a class="btn ghost" style="font-size:12px;vertical-align:middle" href="docs_browser.php?p=<?= urlencode('docs/' . $dakhila) ?>">📁 কোন ফোল্ডারে জমা হচ্ছে — দেখুন</a></h2>
 <div class="docs">
 <?php
 $labels = ['PHOTO' => '📷 PHOTO — ছবি', 'BIRTH' => '📜 BIRTH — জন্মসনদ', 'FORM' => '📝 FORM — আবেদন'];
@@ -495,7 +573,13 @@ foreach ($labels as $type => $label):
   <div class="doc">
     <h3><?= h($label) ?></h3>
     <?php if ($d === null): ?>
-      <p class="muted">সার্ভারে এখনো আসেনি।</p>
+      <form method="post" enctype="multipart/form-data" style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+        <?= csrf_field() ?>
+        <input type="hidden" name="action" value="upload_doc">
+        <input type="hidden" name="doc_type" value="<?= h($type) ?>">
+        <input type="file" name="doc_file" accept="image/jpeg,image/png,application/pdf" required>
+        <button class="tiny" type="submit">আপলোড</button>
+      </form>
     <?php else: ?>
       <?php if ($isDeleted): ?>
         <p class="muted">ফাইলটি ডিস্কে আছে, তবে নিষ্ক্রিয় (deleted) হিসেবে চিহ্নিত।</p>
@@ -519,7 +603,7 @@ foreach ($labels as $type => $label):
         পাঠিয়েছেন: <?= h((string)($d['by_name'] ?? '—')) ?><br>
         সময়: <?= dt($d['captured_at']) ?> · আপডেট: <?= dt($d['updated_at']) ?><br>
         sha256: <code><?= h(mb_substr((string)$d['file_sha256'], 0, 16)) ?>…</code><br>
-        পাথ: <code><?= h((string)$d['storage_path']) ?></code>
+        পাথ: <a href="docs_browser.php?f=<?= urlencode((string)$d['storage_path']) ?>" title="ফাইলটি ব্রাউজারে খুলুন"><code><?= h((string)$d['storage_path']) ?></code></a>
       </div>
       <form method="post" style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap">
         <?= csrf_field() ?>
@@ -536,6 +620,16 @@ foreach ($labels as $type => $label):
             onclick="return confirm('ডকুমেন্টটি নিষ্ক্রিয় করবেন? ফাইল ডিস্কে থাকবে — পরে ফিরিয়ে আনা যাবে।')">নিষ্ক্রিয় করুন</button>
         <?php endif; ?>
       </form>
+      <?php if (!$isDeleted): ?>
+      <form method="post" enctype="multipart/form-data" style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+        <?= csrf_field() ?>
+        <input type="hidden" name="action" value="upload_doc">
+        <input type="hidden" name="doc_type" value="<?= h($type) ?>">
+        <input type="file" name="doc_file" accept="image/jpeg,image/png,application/pdf" required>
+        <button class="tiny" type="submit">আপলোড/বদলে দিন</button>
+      </form>
+      <?php endif; ?>
+
     <?php endif; ?>
   </div>
 <?php endforeach; ?>

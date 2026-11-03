@@ -86,7 +86,7 @@ $yearCounts = [];
 $fh = $out ? fopen($out, 'wb') : STDOUT;
 if (!$fh) { fwrite(STDERR, "আউটপুট ফাইল খোলা গেল না: $out\n"); exit(1); }
 
-fwrite($fh, "-- Dakhila Camera — bundled ছাত্র-তালিকা থেকে সার্ভারের students টেবিলে\n");
+fwrite($fh, "-- Jamiatussunnah Apps — bundled ছাত্র-তালিকা থেকে সার্ভারের students টেবিলে\n");
 fwrite($fh, "-- উৎস: " . basename($in) . " · তৈরি: " . date('Y-m-d H:i:s') . "\n");
 fwrite($fh, "SET NAMES utf8mb4;\n\n");
 

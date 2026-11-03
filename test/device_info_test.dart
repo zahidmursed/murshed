@@ -1,7 +1,6 @@
 import 'dart:io';
 
-import 'package:dakhila_camera/services/sync_api.dart';
-import 'package:flutter/services.dart';
+import 'package:jamiatussunnah_apps/services/sync_api.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 /// ডিভাইস-তথ্য পাঠানোর রক্ষাকবচ।

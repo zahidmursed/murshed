@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:dakhila_camera/models/student.dart';
+import 'package:jamiatussunnah_apps/models/student.dart';
 
 void main() {
   test('Student model fromJson and toMap test', () {

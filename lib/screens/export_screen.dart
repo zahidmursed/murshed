@@ -4,6 +4,8 @@ import 'package:provider/provider.dart';
 import '../providers/student_provider.dart';
 import '../services/export_service.dart';
 import '../utils/gallery_saver.dart';
+import '../utils/task_controller.dart';
+import '../widgets/task_progress_dialog.dart';
 
 /// Phase 5A: অফিস এক্সপোর্ট — ZIP, Missing CSV, PDF প্রিন্ট শিট।
 /// স্কোপ = মূল লিস্টের বর্তমান ফিল্টার (ক্লাস/ফরিক)।
@@ -28,33 +30,44 @@ class _ExportScreenState extends State<ExportScreen> {
         provider.selectedClass.isEmpty ? null : provider.selectedClass;
     final forikFilter =
         provider.selectedForik.isEmpty ? null : provider.selectedForik;
+    // S6: ZIP/PDF এক্সপোর্ট ফাইল-প্রতি লুপে চলে — তাই বাতিল করা যায়।
+    // XLSX/CSV এক ফাইলে একবারেই তৈরি হয়, তাই ওখানে অগ্রগতি দেখানোই অর্থপূর্ণ।
+    final cancellable = kind == 'zip' || kind == 'pdf';
     setState(() {
       _busy = kind;
       _progressText = 'শুরু হচ্ছে...';
     });
+    final task = TaskController(label: 'এক্সপোর্ট হচ্ছে...');
     try {
-      final String path;
-      if (kind == 'zip') {
-        path = await ExportService.exportZip(
-          classFilter: classFilter,
-          forikFilter: forikFilter,
-          onProgress: _onProgress,
+      final String? path;
+      if (cancellable) {
+        path = await TaskRunner.run<String>(
+          context: context,
+          task: task,
+          title: kind == 'zip' ? 'ZIP এক্সপোর্ট' : 'PDF প্রিন্ট শিট',
+          work: () => kind == 'zip'
+              ? ExportService.exportZip(
+                  classFilter: classFilter,
+                  forikFilter: forikFilter,
+                  onProgress: _onProgress,
+                  task: task,
+                )
+              : ExportService.exportPdfSheet(
+                  classFilter: classFilter,
+                  forikFilter: forikFilter,
+                  onProgress: _onProgress,
+                  task: task,
+                ),
         );
       } else if (kind == 'xlsx') {
         path = await ExportService.exportStudentsXlsx(
           classFilter: classFilter,
           forikFilter: forikFilter,
         );
-      } else if (kind == 'csv') {
+      } else {
         path = await ExportService.exportMissingCsv(
           classFilter: classFilter,
           forikFilter: forikFilter,
-        );
-      } else {
-        path = await ExportService.exportPdfSheet(
-          classFilter: classFilter,
-          forikFilter: forikFilter,
-          onProgress: _onProgress,
         );
       }
       if (!mounted) return;
@@ -62,6 +75,7 @@ class _ExportScreenState extends State<ExportScreen> {
         _busy = null;
         _progressText = '';
       });
+      if (path == null) return; // ব্যবহারকারী বাতিল করেছেন
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('সেভ হয়েছে: $path')),
       );

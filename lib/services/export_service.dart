@@ -15,6 +15,7 @@ import 'package:pdf/widgets.dart' as pw;
 import '../db/database_helper.dart';
 import '../models/document.dart';
 import '../services/storage_service.dart';
+import '../utils/task_controller.dart';
 
 /// Phase 8: অফিস এক্সপোর্ট v2 — doc-aware (PHOTO/BIRTH/FORM)।
 /// স্কোপ: classFilter/forikFilter (মূল লিস্টের বর্তমান ফিল্টার থেকে আসে)।
@@ -156,6 +157,7 @@ class ExportService {
     String? forikFilter,
     String? outDir,
     void Function(int done, int total)? onProgress,
+    TaskController? task,
   }) async {
     final dir = outDir ?? await ensureExportDir();
     final scope =
@@ -187,18 +189,46 @@ class ExportService {
     final encoder = ZipFileEncoder();
     encoder.create(zipPath);
     var done = 0;
-    for (final (entry, source) in docFiles) {
-      encoder.addFile(File(source), entry);
-      done++;
-      onProgress?.call(done, docFiles.length);
+    try {
+      for (final (entry, source) in docFiles) {
+        task?.checkpoint(); // S6: "বাতিল" চাইলে এখানেই থেমে যায়
+        encoder.addFile(File(source), entry);
+        done++;
+        // S5: প্রতি ২০টি ফাইল পর একবার ইভেন্ট-লুপে ছাড়ি — হাজার ফাইল
+        // জিপ করার সময়ও UI ফ্রেম ফাঁকা থাকে (jank কমে)
+        if (done % 20 == 0) await Future<void>.delayed(Duration.zero);
+        onProgress?.call(done, docFiles.length);
+        task?.progress(done);
+      }
+      // S5: রিপোর্ট-টেক্সট (হাজার+ রো) isolate-এ বানানো — main-isolate ফাঁকা থাকে
+      final reports = await Isolate.run(() => (
+            status: _statusCsvContent(scope),
+            summary: _summaryContent(scope),
+          ));
+      final statusCsv = utf8.encode(reports.status);
+      encoder.addArchiveFile(
+          ArchiveFile('_reports/missing.csv', statusCsv.length, statusCsv));
+      final summary = utf8.encode(reports.summary);
+      encoder.addArchiveFile(
+          ArchiveFile('_reports/summary.txt', summary.length, summary));
+      encoder.close();
+    } catch (e) {
+      // S6: বাতিল/ব্যর্থ হলে আধা-তৈরি ZIP ফেলে রাখা যায় না — ভুল ধারণা তৈরি
+      // করে ("এক্সপোর্ট হয়েছে" ভেবে কেউ পাঠিয়ে দিতে পারে)। ⚠️ আগে encoder
+      // বন্ধ করতে হয়, নইলে ফাইল-হ্যান্ডেল খোলা থাকায় delete ব্যর্থ হয়।
+      try {
+        encoder.close();
+      } catch (_) {
+        // ইতিমধ্যেই বন্ধ/ব্যর্থ — উপেক্ষা
+      }
+      try {
+        final partial = File(zipPath);
+        if (await partial.exists()) await partial.delete();
+      } catch (_) {
+        // ডিলিট ব্যর্থ হলেও আসল কারণটাই উপরে যাবে
+      }
+      rethrow;
     }
-    final statusCsv = utf8.encode(_statusCsvContent(scope));
-    encoder.addArchiveFile(
-        ArchiveFile('_reports/missing.csv', statusCsv.length, statusCsv));
-    final summary = utf8.encode(_summaryContent(scope));
-    encoder.addArchiveFile(
-        ArchiveFile('_reports/summary.txt', summary.length, summary));
-    encoder.close();
     return zipPath;
   }
 
@@ -219,7 +249,11 @@ class ExportService {
       dir,
       'Status_Report_${_scopeTag(classFilter: classFilter, forikFilter: forikFilter)}_${_stamp()}.csv',
     );
-    await File(csvPath).writeAsString(_statusCsvContent(scope), encoding: utf8);
+    await File(csvPath).writeAsString(
+      // S5: বড় তালিকায় CSV বানানোও isolate-এ — UI জ্যাম করে না
+      await Isolate.run(() => _statusCsvContent(scope)),
+      encoding: utf8,
+    );
     return csvPath;
   }
 
@@ -241,12 +275,9 @@ class ExportService {
       throw StateError('এই স্কোপে কোনো ছাত্র নেই');
     }
 
-    // প্লেইন মানে রূপান্তর — isolate-এ পাঠানোর জন্য (সেন্ডেবল টাইপ)
-    final rows = <List<Object?>>[
-      for (final swd in scope) _rowValues(swd),
-    ];
-
-    final bytes = await Isolate.run(() => _buildXlsxBytes(rows));
+    // S5: সারি-তৈরিও isolate-এ (৪ হাজার+ রো × ২৮ কলাম main-isolate-এ আটকাত)।
+    final bytes = await Isolate.run(() => _buildXlsxBytes(
+        <List<Object?>>[for (final swd in scope) _rowValues(swd)]));
     final path = p.join(
       dir,
       'Students_${_scopeTag(classFilter: classFilter, forikFilter: forikFilter)}_${_stamp()}.xlsx',
@@ -332,6 +363,7 @@ class ExportService {
     String? forikFilter,
     String? outDir,
     void Function(int done, int total)? onProgress,
+    TaskController? task,
   }) async {
     final dir = outDir ?? await ensureExportDir();
     final scope =
@@ -347,17 +379,41 @@ class ExportService {
       throw StateError('এই স্কোপে কোনো তোলা ছবি নেই');
     }
 
+    // ১) ছবির বাইট — প্রতিটি আলাদা isolate-এ (আগের থেকেই)। এখানে শুধু প্রগ্রেস +
+    //    S6-র বাতিল-চেক; main-isolate-এ কোনো ভারী কাজ নেই।
+    final items = <({String dakhila, Uint8List bytes})>[];
+    var done = 0;
+    for (final s in captured) {
+      task?.checkpoint(); // S6: প্রতি ছবির আগে বাতিল-চেক
+      items.add((
+        dakhila: s.dakhila,
+        bytes: await _downscaledImageBytes(s.imagePath!, maxWidth: 620),
+      ));
+      done++;
+      onProgress?.call(done, captured.length);
+      task?.progress(done);
+    }
+
+    // ২) PDF বানানো — সম্পূর্ণ CPU কাজ, isolate-এ (S5: UI ফ্রেম ফাঁকা থাকে)
+    final pdfBytes = await Isolate.run(() => _buildPrintSheetPdf(items));
+    final pdfPath = p.join(
+      dir,
+      'PrintSheet_${_scopeTag(classFilter: classFilter, forikFilter: forikFilter)}_${_stamp()}.pdf',
+    );
+    await File(pdfPath).writeAsBytes(pdfBytes, flush: true);
+    return pdfPath;
+  }
+
+  /// প্রিন্ট-শিট PDF বানানো — **isolate-এ** চলে (শুধু বিশুদ্ধ CPU কাজ)।
+  static Future<Uint8List> _buildPrintSheetPdf(
+      List<({String dakhila, Uint8List bytes})> items) async {
     final doc = pw.Document();
     const perPage = 9;
-    var done = 0;
-    for (var i = 0; i < captured.length; i += perPage) {
-      final batch = captured.skip(i).take(perPage).toList();
+    for (var i = 0; i < items.length; i += perPage) {
+      final batch = items.skip(i).take(perPage).toList();
       final cells = <pw.Widget>[];
-      for (final s in batch) {
-        // A4-তে ৩ কলামের ঘর ~৫৫মিমি — ৬২০px ≈ ২৮০ DPI, প্রিন্টের জন্য যথেষ্ট
-        final bytes =
-            await _downscaledImageBytes(s.imagePath!, maxWidth: 620);
-        final image = pw.MemoryImage(bytes);
+      for (final it in batch) {
+        final image = pw.MemoryImage(it.bytes);
         cells.add(pw.Column(
           mainAxisAlignment: pw.MainAxisAlignment.center,
           children: [
@@ -367,13 +423,11 @@ class ExportService {
               ),
             ),
             pw.Text(
-              s.dakhila,
+              it.dakhila,
               style: pw.TextStyle(fontSize: 11, fontWeight: pw.FontWeight.bold),
             ),
           ],
         ));
-        done++;
-        onProgress?.call(done, captured.length);
       }
       doc.addPage(pw.Page(
         pageFormat: PdfPageFormat.a4,
@@ -387,13 +441,7 @@ class ExportService {
         ),
       ));
     }
-
-    final pdfPath = p.join(
-      dir,
-      'PrintSheet_${_scopeTag(classFilter: classFilter, forikFilter: forikFilter)}_${_stamp()}.pdf',
-    );
-    await File(pdfPath).writeAsBytes(await doc.save());
-    return pdfPath;
+    return doc.save();
   }
 
   /// Phase 8: একজন ছাত্রের সব ডক এক PDF-এ (প্রতি ডক এক A4 পেজ)।

@@ -1,8 +1,8 @@
 import 'dart:io';
 
-import 'package:dakhila_camera/db/database_helper.dart';
-import 'package:dakhila_camera/models/teacher.dart';
-import 'package:dakhila_camera/services/teacher_directory.dart';
+import 'package:jamiatussunnah_apps/db/database_helper.dart';
+import 'package:jamiatussunnah_apps/models/teacher.dart';
+import 'package:jamiatussunnah_apps/services/teacher_directory.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
@@ -340,7 +340,7 @@ void main() {
     // helper খুললেই v18 মাইগ্রেশন — কলাম + xlsx সিড, পুরনো নাম অটুট
     final teachers = await DatabaseHelper.instance.getTeachers();
     final db = await DatabaseHelper.instance.database;
-    expect(await db.getVersion(), 20);
+    expect(await db.getVersion(), DatabaseHelper.schemaVersion);
 
     final cols = (await db.rawQuery('PRAGMA table_info(teachers)'))
         .map((r) => r['name'] as String)

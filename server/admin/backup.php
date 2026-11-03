@@ -33,7 +33,7 @@ if ($action === 'download') {
     }
     $out = fopen('php://output', 'wb');
 
-    fwrite($out, "-- Dakhila Camera Database Backup\n");
+    fwrite($out, "-- Jamiatussunnah Apps Database Backup\n");
     fwrite($out, "-- Time: " . date('Y-m-d H:i:s') . "\n");
     fwrite($out, "-- Database: {$dbName}\n\n");
     fwrite($out, "SET NAMES utf8mb4;\nSET FOREIGN_KEY_CHECKS = 0;\nSET AUTOCOMMIT = 0;\nSTART TRANSACTION;\n\n");

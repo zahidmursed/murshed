@@ -89,3 +89,22 @@ android/app/*.jks
 
 tool/_names.txt
 tool/_corpus_copy.txt
+
+# রিয়েলটাইম গেটের সাময়িক টোকেন-ডাম্প (গেট শেষে মুছে যায়)
+tool/.chat-tokens.json
+
+# LAN TLS কী — কখনো commit নয় (F1, tool/enable-wss.bat এগুলো Apache-র কপিতে বসায়)
+tool/lan-tls/*.key
+tool/lan-tls/*.srl
+# পুরো ডিরটাই অ-ট্র্যাকড: .cnf/.crt এখান থেকেই তৈরি হয় (enable-wss.bat), আর
+# পিন-করা CA কপি `assets/certs/`-এ ট্র্যাকড — দুই জায়গায় কপি দিলে পুরোনো CA চলতে পারে
+/tool/lan-tls/
+
+# টুল-রানের সাময়িক ফলাফল/ব্যাকআপ (ডিস্ক-অবস্থা প্রতিফলিত করে, সোর্স নয়)
+tool/.*-result.txt
+tool/.ca-result.txt
+tool/.fw-result.txt
+tool/.r[0-9].out
+tool/.restart.out
+tool/.proxy-timeout-backups/
+tool/Terminal

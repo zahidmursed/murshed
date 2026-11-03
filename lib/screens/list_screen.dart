@@ -6,11 +6,15 @@ import 'package:provider/provider.dart';
 import '../db/database_helper.dart';
 import '../models/document.dart';
 import '../models/student.dart';
+import '../providers/chat_provider.dart';
 import '../providers/student_provider.dart';
 import '../services/sync_service.dart';
 import '../utils/contact_helper.dart';
 import 'batch_scan_screen.dart';
+import 'call_screen.dart';
 import 'camera_screen.dart';
+import 'chat_list_screen.dart';
+import 'chat_thread_screen.dart';
 import 'document_dashboard_screen.dart';
 import 'export_screen.dart';
 import 'gallery_screen.dart';
@@ -19,10 +23,14 @@ import 'settings_screen.dart';
 import 'student_edit_screen.dart';
 import 'student_report_screen.dart';
 import 'sync_screen.dart';
+import 'video_call_screen.dart';
+import '../models/chat_models.dart';
+import '../widgets/contact_picker_sheet.dart';
+import '../widgets/online_dot.dart';
 import '../widgets/whatsapp_notice_dialog.dart';
 
 
-enum _AppBarAction { autoFillNames, batchScan, gallery, export, settings }
+enum _AppBarAction { autoFillNames, batchScan, gallery, export, chat, settings }
 
 class ListScreen extends StatefulWidget {
   const ListScreen({super.key});
@@ -33,10 +41,12 @@ class ListScreen extends StatefulWidget {
 class _ListScreenState extends State<ListScreen> {
   final _searchCtrl = TextEditingController();
 
-  /// v19: ফ্রেশ ইনস্টলে ওনবোর্ডিং বাকি — তখন এই স্ক্রিনের বদলে
-  /// ওনবোর্ডিং দেখানো হয় (ফাইল ইমপোর্ট/ডেমো তথ্য)।
-  bool _checkingOnboarding = true;
-  bool _needsOnboarding = false;
+  /// DB v19/v20: ওনবোর্ডিং বাকি থাকলে এই স্ক্রিনের বদলে ওনবোর্ডিং দেখানো হয়।
+  ///
+  /// S1/S2: সিদ্ধান্তটি **প্রথম ফ্রেমেই** নেওয়া হয় প্রিফস-ক্যাশ থেকে (`AppBoot` →
+  /// `StudentProvider.needsOnboarding`) — তাই কোনো পূর্ণ-স্ক্রিন লোডিং নেই; আসল
+  /// DB-যাচাই চলে ব্যাকগ্রাউন্ডে (`_verifyOnboarding`), আর রিসেটের পর প্রোভাইডার
+  /// নিজেই ওনবোর্ডিং-অবস্থা true করে দেয় (রিস্টার্ট ছাড়াই)।
 
   @override
   void initState() {
@@ -44,44 +54,52 @@ class _ListScreenState extends State<ListScreen> {
     // async gap-এর আগেই provider capture — use_build_context_synchronously এড়াতে
     final provider = context.read<StudentProvider>();
     final sync = context.read<SyncService>();
-    Future.microtask(provider.load);
-    // S2: অ্যাপ খুললেই সুযোগ পেলে নিজে নিজে সিঙ্ক (লগইন না থাকলে নিষ্ক্রিয়)
-    Future.microtask(() => sync.maybeAutoSync());
-    _checkOnboarding();
+    // S1: প্রথম ফ্রেম আঁকা হয়ে যাওয়ার **পরে** ডেটা আনি — খোলার মুহূর্তে
+    // পর্দা আটকে থাকে না (আগে microtask ব্লক করত)।
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      provider.loadFast();
+      // S2: অ্যাপ খুললেই সুযোগ পেলে নিজে নিজে সিঙ্ক — তবে প্রথম ফ্রেম ও ডেটা-পাঠ
+      // শেষ হওয়ার পরে, যাতে খোলার মুহূর্তে I/O প্রতিযোগিতা না হয়।
+      Future.delayed(const Duration(seconds: 3), () {
+        if (mounted) sync.maybeAutoSync();
+      });
+    });
+    _verifyOnboarding();
   }
 
-  Future<void> _checkOnboarding() async {
-    var need = false;
+  /// DB-র সত্য (`app_meta.onboarding_done`) ক্যাশের সঙ্গে মিলিয়ে দেখি — UI আটকায় না।
+  Future<void> _verifyOnboarding() async {
+    bool need;
     try {
       need = !(await DatabaseHelper.instance.isOnboarded());
     } catch (_) {
-      need = false; // DB না থাকলে সাধারণ তালিকাই দেখাও
+      return; // DB সমস্যা হলে ক্যাশ-সিদ্ধান্তই থাকুক — ব্যবহারকারী আটকে যাবেন না
     }
     if (!mounted) return;
-    setState(() {
-      _needsOnboarding = need;
-      _checkingOnboarding = false;
-    });
-    if (!need) return;
-    // ব্যবহারকারী ইমপোর্ট/ডেমো না করা পর্যন্ত এই স্ক্রিনেই থাকবে
-    await Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        fullscreenDialog: true,
-        builder: (_) => const OnboardingScreen(),
-      ),
-    );
-    if (mounted) await context.read<StudentProvider>().load();
+    final provider = context.read<StudentProvider>();
+    final changed = provider.needsOnboarding != need;
+    provider.setNeedsOnboarding(need); // ক্যাশ সিঙ্ক + (দরকারে) পর্দা বদল
+    if (changed && !need) {
+      // ক্যাশ ভুল ছিল (ডেটা আছে) — এখনই তালিকা আনুন
+      await provider.loadFast();
+    }
+  }
+
+  /// ওনবোর্ডিং সফল (ইমপোর্ট/ডেমো) — ক্যাশ লিখে তালিকায় ফিরি। এই কলব্যাক না
+  /// থাকলে পুরনো কোডে ওনবোর্ডিং স্ক্রিনটি সফল হওয়ার পরেও আবার দেখা যেত।
+  void _onOnboarded() {
+    if (!mounted) return;
+    final provider = context.read<StudentProvider>();
+    provider.setNeedsOnboarding(false);
+    provider.loadFast();
   }
 
   @override
   Widget build(BuildContext context) {
-    if (_checkingOnboarding) {
-      return const Scaffold(
-        body: Center(child: CircularProgressIndicator()),
-      );
-    }
-    if (_needsOnboarding) {
-      return const OnboardingScreen();
+    // S1/S2: ওনবোর্ডিং-সিদ্ধান্ত প্রোভাইডারে — রিসেটের পর রিস্টার্ট ছাড়াই বদলায়
+    if (context.watch<StudentProvider>().needsOnboarding) {
+      return OnboardingScreen(onDone: _onOnboarded);
     }
     return Scaffold(
       appBar: AppBar(
@@ -100,7 +118,7 @@ class _ListScreenState extends State<ListScreen> {
                 Flexible(
                   child: Text(
                     p.institutionName.isEmpty
-                        ? 'Dakhila Camera'
+                        ? 'Jamiatussunnah Apps'
                         : p.institutionName,
                     overflow: TextOverflow.ellipsis,
                   ),
@@ -169,6 +187,33 @@ class _ListScreenState extends State<ListScreen> {
               },
             );
           }),
+          // 💬 বার্তা — সরাসরি চ্যাট তালিকা ও ইনবক্স (লাইভ আনরেড ব্যাজসহ)
+          Consumer<ChatProvider>(
+            builder: (context, chat, _) {
+              final unread = chat.totalUnread;
+              return IconButton(
+                tooltip: 'বার্তা',
+                icon: Badge(
+                  isLabelVisible: unread > 0,
+                  label: Text('$unread'),
+                  backgroundColor: Colors.red.shade700,
+                  child: const Icon(Icons.chat_bubble_outline),
+                ),
+                onPressed: () {
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(builder: (_) => const ChatListScreen()),
+                  );
+                },
+              );
+            },
+          ),
+          // 📞 কল — সহকর্মীদের দ্রুত অডিও/ভিডিও কল
+          IconButton(
+            tooltip: 'কল করুন',
+            icon: const Icon(Icons.call_outlined),
+            onPressed: _startQuickCall,
+          ),
           // বাকি সব এখানে — AppBar actions-এ জায়গা শেষ হলে ডান প্রান্ত থেকে
           // clip হয়ে যায় (সেটিংস বাটন অদৃশ্য হয়ে পড়েছিল), তাই overflow মেনু।
           PopupMenuButton<_AppBarAction>(
@@ -193,6 +238,10 @@ class _ListScreenState extends State<ListScreen> {
                 child: Text('এক্সপোর্ট'),
               ),
               PopupMenuItem(
+                value: _AppBarAction.chat,
+                child: Text('বার্তা ও কল (অফিস নেটওয়ার্ক)'),
+              ),
+              PopupMenuItem(
                 value: _AppBarAction.settings,
                 child: Text('সেটিংস'),
               ),
@@ -201,11 +250,11 @@ class _ListScreenState extends State<ListScreen> {
         ],
       ),
       body: Consumer<StudentProvider>(builder: (context, provider, _) {
-        if (provider.isLoading) {
-          return const Center(child: CircularProgressIndicator());
-        }
+        // S1: ডেটা আসার সময় পুরো পর্দা ঢাকা পড়ে না — তালিকা-কাঠামো আগেই আঁকা হয়,
+        // উপরে শুধু একটি সরু প্রগ্রেস-রেখা (আর কোনো পূর্ণ-স্ক্রিন স্পিনার নেই)।
         return Column(
           children: [
+            if (provider.isLoading) const LinearProgressIndicator(minHeight: 2),
             Container(
               padding: const EdgeInsets.all(12),
               color: Colors.teal.shade50,
@@ -306,7 +355,16 @@ class _ListScreenState extends State<ListScreen> {
               ),
             ),
             Expanded(
-              child: ListView.separated(
+              child: provider.students.isEmpty
+                  ? Center(
+                      child: Text(
+                        provider.isLoading
+                            ? 'তালিকা আনা হচ্ছে...'
+                            : 'কোনো ছাত্র পাওয়া যায়নি',
+                        style: TextStyle(color: Colors.grey.shade600),
+                      ),
+                    )
+                  : ListView.separated(
                 itemCount: provider.students.length,
                 separatorBuilder: (_, __) => const Divider(height: 1),
                 itemBuilder: (context, idx) {
@@ -466,7 +524,17 @@ class _ListScreenState extends State<ListScreen> {
     );
   }
 
+  /// S5: ডাবল-ট্যাপ গার্ড — এক সেকেন্ডের মধ্যে দ্বিতীয়বার চাপলে কাজ হচ্ছে-এমন
+  /// ভান করে উপেক্ষা করা হয় (নইলে একই স্ক্রিন দুইবার খুলে যেত)।
+  DateTime? _lastActionAt;
+
   void _onAppBarAction(_AppBarAction action) {
+    final now = DateTime.now();
+    final last = _lastActionAt;
+    if (last != null && now.difference(last) < const Duration(seconds: 1)) {
+      return;
+    }
+    _lastActionAt = now;
     switch (action) {
       case _AppBarAction.autoFillNames:
         _batchAutoFillNames(context);
@@ -482,11 +550,147 @@ class _ListScreenState extends State<ListScreen> {
         Navigator.push(context,
             MaterialPageRoute(builder: (_) => const ExportScreen()));
         break;
+      case _AppBarAction.chat:
+        Navigator.push(context,
+            MaterialPageRoute(builder: (_) => const ChatListScreen()));
+        break;
       case _AppBarAction.settings:
         Navigator.push(context,
             MaterialPageRoute(builder: (_) => const SettingsScreen()));
         break;
     }
+  }
+
+  /// 📞 ফ্রন্ট পেজের কল আইকন ট্যাপ — সহকর্মীদের তালিকা ও কল অপশন
+  Future<void> _startQuickCall() async {
+    final chat = context.read<ChatProvider>();
+    final contacts = await chat.loadContacts();
+    if (!mounted) return;
+    if (contacts.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(chat.lastError ?? 'কোনো সহকর্মী পাওয়া যায়নি')),
+      );
+      return;
+    }
+    final peers = contacts.where((c) => !c.isMe).toList();
+    if (peers.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('কল করার মতো অন্য কোনো সহকর্মী নেই')),
+      );
+      return;
+    }
+    await ContactPickerSheet.show(
+      context,
+      title: 'কাকে কল করতে চান?',
+      contacts: peers,
+      onPick: (c) => _showCallActionDialog(c),
+    );
+  }
+
+  void _showCallActionDialog(ChatContact c) {
+    showModalBottomSheet<void>(
+      context: context,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 8),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ListTile(
+                leading: OnlineDot(online: c.online),
+                title: Text(c.name,
+                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+                subtitle: Text(
+                  c.online ? 'অনলাইনে আছেন (কল করা যাবে)' : 'অফলাইনে আছেন',
+                  style: TextStyle(
+                    color: c.online ? Colors.green.shade700 : Colors.grey.shade600,
+                  ),
+                ),
+              ),
+              const Divider(height: 1),
+              ListTile(
+                leading: Container(
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(
+                    color: Colors.green.shade50,
+                    shape: BoxShape.circle,
+                  ),
+                  child: Icon(Icons.call, color: Colors.green.shade700),
+                ),
+                title: const Text('📞 অডিও কল'),
+                subtitle: const Text('সহকর্মীর সাথে অডিওতে কথা বলুন'),
+                onTap: () async {
+                  Navigator.pop(ctx);
+                  final chat = context.read<ChatProvider>();
+                  final conv = await chat.openDirect(c.id);
+                  if (conv != null && mounted) {
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => CallScreen(conversation: conv, outgoing: true),
+                      ),
+                    );
+                  }
+                },
+              ),
+              ListTile(
+                leading: Container(
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(
+                    color: Colors.teal.shade50,
+                    shape: BoxShape.circle,
+                  ),
+                  child: Icon(Icons.videocam, color: Colors.teal.shade700),
+                ),
+                title: const Text('📹 ভিডিও কল'),
+                subtitle: const Text('সহকর্মীর সাথে ভিডিওতে কথা বলুন'),
+                onTap: () async {
+                  Navigator.pop(ctx);
+                  final chat = context.read<ChatProvider>();
+                  final conv = await chat.openDirect(c.id);
+                  if (conv != null && mounted) {
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => VideoCallScreen(conversation: conv, outgoing: true),
+                      ),
+                    );
+                  }
+                },
+              ),
+              ListTile(
+                leading: Container(
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(
+                    color: Colors.blue.shade50,
+                    shape: BoxShape.circle,
+                  ),
+                  child: Icon(Icons.chat_bubble_outline, color: Colors.blue.shade700),
+                ),
+                title: const Text('💬 বার্তা পাঠান'),
+                subtitle: const Text('চ্যাট থ্রেড খুলুন'),
+                onTap: () async {
+                  Navigator.pop(ctx);
+                  final chat = context.read<ChatProvider>();
+                  final conv = await chat.openDirect(c.id);
+                  if (conv != null && mounted) {
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => ChatThreadScreen(conversation: conv),
+                      ),
+                    );
+                  }
+                },
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   /// ব্যাচ স্ক্যান — ধরন (BIRTH/FORM) বাছাই করে ব্যাচ-স্ক্রিনে যায়।

@@ -87,6 +87,8 @@ class ImportReportScreen extends StatelessWidget {
     final students = result.firstOf(SheetKind.students);
     final classes = result.firstOf(SheetKind.classes);
     final institute = result.firstOf(SheetKind.institute);
+    final teachers = result.firstOf(SheetKind.teachers); // S3
+    final staff = result.firstOf(SheetKind.staff); // S3
     final willReplace = students?.rows.isNotEmpty ?? false;
     return Card(
       child: Padding(
@@ -100,6 +102,18 @@ class ImportReportScreen extends StatelessWidget {
             _line('প্রতিষ্ঠানের তথ্য', '${institute?.rows.length ?? 0} টি কী'),
             _line('ক্লাস-সংজ্ঞা', '${classes?.rows.length ?? 0} টি ক্লাস'),
             _line('ছাত্র', '${students?.rows.length ?? 0} জন'),
+            _line('শিক্ষক', '${teachers?.rows.length ?? 0} জন'),
+            _line('স্টাফ', '${staff?.rows.length ?? 0} জন'),
+            if ((teachers?.rows.isNotEmpty ?? false) ||
+                (staff?.rows.isNotEmpty ?? false))
+              const Padding(
+                padding: EdgeInsets.only(top: 8),
+                child: Text(
+                  'শিক্ষকের ছবি ও ডকুমেন্ট আগের মতোই থাকবে — শুধু নাম/মোবাইল/'
+                  'বিভাগ/পদবি হালনাগাদ হবে।',
+                  style: TextStyle(color: Colors.teal, height: 1.4),
+                ),
+              ),
             if (result.totalErrors > 0)
               _line('ভুল রো (বাদ যাবে)', '${result.totalErrors} টি',
                   color: Colors.red),
@@ -194,6 +208,8 @@ class ImportReportScreen extends StatelessWidget {
         return 'প্রতিষ্ঠান';
       case SheetKind.teachers:
         return 'শিক্ষক';
+      case SheetKind.staff:
+        return 'স্টাফ';
       case SheetKind.unknown:
         return 'অজানা শিট';
     }

@@ -1,7 +1,7 @@
-name: dakhila_camera
+name: jamiatussunnah_apps
 description: Camera app that saves image by DAKHILA value
 publish_to: 'none'
-version: 2.1.1+44
+version: 2.1.2+68
 environment:
   sdk: '>=3.0.0 <4.0.0'
 
@@ -26,7 +26,7 @@ dependencies:
   cunning_document_scanner: ^3.0.3
   # APK ডাউনলোডে sha256 যাচাই — অ্যাপটি নিজেই হিসাব করে, তাই সার্ভারে আলাদা কিছু রাখার দরকার নেই।
   crypto: ^3.0.7
-
+  flutter_webrtc: ^1.6.3
 dev_dependencies:
   flutter_test:
     sdk: flutter
@@ -40,6 +40,11 @@ flutter:
     - assets/Data_basic.json
     - assets/Negran_Teacher_Name.xlsx
     - assets/Teacher_info.xlsx
+    # এক্সেল-ইমপোর্টের কলাম-নামের গাইড (অ্যাপেই পড়া যায়; টেস্টে কোডের সঙ্গে মেলানো)
+    - assets/EXCEL-IMPORT-GUIDE.md
+    # F1: LAN-এর self-signed সার্টিফিকেটের CA (পাবলিক পার্ট) — Dart-এর
+    # SecurityContext এতেই পিন করা হয়, ফোনে হাতে কিছু ইনস্টল লাগে না
+    - assets/certs/dakhila-lan-ca.crt
 
 flutter_launcher_icons:
   image_path: "assets/icon.png"

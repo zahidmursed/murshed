@@ -10,7 +10,7 @@
 import 'dart:convert';
 import 'dart:io';
 
-import '../lib/utils/name_transliterator.dart';
+import 'package:jamiatussunnah_apps/utils/name_transliterator.dart';
 
 void main(List<String> args) {
   final src = File('tool/_names.txt');
@@ -52,10 +52,11 @@ void main(List<String> args) {
     'en': en,
     'ar': ar,
   };
-  final path = 'server/api/data/name_translit.json';
+  const path = 'server/api/data/name_translit.json';
   File(path).parent.createSync(recursive: true);
   File(path).writeAsStringSync(jsonEncode(out));
 
-  print('ইনপুট ${lines.length} · সফল ${en.length} · বাদ $failed');
-  print('লেখা হয়েছে: $path');
+  // কনসোল-আউটপুট `print()` নয় — অ্যাপ-কোডে `avoid_print` লিন্ট চালু আছে।
+  stdout.writeln('ইনপুট ${lines.length} · সফল ${en.length} · বাদ $failed');
+  stdout.writeln('লেখা হয়েছে: $path');
 }

@@ -51,6 +51,13 @@ if (!in_array($mime, $allowed, true)) {
 
 $ext = $mime === 'image/png' ? 'png' : ($mime === 'application/pdf' ? 'pdf' : 'jpg');
 $sha = hash_file('sha256', $file['tmp_name']);
+$st = db()->prepare('SELECT uid FROM teachers WHERE class_name = ? AND forik = ? LIMIT 1');
+$st->bind_param('ss', $className, $forik);
+$st->execute();
+$teacher = $st->get_result()->fetch_assoc() ?: [];
+$st->close();
+$teacherUid = (int)($teacher['uid'] ?? 0);
+if ($teacherUid <= 0) fail('UID', 'এই শিক্ষকের UID সেট করা নেই; আগে UID যোগ করুন', 422);
 
 // একই ফাইল আগেই আছে? → কিছু করা হয় না (dedup)
 $st = db()->prepare('SELECT storage_path FROM teacher_docs
@@ -77,7 +84,7 @@ $slug = function (string $s): string {
     $clean = $clean === '' ? 'x' : mb_substr($clean, 0, 60);
     return $clean === $s ? $clean : $clean . '-' . substr(sha1($s), 0, 8);
 };
-$relDir  = 'teacher_docs/' . $slug($className) . '/' . ($forik === '' ? 'all' : $slug($forik));
+$relDir  = 'teacher_docs/' . $teacherUid;
 $absDir  = UPLOAD_DIR . '/' . $relDir;
 if (!is_dir($absDir) && !mkdir($absDir, 0755, true) && !is_dir($absDir)) {
     fail('IO', 'আপলোড-ফোল্ডার তৈরি ব্যর্থ', 500);

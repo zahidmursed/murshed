@@ -1,4 +1,4 @@
-import 'package:dakhila_camera/models/document.dart';
+import 'package:jamiatussunnah_apps/models/document.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {

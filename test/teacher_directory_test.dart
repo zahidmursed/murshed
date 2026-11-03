@@ -1,5 +1,5 @@
-import 'package:dakhila_camera/models/teacher.dart';
-import 'package:dakhila_camera/services/teacher_directory.dart';
+import 'package:jamiatussunnah_apps/models/teacher.dart';
+import 'package:jamiatussunnah_apps/services/teacher_directory.dart';
 import 'package:excel/excel.dart';
 import 'package:flutter_test/flutter_test.dart';
 

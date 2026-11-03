@@ -12,6 +12,7 @@ import '../models/student.dart';
 import '../models/teacher.dart';
 import '../models/teacher_document.dart';
 import '../services/teacher_directory.dart';
+import '../utils/task_controller.dart';
 /// `app_meta` টেবিলের কী-সংজ্ঞা (v19)।
 ///
 /// অ্যাপ এখন "যেকোনো মাদ্রাসার" হওয়ায় বান্ডেল করা কোনো প্রতিষ্ঠানের ডেটা
@@ -31,6 +32,12 @@ class MetaKeys {
 
   /// শেষবার ইমপোর্ট করা ফাইলের নাম (সমস্যা হলে কোন ফাইল ছিল বোঝার জন্য)
   static const String masterImportedFile = 'master_imported_file';
+
+  /// শেষবার যে স্কিমা-সংস্করণে অ্যাপ চলেছে (ডায়াগনস্টিক)।
+  ///
+  /// আপডেটের পর সাপোর্টে বোঝা সহজ হয় "কোন সংস্করণে চলছি" — কোনো আচরণ এই
+  /// কী-এর উপর নির্ভর করে না, তাই ভুল/পুরনো মান থাকলেও ক্ষতি নেই।
+  static const String lastVersionSeen = 'last_version_seen';
 
   // --- প্রতিষ্ঠানের পরিচয় (Institute শিট) ---
   static const String instituteName = 'institute_name';
@@ -52,6 +59,14 @@ class MetaKeys {
     academicSession,
   ];
 }
+
+/// রিসেটের স্তর (S2) — কতটা মুছবে।
+///
+/// * `listsOnly` — শুধু তালিকা/ডক-রেকর্ড (ছবি ফাইল ডিস্কে থাকে)
+/// * `freshMadrasa` — নতুন মাদ্রাসার জন্য: উপরের সব + সিঙ্ক-ইতিহাস/ক্যাশ/
+///   ক্লাস-সংজ্ঞা/প্রতিষ্ঠান-পরিচয় ⇒ ওনবোর্ডিং আবার দেখাবে
+/// * `everything` — সব কিছু (+ প্রিফস; ছবি-ফাইল আলাদা চেকবক্সে)
+enum ResetScope { listsOnly, freshMadrasa, everything }
 
 /// ডেটার উৎসের অবস্থা (app_meta.data_source-এর মান)।
 class DataSource {
@@ -99,6 +114,13 @@ class StudentApplyStats {
 
 class DatabaseHelper {
   static final DatabaseHelper instance = DatabaseHelper._init();
+
+  /// চলমান DB স্কিমা-সংস্করণ (`openDatabase(version:)`)।
+  ///
+  /// ⚠️ এটি বাড়ালে `_upgradeDB`-এ নতুন একটি `_upgradeToV<N>` যোগ করতে হবে, আর
+  /// সেই মাইগ্রেশন **কোনো ডেটা/ফাইল মুছবে না** (নিচের আপডেট-সেফটি চুক্তি দেখুন)।
+  static const int schemaVersion = 24;
+
   static Database? _database;
   DatabaseHelper._init();
 
@@ -144,7 +166,7 @@ class DatabaseHelper {
     final path = join(dbPath, filePath);
     return await openDatabase(
       path,
-      version: 20,
+      version: schemaVersion,
       onCreate: _createDB,
       onUpgrade: _upgradeDB,
       onConfigure: _configureDatabase,
@@ -246,6 +268,10 @@ class DatabaseHelper {
     await _putMeta(db, MetaKeys.onboardingDone, '0');
     // v20: ক্লাস-সংজ্ঞা টেবিল (খালি — মাস্টার ফাইল থেকে ভরবে)
     await _createClassDefsTable(db);
+    // v22: চ্যাট (P১) — টেবিল তৈরি হয়, কোনো তথ্য ঢোকে না
+    await _createChatTables(db);
+    // v21: ডায়াগনস্টিক — কোন সংস্করণে তৈরি হলো (কোনো আচরণ বদলায় না)
+    await _putMeta(db, MetaKeys.lastVersionSeen, '$version');
   }
 
   /// ক্লাস-সংজ্ঞা টেবিল — ক্লাস-সাজানোর ক্রম ফাইল-নির্ভর করে।
@@ -261,6 +287,20 @@ class DatabaseHelper {
     ''');
   }
 
+  /// পুরনো DB-কে নতুন স্কিমায় তুলে আনার চেইন (`onUpgrade`)।
+  ///
+  /// ## 🔒 আপডেট-সেফটি চুক্তি (অলঙ্ঘনীয়)
+  ///
+  /// অ্যাপ আপডেট করলে ব্যবহারকারীর **ছবি, ডকুমেন্ট ও তথ্য চিরকালীন অটুট** থাকবে:
+  /// * কোনো `_upgradeToV*` কেবল **যোগ** করতে পারে (কলাম/টেবিল/ইনডেক্স) —
+  ///   `DELETE` / `DROP` / টেবিল-রিক্রিয়েট কখনো নয়।
+  /// * `students` · `documents` · `teachers` · `teacher_docs` · `case_notes` ·
+  ///   `cloud_docs`-এর কোনো রো, এবং ডিস্কের ছবি/ডক-ফাইল কখনো মোছা যাবে না।
+  /// * `onboarding_done` আপডেটে কখনো `'0'` করা যাবে না — নইলে তথ্য থাকা সত্ত্বেও
+  ///   পুরনো ব্যবহারকারী হঠাৎ ওনবোর্ডিং স্ক্রিনে গিয়ে পড়বেন (`_upgradeToV19`-এর
+  ///   নীতি)।
+  ///
+  /// রক্ষক-টেস্ট: `test/upgrade_photo_safety_test.dart`।
   Future _upgradeDB(Database db, int oldVersion, int newVersion) async {
     if (oldVersion < 2) {
       // ফরিক ফিল্টার/সার্চ দ্রুত করতে index
@@ -317,6 +357,166 @@ class DatabaseHelper {
     if (oldVersion < 20) {
       await _upgradeToV20(db);
     }
+    if (oldVersion < 21) {
+      await _upgradeToV21(db);
+    }
+    if (oldVersion < 22) {
+      await _upgradeToV22(db);
+    }
+    if (oldVersion < 23) {
+      await _upgradeToV23(db);
+    }
+    if (oldVersion < 24) {
+      await _upgradeToV24(db);
+    }
+  }
+
+  /// v21 → v22: **চ্যাট (P১)** — লোকাল ফার্স্ট-স্টোরের ৪টি টেবিল।
+  ///
+  /// সার্ভার-স্কিমার (`server/schema.sql` ১২–১৫) প্রতিচ্ছবি, আর দুটি লোকাল-ONLY
+  /// কলাম আছে যা সার্ভারে নেই:
+  ///  * `pending` — পাঠানো-হয়নি (অফলাইন কিউ); `server_seq = 0` যতক্ষণ না সার্ভার
+  ///    seq না দেয়। সার্ভার-পাঠানো বার্তা `pending=0, server_seq>0`।
+  ///  * `send_error` — ব্যর্থতার কারণ (UI-তে "আবার পাঠান" দেখানোর জন্য)।
+  ///
+  /// ⚠️ আপডেট-সেফটি চুক্তি: কেবল `CREATE TABLE IF NOT EXISTS` — কোনো পুরোনো
+  /// টেবিল/রো/ফাইল ছোঁয়া হয় না।
+  Future _upgradeToV22(Database db) async {
+    await _createChatTables(db);
+    // v21-এর নীতিই অনুসরণ: "আমি কোন স্কিমা-সংস্করণে চলছি" মেটায় লেখা থাকে
+    await _putMeta(db, MetaKeys.lastVersionSeen, '22');
+    await _optimize(db);
+  }
+
+  /// v22 → v23: **অফলাইন-কিউর ব্যাকঅফ (ধাপ ৩)** — `attempts` + `next_retry_at`।
+  ///
+  /// আগে প্রতি টিকে (ws-নোটিশ/৪ সে. পোল) সব pending বার্তা আবার পাঠানোর
+  /// চেষ্টা হতো, আর ব্যর্থ হলেও সময়ের সাথে চেষ্টা কমত না — দুর্বল নেটওয়ার্কে
+  /// ব্যাটারি/ব্যাটারি-ড্রেইন ও অসীম রিট্রাই। এখন: ১ → ৫ → ১৫ → ৬০ → ৩০০ সে.
+  /// ব্যাকঅফ, সর্বোচ্চ ১০ চেষ্টার পর স্থায়ী ব্যাজ ("আবার পাঠান" বোতাম থাকে)।
+  ///
+  /// ⚠️ আপডেট-সেফটি চুক্তি: কেবল `ALTER TABLE ADD COLUMN` + ইনডেক্স — কিছুই
+  /// মোছা/বদলানো হয় না, তাই পুরোনো ইনস্টলেও কিউ-এর বার্তা অক্ষত থাকে।
+  Future _upgradeToV23(Database db) async {
+    await _createChatTables(db);          // নতুন টেবিল না-থাকলে বানাবে, থাকলে চুপ
+    final cols = await db.rawQuery('PRAGMA table_info(chat_messages)');
+    final has = {for (final c in cols) '${c['name']}'};
+    if (!has.contains('attempts')) {
+      await db.execute(
+          'ALTER TABLE chat_messages ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0');
+    }
+    if (!has.contains('next_retry_at')) {
+      await db.execute('ALTER TABLE chat_messages ADD COLUMN next_retry_at TEXT');
+    }
+    final cc = await db.rawQuery('PRAGMA table_info(chat_conversations)');
+    final cnames = {for (final c in cc) '${c['name']}'};
+    if (!cnames.contains('peer_read')) {
+      await db.execute(
+          'ALTER TABLE chat_conversations ADD COLUMN peer_read INTEGER NOT NULL DEFAULT 0');
+    }
+    await db.execute('''
+      CREATE INDEX IF NOT EXISTS idx_chat_msg_retry
+        ON chat_messages(pending, next_retry_at)
+    ''');
+    await _putMeta(db, MetaKeys.lastVersionSeen, '23');
+  }
+
+  /// v23 → v24: **চ্যাটের ফাইল (P৭)** — `chat_messages.attachment_json`।
+  ///
+  /// সার্ভারে ফাইলটির পুরো অবস্থা (`attachments` টেবিল: state/chunk_count/sha256)
+  /// আছে; ফোনে শুধু বার্তার জন্য প্রযোজ্য অংশটুকু দরকার — id/নাম/মাইম/সাইজ + দুটি
+  /// লোকাল-ONLY তথ্য (ফোনের পথ `local`, কত টুকরো গেছে `uploaded`), যাতে
+  /// অ্যাপ রিস্টার্ট/নেট-বিচ্ছিন্ন হলেও আপলোদ **একই attachment_id থেকে
+  /// বাকি টুকরো দিয়ে আবার চালু** করা যায়।
+  ///
+  /// ⚠️ আপডেট-সেফটি চুক্তি: কেবল `ALTER TABLE ADD COLUMN` — পুরোনো বার্তা
+  /// অক্ষত, JSON কলাম NULL থাকলে আগের মতোই সাধারণ টেক্সট-বার্তা।
+  Future _upgradeToV24(Database db) async {
+    await _createChatTables(db);
+    final cols = await db.rawQuery('PRAGMA table_info(chat_messages)');
+    final has = {for (final c in cols) '${c['name']}'};
+    if (!has.contains('attachment_json')) {
+      await db.execute(
+          'ALTER TABLE chat_messages ADD COLUMN attachment_json TEXT');
+    }
+    if (!has.contains('attachment_name')) {
+      await db.execute(
+          'ALTER TABLE chat_messages ADD COLUMN attachment_name TEXT');
+    }
+    await _putMeta(db, MetaKeys.lastVersionSeen, '24');
+  }
+
+  /// চ্যাট টেবিল — `client_msg_id` লোকাল-ইউনিক (রিট্রাই ডিডুপ), `seq` সার্ভার-নির্ধারিত।
+  Future _createChatTables(DatabaseExecutor db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS chat_conversations(
+        conv_id         TEXT PRIMARY KEY,
+        kind            TEXT NOT NULL DEFAULT 'direct',   -- direct | group
+        title           TEXT,
+        last_seq        INTEGER NOT NULL DEFAULT 0,
+        read_seq        INTEGER NOT NULL DEFAULT 0,
+        visible_from    INTEGER NOT NULL DEFAULT 0,
+        unread          INTEGER NOT NULL DEFAULT 0,
+        -- v23: ওপাশের পড়া অবস্থান (১-to-১-এ "দেখা হয়েছে ✓✓")
+        peer_read       INTEGER NOT NULL DEFAULT 0,
+        preview         TEXT,
+        preview_at      TEXT,
+        peers_json      TEXT,                             -- [{id,name,is_me}]
+        online_json     TEXT,                             -- [user_id]
+        updated_at      TEXT
+      )
+    ''');
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS chat_messages(
+        client_msg_id   TEXT PRIMARY KEY,
+        conv_id         TEXT NOT NULL,
+        server_seq      INTEGER NOT NULL DEFAULT 0,
+        author_id       TEXT NOT NULL,
+        author_name     TEXT,
+        kind            TEXT NOT NULL DEFAULT 'text',     -- text | system | attachment
+        body            TEXT,
+        reply_to        INTEGER,
+        created_at      TEXT,
+        pending         INTEGER NOT NULL DEFAULT 0,
+        send_error      TEXT,
+        deleted         INTEGER NOT NULL DEFAULT 0,
+        -- v23 (ধাপ ৩): ব্যাকঅফ-সহ রিট্রাই — কতবার চেষ্টা হয়েছে ও কখন আবার
+        -- চেষ্টা করবে (ISO টাইমস্ট্যাম্প)। NULL = এখনই যোগ্য।
+        attempts        INTEGER NOT NULL DEFAULT 0,
+        next_retry_at   TEXT,
+        -- v24 (P৭): ফাইল-বার্তার সংযুক্তি JSON (সার্ভার-অংশ + লোকাল `local`),
+        -- আর নামটা আলাদা কলামে — সার্চ ও তালিকা-প্রিভিউ সেটিই পড়ে
+        attachment_json TEXT,
+        attachment_name TEXT
+      )
+    ''');
+    await db.execute('''
+      CREATE INDEX IF NOT EXISTS idx_chat_msg_conv
+        ON chat_messages(conv_id, server_seq)
+    ''');
+    await db.execute('''
+      CREATE INDEX IF NOT EXISTS idx_chat_msg_pending
+        ON chat_messages(pending, created_at)
+    ''');
+    await db.execute('''
+      CREATE INDEX IF NOT EXISTS idx_chat_msg_retry
+        ON chat_messages(pending, next_retry_at)
+    ''');
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS chat_peers(
+        user_id     TEXT PRIMARY KEY,
+        name        TEXT,
+        role        TEXT,
+        online      INTEGER NOT NULL DEFAULT 0,
+        seen_at     TEXT
+      )
+    ''');
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS chat_state(
+        key   TEXT PRIMARY KEY,
+        value TEXT
+      )
+    ''');
   }
 
   /// v18 → v19: **মাল্টি-মাদ্রাসা ভিত্তি** — `app_meta` টেবিল।
@@ -364,6 +564,16 @@ class DatabaseHelper {
         sort_hint    TEXT
       )
     ''');
+    await _optimize(db);
+  }
+
+  /// v20 → v21: **শুধু ডায়াগনস্টিক** — কোনো স্কিমা-বদল নেই, কোনো ডেটা মোছা নেই।
+  ///
+  /// আপডেটের পর "আমি কোন স্কিমা-সংস্করণে চলছি" তা `app_meta`-তে লিখে রাখা হয়
+  /// (সাপোর্ট/ডায়াগনস্টিকের জন্য)। এই ফাংশনটি `_upgradeDB`-এর আপডেট-সেফটি চুক্তির
+  /// উদাহরণ: কেবল একটি মেটা-কী লেখে, ব্যবহারকারীর কোনো রো/ফাইল স্পর্শ করে না।
+  Future _upgradeToV21(Database db) async {
+    await _putMeta(db, MetaKeys.lastVersionSeen, '21');
     await _optimize(db);
   }
 
@@ -459,6 +669,67 @@ class DatabaseHelper {
       await _putMeta(txn, MetaKeys.onboardingDone, '1');
       await _putMeta(txn, MetaKeys.dataSource, source);
     });
+  }
+
+  /// তালিকা-স্তরের টেবিল — সব রিসেট-স্তরেই খালি হয় (FK ক্রম মেনে)।
+  ///
+  /// ⚠️ ক্রম গুরুত্বপূর্ণ: `documents` → `students` (FK CASCADE) এবং
+  /// `teacher_docs` → `teachers` (FK CASCADE) — উল্টো করলে FK বাধা দেয়।
+  static const List<String> _resetListTables = [
+    'documents',
+    'cloud_docs',
+    'students',
+    'teacher_docs',
+    'teachers',
+    'case_notes',
+  ];
+
+  /// `freshMadrasa`/`everything`-এ অতিরিক্ত যা খালি হয় (সিঙ্ক-ইতিহাস,
+  /// ক্যাশ, ক্লাস-সংজ্ঞা, প্রতিষ্ঠান-পরিচয়/ওনবোর্ডিং-অবস্থা)।
+  static const List<String> _resetMetaTables = [
+    'sync_log',
+    'name_cache',
+    'class_defs',
+    'app_meta',
+  ];
+
+  /// **S2 — স্তরভেদে সম্পূর্ণ ডেটা রিসেট** (এক ট্রানজ্যাকশনে; ব্যর্থ = রোলব্যাক)।
+  ///
+  /// ছবি/ডক **ফাইল** এখানে ছোঁয়া হয় না (ডিস্কের কাজ `StorageService`) —
+  /// তাই ভুল হলেও ফাইল থেকে ডেটা ফেরানো যায়।
+  ///
+  /// `listsOnly` হলে প্রতিষ্ঠান-পরিচয় ও ওনবোর্ডিং-অবস্থা **অটুট** থাকে (পুরনো
+  /// `deleteAllStudents`-এর মতোই); `freshMadrasa`/`everything`-এ `app_meta`
+  /// খালি করে `onboarding_done=0` + `data_source=none` বসানো হয়, ফলে অ্যাপ
+  /// আবার ওনবোর্ডিং স্ক্রিন দেখায়।
+  Future<void> resetAllData(ResetScope scope, {TaskController? task}) async {
+    task?.setTotal(2);
+    task?.checkpoint(); // লেখার আগে শেষ ক্যানসেল-সুযোগ (S6)
+    task?.committing(label: 'ডেটা রিসেট হচ্ছে...');
+    final db = await database;
+    await db.transaction((txn) async {
+      for (final t in _resetListTables) {
+        await txn.delete(t);
+      }
+      if (scope == ResetScope.listsOnly) return;
+      for (final t in _resetMetaTables) {
+        await txn.delete(t);
+      }
+      // ওনবোর্ডিং আবার চালু — নতুন মাদ্রাসার স্বাভাবিক পথ
+      final now = DateTime.now().toIso8601String();
+      await txn.insert('app_meta', {
+        'key': MetaKeys.onboardingDone,
+        'value': '0',
+        'updated_at': now,
+      });
+      await txn.insert('app_meta', {
+        'key': MetaKeys.dataSource,
+        'value': DataSource.none,
+        'updated_at': now,
+      });
+    });
+    await _optimize(db);
+    task?.progress(2);
   }
 
   /// v17 → v18: **প্রাতিষ্ঠানিক শিক্ষক/স্টাফ ডিরেক্টরি** (UID, ডিপার্টমেন্ট, পদবি)।
@@ -1472,8 +1743,10 @@ class DatabaseHelper {
     List<int> bytes, {
     bool replaceExisting = true,
     bool rethrowOnError = true,
+    TaskController? task,
   }) async {
     List<TeacherInfo> teachers;
+    task?.checkpoint(); // S6: পড়ার আগে — এখনো কিছু লেখা হয়নি
     try {
       teachers = await Isolate.run(() => _parseTeacherBytes(bytes));
     } catch (e) {
@@ -1492,6 +1765,9 @@ class DatabaseHelper {
       return 0;
     }
     final db = await database;
+    // S6: লেখা শুরুর ঠিক আগে শেষ ক্যানসেল-সুযোগ (এর পরে আর বাতিল নয়)
+    task?.checkpoint();
+    task?.committing(label: 'শিক্ষক-তালিকা লেখা হচ্ছে...');
     return await db.transaction((txn) async {
       if (replaceExisting) {
         await txn.delete('teachers');
@@ -1527,6 +1803,67 @@ class DatabaseHelper {
     final staff = TeacherDirectory.parseInfoFromBytes(bytes);
     if (classes.isEmpty && staff.isEmpty) return const <TeacherInfo>[];
     return TeacherDirectory.mergeStaff(classes, staff);
+  }
+
+  /// **S3 — মাস্টার-ফাইলের শিক্ষক/স্টাফ ডিরেক্টরি বসানো** (`teachers` টেবিল)।
+  ///
+  /// ⚠️ ছবি/ডকের কলাম **কখনো ছোঁয়া হয় না** — `photo_path` ·
+  /// `photo_server_path` · `photo_sha256` · `photo_sync_state` · `photo_server_at` ·
+  /// `photo_by` আগের মতোই থাকে; তাই ফাইল-থেকে-লেখক-আপলোড করা ছবি হারায় না।
+  ///
+  /// নতুন রো → insert; থাকলে → শুধু **অ-খালি** মান দিয়ে update (খালি মান পুরনো
+  /// লেখা মোছে না — `importTeachersFromBytes`-এর সমান নীতি)।
+  ///
+  /// রিটার্ন: (inserted, updated)।
+  Future<({int inserted, int updated})> upsertTeacherDirectory(
+    List<TeacherInfo> teachers, {
+    TaskController? task,
+  }) async {
+    if (teachers.isEmpty) return (inserted: 0, updated: 0);
+    final db = await database;
+    task?.checkpoint(); // লেখার আগে শেষ ক্যানসেল-সুযোগ (S6)
+    task?.committing(label: 'শিক্ষক-তালিকা লেখা হচ্ছে...');
+    var inserted = 0;
+    var updated = 0;
+    await db.transaction((tx) async {
+      for (final t in teachers) {
+        final className = t.className.trim();
+        if (className.isEmpty) continue;
+        final exists = (await tx.query('teachers',
+                columns: ['class_name'],
+                where: 'class_name = ? AND forik = ?',
+                whereArgs: [className, t.forik]))
+            .isNotEmpty;
+        if (!exists) {
+          await tx.insert('teachers', {
+            'class_name': className,
+            'forik': t.forik,
+            'name_bn': t.nameBn,
+            'name_en': t.nameEn,
+            'mobile': t.mobile,
+            'uid': t.uid,
+            'department': t.department,
+            'designation': t.designation,
+          });
+          inserted++;
+          continue;
+        }
+        final map = <String, Object?>{};
+        if (t.nameBn.isNotEmpty) map['name_bn'] = t.nameBn;
+        if (t.nameEn.isNotEmpty) map['name_en'] = t.nameEn;
+        if (t.mobile.isNotEmpty) map['mobile'] = t.mobile;
+        if (t.uid != null) map['uid'] = t.uid;
+        if (t.department.isNotEmpty) map['department'] = t.department;
+        if (t.designation.isNotEmpty) map['designation'] = t.designation;
+        if (map.isNotEmpty) {
+          await tx.update('teachers', map,
+              where: 'class_name = ? AND forik = ?',
+              whereArgs: [className, t.forik]);
+        }
+        updated++;
+      }
+    });
+    return (inserted: inserted, updated: updated);
   }
 
   /// শিক্ষক-তালিকা মুছে bundled xlsx থেকে নতুন করে সিড। রিটার্ন: পুনরুদ্ধারের পরে মোট শিক্ষক সংখ্যা।

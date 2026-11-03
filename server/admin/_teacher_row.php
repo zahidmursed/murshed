@@ -16,6 +16,14 @@ $docs   = $docRows[$key] ?? [];
 $name   = (string)($t['name_bn'] ?: $t['name_en']);
 $cnRaw  = rawurlencode((string)$t['class_name']);
 $frRaw  = rawurlencode((string)$t['forik']);
+$mobile = trim((string)($t['mobile'] ?? ''));
+$phoneDigits = preg_replace('/\D+/', '', $mobile) ?? '';
+$waDigits = $phoneDigits;
+if ($waDigits !== '' && strncmp($waDigits, '0', 1) === 0) {
+    $waDigits = '880' . substr($waDigits, 1);
+} elseif ($waDigits !== '' && strncmp($waDigits, '880', 3) !== 0) {
+    $waDigits = '880' . $waDigits;
+}
 
 // ডকুমেন্ট-লিংক (থাকলেই)
 $docBits = [];
@@ -30,11 +38,11 @@ foreach ($docLabels as [$dt, $dl]) {
 }
 
 $thumb = $has
-    ? 'teacher_photo.php?class_name=' . $cnRaw . '&amp;forik=' . $frRaw
+    ? 'teacher_photo.php?class_name=' . $cnRaw . '&forik=' . $frRaw
     : '';
 // বড় প্রিভিউ-এর জন্য ডেটা (লাইটবক্স খোলার সময় জানা লাগে)
-$big = $has ? 'teacher_photo.php?class_name=' . $cnRaw . '&amp;forik=' . $frRaw
-            . '&amp;raw=1' : '';
+$big = $has ? 'teacher_photo.php?class_name=' . $cnRaw . '&forik=' . $frRaw
+            . '&raw=1' : '';
 ?>
 <tr class="<?= $has ? 'has-photo' : 'no-photo' ?>">
   <td class="thumbcell">
@@ -73,8 +81,19 @@ $big = $has ? 'teacher_photo.php?class_name=' . $cnRaw . '&amp;forik=' . $frRaw
     <td><?= h((string)$t['class_name']) ?></td>
     <td><?= $t['forik'] === '' ? '<span class="pill loose">পুরো ক্লাস</span>' : h((string)$t['forik']) ?></td>
   <?php endif; ?>
-  <td class="mono"><?= h((string)($t['mobile'] ?? '')) ?></td>
+  <td class="mono">
+    <?php if ($mobile !== ''): ?>
+      <a href="tel:<?= h($phoneDigits) ?>" aria-label="<?= h($name) ?>-কে কল করুন"><?= h($mobile) ?></a>
+      <span class="phone-actions">
+        <a href="tel:<?= h($phoneDigits) ?>" title="সাধারণ কল" aria-label="সাধারণ কল">📞</a>
+        <?php if (strlen($waDigits) >= 10): ?>
+          <a href="https://wa.me/<?= h($waDigits) ?>" target="_blank" rel="noopener" title="WhatsApp কল/চ্যাট" aria-label="WhatsApp খুলুন">WhatsApp</a>
+        <?php endif; ?>
+      </span>
+    <?php else: ?>—<?php endif; ?>
+  </td>
   <td>
+    <a class="dl" href="teacher_docs.php?class_name=<?= $cnRaw ?>&amp;forik=<?= $frRaw ?>">ডকুমেন্ট পরিচালনা</a><br>
     <?php if ($docBits): ?>
       <?= implode(' · ', $docBits) ?>
       <span class="muted" style="font-size:11px;">(<?= $docCount ?>/২)</span>

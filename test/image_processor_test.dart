@@ -1,6 +1,6 @@
 import 'dart:typed_data';
 
-import 'package:dakhila_camera/utils/image_processor.dart';
+import 'package:jamiatussunnah_apps/utils/image_processor.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 

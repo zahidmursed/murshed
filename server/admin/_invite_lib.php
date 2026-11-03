@@ -193,10 +193,19 @@ function invite_store_file(array $inv, string $slot, array $file, string $mime):
 {
     $className = (string)$inv['class_name'];
     $forik     = (string)$inv['forik'];
+    $st = db()->prepare('SELECT uid FROM teachers WHERE class_name = ? AND forik = ? LIMIT 1');
+    $st->bind_param('ss', $className, $forik);
+    $st->execute();
+    $teacher = $st->get_result()->fetch_assoc() ?: [];
+    $st->close();
+    $teacherUid = (int)($teacher['uid'] ?? 0);
+    if ($teacherUid <= 0) {
+        return ['ok' => false, 'msg' => 'এই শিক্ষকের UID সেট করা নেই। আগে UID যোগ করে আবার চেষ্টা করুন।'];
+    }
     $ext = $mime === 'image/png' ? 'png' : ($mime === 'application/pdf' ? 'pdf' : 'jpg');
     $sha  = hash_file('sha256', $file['tmp_name']);
     $size = (string)(int)($file['size'] ?? 0);
-    $relDir = invite_slug($className) . '/' . ($forik === '' ? 'all' : invite_slug($forik));
+    $relDir = (string)$teacherUid;
 
     // --- ছবি: teachers টেবিল (teacher_docs-এ PHOTO স্লট নেই) ---
     if ($slot === 'PHOTO') {

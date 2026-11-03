@@ -13,6 +13,7 @@ import '../models/teacher.dart';
 import '../models/teacher_document.dart';
 import '../providers/teacher_provider.dart';
 import '../utils/gallery_saver.dart';
+import '../utils/task_controller.dart';
 import 'storage_service.dart';
 import 'sync_api.dart';
 import 'sync_diagnostics.dart';
@@ -340,8 +341,14 @@ class SyncService extends ChangeNotifier {
   }
 
   /// সার্ভারে নতুন সংস্করণ আছে কি না যাচাই — আপডেট না থাকলে null।
+  ///
+  /// ফোনের **ABI** সার্ভারে পাঠানো হয় (`?abi=`), তাই সার্ভার সেই ভ্যারিয়েন্টের
+  /// ফাইল বেছে দেয়: split-per-abi বিল্ডে ~৩৫MB (universal ~১০৪MB-এর বদলে),
+  /// আর ৩২-বিট ফোন ৬৪-বিট ফাইল নামিয়ে ইনস্টল-ব্যর্থ হওয়া আটকায়।
+  /// `download_path`-এ সেই abi-ই ফিরে আসে, তাই ডাউনলোডও একই ফাইল হয়।
   Future<AppUpdateInfo?> checkAppUpdate() async {
-    final info = await _api.checkVersion();
+    final dev = await DeviceInfo.read();
+    final info = await _api.checkVersion(abi: '${dev['abi'] ?? ''}');
     final current = await currentAppVersion();
     if (current.isEmpty) return null; // বর্তমান সংস্করণ অজানা — অফার নয়
     final build = (current['versionCode'] as num?)?.toInt() ?? 0;
@@ -357,7 +364,7 @@ class SyncService extends ChangeNotifier {
     final dir = await getTemporaryDirectory();
     final file = await _api.downloadApk(
       downloadPath: info.downloadPath,
-      savePath: '${dir.path}/dakhila-camera-update.apk',
+      savePath: '${dir.path}/jamiatussunnah-apps-update.apk',
       onProgress: onProgress,
     );
     if (info.sha256.isNotEmpty) {
@@ -449,6 +456,7 @@ class SyncService extends ChangeNotifier {
     bool uploadStudents = false,
     bool replaceStudents = false,
     bool force = false,
+    TaskController? task, // S6: আপলোড-সহ সব ধাপে প্রগ্রেস/বাতিল
   }) async {
     if (_busy) return _lastReport ?? const SyncReport(note: 'সিঙ্ক চলছে…');
     if (!isConfigured) {
@@ -464,6 +472,7 @@ class SyncService extends ChangeNotifier {
         uploadStudents: uploadStudents,
         replaceStudents: replaceStudents,
         force: force,
+        task: task,
       );
     } finally {
       // ব্যতিক্রম/টাইমআউট হলেও `_busy` কখনো সত্য আটকে থাকে না। আগে
@@ -482,6 +491,7 @@ class SyncService extends ChangeNotifier {
     required bool uploadStudents,
     required bool replaceStudents,
     required bool force,
+    TaskController? task, // S6
   }) async {
     _lastError = '';
     final startedAt = DateTime.now().toIso8601String();
@@ -535,7 +545,7 @@ class SyncService extends ChangeNotifier {
         _step(_status, total: 1);
         notifyListeners();
         final rows = await _db.getStudentsForUpload();
-        final result = await _pushStudentsInChunks(api, rows, replaceStudents);
+        final result = await _pushStudentsInChunks(api, rows, replaceStudents, task: task);
         note = 'তালিকা: ${result.upserted} টি ওঠেছে'
             '${result.deactivated > 0 ? ', ${result.deactivated} নিষ্ক্রিয়' : ''}'
             '${result.failed.isNotEmpty ? ', ব্যর্থ ${result.failed.length}' : ''}';
@@ -554,7 +564,7 @@ class SyncService extends ChangeNotifier {
     // ---- ৩. আপলোড আলাদা ধাপে — pull ব্যর্থ হলেও ফোনের ছবি পাঠানোর
     //         চেষ্টা হয় (নইলে নেট-ঝাঁকুনিতে ছবি দিনের পর দিন আটকে থাকত)।
     if (!_lastError.contains('সেশন শেষ')) {
-      final up = await _uploadPending(api, force: force, startNote: note);
+      final up = await _uploadPending(api, force: force, startNote: note, task: task);
       uploaded = up.uploaded;
       skipped = up.skipped;
       failed = up.failed;
@@ -567,14 +577,14 @@ class SyncService extends ChangeNotifier {
         // আগে নাম-তালিকা (ছবি ছাড়া) — admin-প্যানেলে নাম দেখানোর জন্য
         _status = 'শিক্ষক-তালিকা পাঠানো হচ্ছে…';
         _step(_status, total: 1);
-        teacherListSent = await _pushTeacherDirectory(api);
+        teacherListSent = await _pushTeacherDirectory(api, task: task);
         if (teacherListSent > 0) _tick(1, 1);
 
-        final tp = await _uploadTeacherPhotos(api);
+        final tp = await _uploadTeacherPhotos(api, task: task);
         teacherSent = tp.sent;
         teacherSendFailed = tp.failed;
         // ভোটার আইডি/ফরম — ছবির পরে (একই ধাপে)
-        final td = await _uploadTeacherDocs(api);
+        final td = await _uploadTeacherDocs(api, task: task);
         teacherDocSent = td.sent;
         teacherDocFailed = td.failed;
       }
@@ -639,7 +649,7 @@ class SyncService extends ChangeNotifier {
   /// প্রতি রাউন্ডে ২৫টি — একই ডক দুইবার চেষ্টা হয় না, তাই নেট-ঝাঁকুনিতে
   /// infinite loop হয় না।
   Future<_UploadResult> _uploadPending(SyncApi api,
-      {required bool force, String startNote = ''}) async {
+      {required bool force, String startNote = '', TaskController? task}) async {
     var uploaded = 0, skipped = 0, failed = 0, noStudent = 0;
     var note = startNote;
     String? error;
@@ -675,6 +685,7 @@ class SyncService extends ChangeNotifier {
       }
       var stopAll = false;
       for (final doc in batch) {
+        task?.checkpoint(); // S6: প্রতিটি ছবির আগে বাতিল-চেক
         attempted.add(_docKey(doc));
         final file = File(doc.filePath);
         if (!await file.exists()) {
@@ -688,6 +699,7 @@ class SyncService extends ChangeNotifier {
         // প্রতিটি ছবির পর প্রগতি এগোয় — ব্যাজে `৩/২৫` দেখায়
         uploadDone++;
         _tick(uploadDone, uploadTotal);
+        task?.progress(uploadDone, total: uploadTotal);
         notifyListeners();
         try {
           final res = await api.pushDoc(
@@ -751,7 +763,7 @@ class SyncService extends ChangeNotifier {
   /// ব্যর্থ হলে ০ ফেরত — সিঙ্ক যেন ভাঙে না (তালিকা পাঠানো ঐচ্ছিক ধাপ)।
   /// সার্ভার একই মান দিলে সারি বদলায় না ⇒ তার `updated_at` নড়ে না ⇒
   /// pull-এর delta-সিঙ্ক অক্ষত থাকে।
-  Future<int> _pushTeacherDirectory(SyncApi api) async {
+  Future<int> _pushTeacherDirectory(SyncApi api, {TaskController? task}) async {
     if (_teachers == null) return 0;
     List<TeacherInfo> list;
     try {
@@ -762,6 +774,7 @@ class SyncService extends ChangeNotifier {
       return 0;
     }
     if (list.isEmpty) return 0;
+    task?.checkpoint(); // S6: এক ধাপে যাওয়ার আগে বাতিল
     final payload = <Map<String, dynamic>>[
       for (final t in list)
         {
@@ -790,7 +803,8 @@ class SyncService extends ChangeNotifier {
 
   /// ক্যামেরায় তোলা অপেক্ষমাণ **শিক্ষক-ছবি** সার্ভারে পাঠায় (push_teacher.php)।
   /// সার্ভার একই sha256 দেখে `skipped` জানায় — একই ছবি বারবার ওঠে না।
-  Future<_TeacherUploadResult> _uploadTeacherPhotos(SyncApi api) async {
+  Future<_TeacherUploadResult> _uploadTeacherPhotos(SyncApi api,
+      {TaskController? task}) async {
     var sent = 0, failed = 0;
     final attempted = <String>{};
     var round = 0;
@@ -815,6 +829,7 @@ class SyncService extends ChangeNotifier {
       }
       var stop = false;
       for (final t in batch) {
+        task?.checkpoint(); // S6: প্রতিটি শিক্ষক-ছবির আগে বাতিল-চেক
         final file = File(t.photoPath ?? '');
         if (!await file.exists()) {
           // ফাইল নেই — অপেক্ষা থেকে বাদ (একই ছবি বারবার চেষ্টা না)
@@ -869,7 +884,8 @@ class SyncService extends ChangeNotifier {
 
   /// অপেক্ষমাণ **শিক্ষক-ডকুমেন্ট** (ভোটার আইডি/ফরম) সার্ভারে পাঠায়।
   /// একই ফাইল (sha256) আগে থাকলে সার্ভার `skipped` জানায়।
-  Future<_TeacherUploadResult> _uploadTeacherDocs(SyncApi api) async {
+  Future<_TeacherUploadResult> _uploadTeacherDocs(SyncApi api,
+      {TaskController? task}) async {
     var sent = 0, failed = 0;
     final attempted = <String>{};
     var round = 0;
@@ -893,6 +909,7 @@ class SyncService extends ChangeNotifier {
       }
       var stop = false;
       for (final d in batch) {
+        task?.checkpoint(); // S6: প্রতিটি ডকের আগে বাতিল-চেক
         final file = File(d.filePath);
         if (!await file.exists()) {
           await _db.clearTeacherDoc(d.className, d.forik, d.type);
@@ -1057,11 +1074,13 @@ class SyncService extends ChangeNotifier {
 
   /// বড় তালিকা ৫০০ করে ভাগ করে পাঠানো (টাইমআউট/মেমরি সীমা এড়াতে)।
   Future<PushStudentsResult> _pushStudentsInChunks(
-      SyncApi api, List<Map<String, dynamic>> rows, bool replace) async {
+      SyncApi api, List<Map<String, dynamic>> rows, bool replace,
+      {TaskController? task}) async {
     var upserted = 0, skipped = 0, deactivated = 0;
     final failed = <String>[];
     const size = 500;
     for (var i = 0; i < rows.length; i += size) {
+      task?.checkpoint(); // S6: প্রতি চাঙ্কের আগে বাতিল-চেক
       final end = (i + size > rows.length) ? rows.length : i + size;
       // replace কেবল প্রথম চাঙ্কে — নইলে পরের চাঙ্কগুলো আগেরগুলোকে
       // "অ্যাপে নেই" ভেবে নিষ্ক্রিয় করে দিত।
@@ -1072,6 +1091,8 @@ class SyncService extends ChangeNotifier {
       deactivated += res.deactivated;
       failed.addAll(res.failed);
       _status = 'তালিকা পাঠানো হচ্ছে… $upserted/${rows.length}';
+      task?.progress(i + size > rows.length ? rows.length : i + size,
+          total: rows.length);
       notifyListeners();
     }
     return PushStudentsResult(
@@ -1084,12 +1105,13 @@ class SyncService extends ChangeNotifier {
   static String _docKey(StudentDocument d) => '${d.dakhila}|${d.type.name}';
 
   /// এক ছাত্রের অপেক্ষমাণ ছবি সাথে সাথে পাঠানো (ছবি তোলার পরে ডাকার জন্য)।
-  Future<bool> pushDocsFor(String dakhila) async {
+  Future<bool> pushDocsFor(String dakhila, {TaskController? task}) async {
     if (!isConfigured || _busy) return false;
     if (!await serverReachable()) return false;
     final api = _api;
     var ok = true;
     for (final doc in await _db.getPendingDocs(limit: 10)) {
+      task?.checkpoint(); // S6: প্রতিটি ছবির আগে বাতিল-চেক
       if (doc.dakhila != dakhila) continue;
       final file = File(doc.filePath);
       if (!await file.exists()) continue;
@@ -1117,6 +1139,7 @@ class SyncService extends ChangeNotifier {
   Future<ImportReport> importCloudDocs({
     String? dakhila,
     bool force = false,
+    TaskController? task,
   }) async {
     if (!isConfigured) return const ImportReport(note: 'সার্ভারে লগইন করা নেই');
     if (_busy) return const ImportReport(note: 'সিঙ্ক চলছে…');
@@ -1144,6 +1167,9 @@ class SyncService extends ChangeNotifier {
         if (batch.isEmpty) break;
         var stopAll = false;
         for (final row in batch) {
+          // S6: ব্যবহারকারী "বাতিল" চাইলে এখানেই থামে — যা নামানো হয়েছে তা থাকে
+          task?.checkpoint();
+          task?.progress(imported + skipped + failed, total: cloudDocTotal);
           attempted.add(_cloudKey(row));
           final no = '${row['dakhila']}';
           final typeName = '${row['doc_type']}';

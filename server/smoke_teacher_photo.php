@@ -8,7 +8,7 @@ declare(strict_types=1);
 $root = dirname(__DIR__);
 // মূল ঠিকানা আর্গুমেন্টে দেওয়া যায় (Apache না চললে PHP বিল্ট-ইন সার্ভার ব্যবহার করুন):
 //   php -S 127.0.0.1:8099 -t <প্রজেক্ট ডির> & php server/smoke_teacher_photo.php http://127.0.0.1:8099/api/
-$base = $argv[1] ?? 'http://localhost/dakhila_camera/api/';
+$base = $argv[1] ?? 'http://localhost/Jamiatussunnah_apps/api/';
 
 // ১) সক্রিয় টোকেন (পরীক্ষার জন্য — কোনো লগইন/পাসওয়ার্ড প্রয়োজন নেই)
 $db = new mysqli('127.0.0.1', 'root', '', 'dakhila_camera');

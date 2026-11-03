@@ -1,9 +1,9 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:dakhila_camera/utils/name_transliterator.dart';
-import 'package:dakhila_camera/utils/translit/bengali_interindic.dart';
-import 'package:dakhila_camera/utils/translit/interindic_arabic.dart';
+import 'package:jamiatussunnah_apps/utils/name_transliterator.dart';
+import 'package:jamiatussunnah_apps/utils/translit/bengali_interindic.dart';
+import 'package:jamiatussunnah_apps/utils/translit/interindic_arabic.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {

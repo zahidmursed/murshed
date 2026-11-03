@@ -2,10 +2,10 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart';
-import 'package:dakhila_camera/models/sync_models.dart';
-import 'package:dakhila_camera/services/sync_api.dart';
-import 'package:dakhila_camera/services/sync_service.dart';
-import 'package:dakhila_camera/utils/gallery_saver.dart';
+import 'package:jamiatussunnah_apps/models/sync_models.dart';
+import 'package:jamiatussunnah_apps/services/sync_api.dart';
+import 'package:jamiatussunnah_apps/services/sync_service.dart';
+import 'package:jamiatussunnah_apps/utils/gallery_saver.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -19,7 +19,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  const channel = MethodChannel('dakhila_camera/gallery');
+  const channel = MethodChannel('jamiatussunnah_apps/gallery');
 
   Future<void> mockChannel(Future<Object?>? Function(MethodCall) handler) async {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
@@ -232,7 +232,9 @@ void main() {
 
     test('ডিফল্ট সার্ভার-URL ঠিক বসে', () {
       final s = SyncSettings();
-      expect(s.serverUrl, 'http://192.168.100.119/dakhila_camera');
+      // ফোল্ডার-নাম `dakhila_camera` → `Jamiatussunnah_apps` রেনেমের পর ডিফল্ট
+      // ঠিকানাও ওই ফোল্ডারই দেখায় (SyncSettings.serverUrl-এর ডিফল্ট)
+      expect(s.serverUrl, 'http://192.168.100.119/Jamiatussunnah_apps');
     });
   });
 
@@ -319,6 +321,8 @@ void main() {
       final sha = sha256.convert(apkBytes).toString();
       server.listen((req) async {
         if (req.uri.path == '/api/version.php') {
+          // সার্ভার কী ABI পেয়েছে তা-ই ফেরত দেয় (ধাপ ৫b-র চুক্তি)
+          final asked = req.uri.queryParameters['abi'] ?? '';
           req.response.headers.contentType = ContentType.json;
           req.response.write(jsonEncode({
             'ok': true,
@@ -326,9 +330,13 @@ void main() {
             'build_number': 99,
             'release_date': '2026-09-25',
             'release_notes': 'লাইভ টেস্ট',
-            'download_path': 'api/download_apk.php',
+            'download_path': asked.isEmpty
+                ? 'api/download_apk.php'
+                : 'api/download_apk.php?abi=$asked',
             'apk_size': apkBytes.length,
             'sha256': sha,
+            'abi': asked,
+            'apk_variant': asked.isEmpty ? null : asked,
           }));
         } else if (req.uri.path == '/api/download_apk.php') {
           req.response.headers.contentLength = apkBytes.length;
@@ -375,6 +383,27 @@ void main() {
       expect(progress.last.$1, apkBytes.length,
           reason: 'শেষ প্রগ্রেসে সব বাইট পৌঁছাতে হবে');
       expect(progress.last.$2, apkBytes.length);
+      await tmp.delete(recursive: true);
+    });
+
+    test('checkVersion(abi:) ফোনের ABI পাঠায় — সার্ভার ভ্যারিয়েন্ট বেছে দেয়', () async {
+      final api = SyncApi(baseUrl: base);
+      final info = await api.checkVersion(abi: 'armeabi-v7a');
+      expect(info.abi, 'armeabi-v7a', reason: 'সার্ভার যে ABI পেয়েছে সেটি ফেরত দেখায়');
+      expect(info.variant, 'armeabi-v7a');
+      expect(info.downloadPath, 'api/download_apk.php?abi=armeabi-v7a',
+          reason: 'ডাউনলোডও যেন ঠিক সেই ভ্যারিয়েন্টটা-ই নামায়');
+    });
+
+    test('downloadApk abi-কুয়েরিসহ পাথ চালায় (ভুল ফাইল নামে না)', () async {
+      final api = SyncApi(baseUrl: base);
+      final tmp = await Directory.systemTemp.createTemp('apk_abi_');
+      final savePath = '${tmp.path}/v7a.apk';
+      final file = await api.downloadApk(
+        downloadPath: 'api/download_apk.php?abi=armeabi-v7a',
+        savePath: savePath,
+      );
+      expect(await file.length(), apkBytes.length);
       await tmp.delete(recursive: true);
     });
 

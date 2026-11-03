@@ -1,4 +1,4 @@
-import 'package:dakhila_camera/utils/excel_parser.dart';
+import 'package:jamiatussunnah_apps/utils/excel_parser.dart';
 import 'package:excel/excel.dart';
 import 'package:flutter_test/flutter_test.dart';
 

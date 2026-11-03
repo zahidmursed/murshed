@@ -50,6 +50,60 @@ class TeacherDirectory {
     'EMP_SL': 'EMP_SL',
   };
 
+  /// **S3 — মাস্টার-ফাইলের `Teachers`/`Staff` শিটের রো → [TeacherInfo]**।
+  ///
+  /// কী-নাম আসে `lib/import/master_sheet_defs.dart`-এর শিট-সংজ্ঞা (snake_case)
+  /// থেকে — এখানে কোনো হেডার-নাম guess করা হয় না (তাই ভুল ম্যাপিংয়ের সুযোগ নেই)।
+  ///
+  /// * [staffSheet] `false` → ক্লাস-শিট: `class_name` · `forik` · নাম/মোবাইল/UID/বিভাগ/পদবি
+  /// * [staffSheet] `true` → স্টাফ-শিট: ক্লাস/ফরিক নেই, তাই স্কিমা মেনে
+  ///   `class_name` ঘরে **বিভাগ** ও `forik` ঘরে **UID** বসে
+  ///   (`parseInfoFromBytes`-এর সঙ্গে হুবহু এক নীতি)।
+  static List<TeacherInfo> fromMasterRows(
+    Iterable<Map<String, dynamic>> rows, {
+    bool staffSheet = false,
+  }) {
+    final out = <TeacherInfo>[];
+    for (final r in rows) {
+      String s(String k) => normText((r[k] ?? '').toString());
+      // স্টাফ-শিটে নাম আসে `staff_name` ঘরে, ক্লাস-শিটে `name_bn`-এ
+      final nameBn = s('name_bn').isEmpty ? s('staff_name') : s('name_bn');
+      final nameEn = s('name_en');
+      final mobile = normMobile(s('mobile'));
+      final uid = int.tryParse(s('uid'));
+      final dept = s('department');
+      final desig = s('designation');
+
+      if (staffSheet) {
+        if (nameBn.isEmpty && nameEn.isEmpty) continue; // নামহীন রো নয়
+        out.add(TeacherInfo(
+          className: dept.isEmpty ? 'স্টাফ' : dept,
+          forik: uid == null ? '' : '$uid',
+          nameBn: nameBn,
+          nameEn: nameEn,
+          mobile: mobile,
+          uid: uid,
+          department: dept,
+          designation: desig,
+        ));
+      } else {
+        final className = s('class_name');
+        if (className.isEmpty) continue; // বাধ্যতামূলক (পার্সারেও ছাঁকা)
+        out.add(TeacherInfo(
+          className: className,
+          forik: s('forik'),
+          nameBn: nameBn,
+          nameEn: nameEn,
+          mobile: mobile,
+          uid: uid,
+          department: dept,
+          designation: desig,
+        ));
+      }
+    }
+    return out;
+  }
+
   /// টেক্সট নরমালাইজ — একাধিক স্পেস/ট্যাব → এক স্পেস + trim
   /// ("বোর্ড-  জানুয়ারী" → "বোর্ড- জানুয়ারী")।
   static String normText(String s) => s.replaceAll(RegExp(r'\s+'), ' ').trim();

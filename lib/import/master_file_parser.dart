@@ -32,7 +32,7 @@ class ParsedSheet {
       issues.where((i) => i.severity == IssueSeverity.warning).length;
 }
 
-enum SheetKind { students, classes, institute, teachers, unknown }
+enum SheetKind { students, classes, institute, teachers, staff, unknown }
 
 /// মাস্টার-ফাইল পড়ার সামগ্রিক ফলাফল (ড্রাই-রান)।
 class MasterParseResult {
@@ -101,17 +101,25 @@ class MasterFileParser {
       ];
       if (headers.every((h) => h.trim().isEmpty)) continue;
 
-      // শিট-সংজ্ঞা খোঁজা — প্রতিটি ধরনের জন্য
+      // শিট-সংজ্ঞা খোঁজা — প্রতিটি ধরনের জন্য; **সবচেয়ে ভালো মিল** জেতে
       SheetKind? kind;
       HeaderMatch? match;
       for (final candidate in _allDefs) {
+        final k = _kindOf(candidate);
+        // একই ধরনের দ্বিতীয় শিট এড়াই (প্রথমটিই ধরা হয়)
+        if (seenKinds.contains(k)) continue;
         final m = matchSheet(entry.key, headers, candidate);
         if (m == null) continue;
-        // একই ধরনের দ্বিতীয় শিট এড়াই (প্রথমটিই ধরা হয়)
-        if (seenKinds.contains(_kindOf(candidate))) continue;
-        kind = _kindOf(candidate);
-        match = m;
-        break;
+        // বাধ্যতামূলক কলাম না থাকলে এটি ওই ধরনের শিটই নয় — যেমন `Teachers`
+        // শিটে CLASS_NAME আছে কিন্তু `dakhila` নেই ⇒ এটি ছাত্র-তালিকা নয়।
+        if (!m.isUsable) continue;
+        // একাধিক সংজ্ঞা মিললে যেটিতে বেশি কলাম মিলেছে সেটিই সঠিক ধরন
+        // (Classes আর Teachers — দুইটিতেই CLASS_NAME থাকে)।
+        if (match == null ||
+            m.fieldToColumn.length > match.fieldToColumn.length) {
+          kind = k;
+          match = m;
+        }
       }
       if (kind == null || match == null) {
         out.add(ParsedSheet(
@@ -140,14 +148,18 @@ class MasterFileParser {
 
   static const List<SheetDef> _allDefs = [
     InstituteSheet.def,
-    ClassesSheet.def,
     StudentsSheet.def,
+    TeachersSheet.def,
+    StaffSheet.def,
+    ClassesSheet.def,
   ];
 
   static SheetKind _kindOf(SheetDef def) {
     if (identical(def, InstituteSheet.def)) return SheetKind.institute;
     if (identical(def, ClassesSheet.def)) return SheetKind.classes;
     if (identical(def, StudentsSheet.def)) return SheetKind.students;
+    if (identical(def, TeachersSheet.def)) return SheetKind.teachers;
+    if (identical(def, StaffSheet.def)) return SheetKind.staff;
     return SheetKind.unknown;
   }
 

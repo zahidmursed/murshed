@@ -1,9 +1,9 @@
 import 'dart:io';
 
-import 'package:dakhila_camera/db/database_helper.dart';
-import 'package:dakhila_camera/models/case_note.dart';
-import 'package:dakhila_camera/providers/case_notes_provider.dart';
-import 'package:dakhila_camera/services/case_notes_service.dart';
+import 'package:jamiatussunnah_apps/db/database_helper.dart';
+import 'package:jamiatussunnah_apps/models/case_note.dart';
+import 'package:jamiatussunnah_apps/providers/case_notes_provider.dart';
+import 'package:jamiatussunnah_apps/services/case_notes_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';

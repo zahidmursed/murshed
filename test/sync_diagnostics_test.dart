@@ -1,5 +1,5 @@
-import 'package:dakhila_camera/models/sync_models.dart';
-import 'package:dakhila_camera/services/sync_diagnostics.dart';
+import 'package:jamiatussunnah_apps/models/sync_models.dart';
+import 'package:jamiatussunnah_apps/services/sync_diagnostics.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 

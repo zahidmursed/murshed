@@ -8,8 +8,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 /// অ্যাপ কখনো ইন্টারনেট-বাধ্য নয় — এই সেটিংস খালি থাকলে অ্যাপ আগের মতোই
 /// ১০০% অফলাইনে চলে, শুধু "সিঙ্ক" অংশটি নিষ্ক্রিয় থাকে।
 class SyncSettings {
-  /// সার্ভারের হোস্ট-রুট — যেমন `http://192.168.100.119/dakhila_camera`
+  /// সার্ভারের হোস্ট-রুট — যেমন `http://192.168.100.119/Jamiatussunnah_apps`
   /// (শেষে `/api` দিলেও চলে; নরমালাইজ করে নেওয়া হয়)।
+  /// পুরনো ফোল্ডার-নাম `/dakhila_camera` Apache Alias-এ চলতে থাকবে।
   String serverUrl;
 
   /// লগইন করা শিক্ষকের ইমেইল (শূন্য হলে লগইন হয়নি)।
@@ -53,7 +54,7 @@ class SyncSettings {
   static const int maxServerHistory = 5;
 
   SyncSettings({
-    this.serverUrl = 'http://192.168.100.119/dakhila_camera',
+    this.serverUrl = 'http://192.168.100.119/Jamiatussunnah_apps',
     this.email = '',
     this.token = '',
     this.teacherName = '',
@@ -101,7 +102,7 @@ class SyncSettings {
     // তাই শুধু ওখানে মুছলে না-লগইন করা ফোনে প্লেইনটেক্সট থেকে যেত।
     unawaited(prefs.remove('sync.savedPassword'));
     return SyncSettings(
-      serverUrl: prefs.getString(_kServerUrl) ?? 'http://192.168.100.119/dakhila_camera',
+      serverUrl: prefs.getString(_kServerUrl) ?? 'http://192.168.100.119/Jamiatussunnah_apps',
       email: prefs.getString(_kEmail) ?? '',
       token: prefs.getString(_kToken) ?? '',
       teacherName: prefs.getString(_kTeacherName) ?? '',
@@ -352,6 +353,11 @@ class AppUpdateInfo {
   final int apkSize;
   final String sha256;
 
+  /// কোন ABI-র ভ্যারিয়েন্ট সার্ভার বেছেছে (ধাপ ৫b) — `''` মানে ডিফল্ট ফাইল।
+  /// `download_path`-এ এটি কুয়েরিতে বসে আসে, তাই ডাউনলোডও একটাই ফাইল হয়।
+  final String abi;
+  final String variant;
+
   const AppUpdateInfo({
     required this.ok,
     required this.version,
@@ -361,6 +367,8 @@ class AppUpdateInfo {
     required this.downloadPath,
     required this.apkSize,
     required this.sha256,
+    this.abi = '',
+    this.variant = '',
   });
 
   factory AppUpdateInfo.fromJson(Map<String, dynamic> json) {
@@ -373,6 +381,8 @@ class AppUpdateInfo {
       downloadPath: '${json['download_path'] ?? ''}',
       apkSize: _toInt(json['apk_size']),
       sha256: '${json['sha256'] ?? ''}',
+      abi: '${json['abi'] ?? ''}',
+      variant: '${json['apk_variant'] ?? ''}',
     );
   }
 

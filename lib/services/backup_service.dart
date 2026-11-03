@@ -8,6 +8,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:sqflite/sqflite.dart';
 
 import '../db/database_helper.dart';
+import '../utils/task_controller.dart';
 
 /// ফেজ C: পূর্ণ ব্যাকআপ/রিস্টোর — DB (ছাত্র+ডক+ক্যাশ+শিক্ষক) +
 /// v2 ফোল্ডার (সব ছবি/ডকুমেন্ট) + branding (লোগো) এক ZIP-এ।
@@ -29,6 +30,7 @@ class BackupService {
     String? appDirPath,
     String? outDir,
     void Function(int done, int total)? onProgress,
+    TaskController? task,
   }) async {
     final dbHelper = DatabaseHelper.instance;
     // WAL-ফাইল ফ্লাশ — কপি-সামঞ্জস্যের জন্য (WAL না থাকলে no-op)
@@ -78,9 +80,11 @@ class BackupService {
     var done = 0;
     try {
       for (final (entry, source) in entries) {
+        task?.checkpoint(); // S6: "বাতিল" চাইলে এখানেই থেমে যায়
         encoder.addFile(File(source), entry);
         done++;
         onProgress?.call(done, entries.length);
+        task?.progress(done);
       }
       final manifest = json.encode({
         'createdAt': DateTime.now().toIso8601String(),
@@ -120,6 +124,7 @@ class BackupService {
     required String institutionName,
     String? appDirPath,
     void Function(String step)? onStep,
+    TaskController? task,
   }) async {
     final dbHelper = DatabaseHelper.instance;
     final tmp = await Directory.systemTemp.createTemp('dakhila_restore');
@@ -153,6 +158,10 @@ class BackupService {
       }
 
       onStep?.call('ডেটাবেস বদলানো হচ্ছে...');
+      // S6: ডেটা-বদলের ঠিক আগে শেষ ক্যানসেল-সুযোগ (এর পরে আর নয় — আধা-বদল
+      // করা ডেটা কখনোই কাম্য নয়)।
+      task?.checkpoint();
+      task?.committing(label: 'ব্যাকআপ বসানো হচ্ছে...');
       await dbHelper.close();
       final target = await dbHelper.databaseFilePath();
       final stamp = _stamp();

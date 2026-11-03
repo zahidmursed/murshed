@@ -1,5 +1,5 @@
-import 'package:dakhila_camera/models/sync_models.dart';
-import 'package:dakhila_camera/services/sync_api.dart';
+import 'package:jamiatussunnah_apps/models/sync_models.dart';
+import 'package:jamiatussunnah_apps/services/sync_api.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 /// Phase 1 (P0): login-কনট্রাক্ট রিগ্রেশন।
