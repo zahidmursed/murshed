@@ -1,11 +1,19 @@
-# Dakhila Camera 📸
+# Jamiatussunnah Apps 📸
 
 মাদরাসা/প্রতিষ্ঠানের শিক্ষার্থীদের ছবি তুলে **দাখিলা নম্বর দিয়ে অটো-সেভ** করার
 Flutter অ্যাপ — যেমন `281.jpg`। প্রতিষ্ঠানের নিজস্ব ডেটা (JSON) ইমপোর্ট করে
 ক্লাস/ফরিক ধরে সবার ছবি গোছানো যায়, কে বাদ পড়ল তা এক নজরে দেখা যায়।
 
-**বর্তমান ভার্সন:** 2.1.1+32 • Flutter 3.47 • টার্গেট: Android • সম্পূর্ণ অফলাইনে চলে
-(ইন্টারনেট ছাড়াই সব কাজ; **ঐচ্ছিক** সার্ভার-সিঙ্ক থাকলে সুযোগ পেলে নিজে মিলিয়ে নেয়)
+**বর্তমান ভার্সন:** 2.1.2+66 • Flutter 3.47 • টার্গেট: Android • ছবি-ক্যাপচার + **LAN-এ বার্তা/ফাইল/অডিও-ভিডিও কল**
+(অফলাইনেও ছবির সব কাজ চলে; একই Wi-Fi-তে সার্ভার থাকলে সিঙ্ক, চ্যাট, 📎 ফাইল আর কল — বিস্তারিত
+`PLAN-MESSAGING-CALL.md`)
+
+> **নাম নিয়ে নোট (২০২৬-১১-০৩):** দৃশ্য নাম, Dart প্যাকেজ (`jamiatussunnah_apps`), MethodChannel,
+> নোটিফিকেশন চ্যানেল আর APK/আপডেট ফাইল (`updates/jamiatussunnah-apps-latest*.apk`) — সবই এখন
+> **Jamiatussunnah Apps**। বদলানো **হয়নি** ইনস্টল-পরিচয়/ডেটা-বাহী জিনিস: `applicationId`
+> `com.madrasa.dakhilacamera`, গ্যালারি ফোল্ডার `DakhilaCamera`, keystore alias `dakhila_secure_prefs`,
+> MySQL DB `dakhila_camera`, আর এই রিপো-রুটের ২০২৬-০৯-২৪-এর `DakhilaCamera-v2.1.1+32-*.apk` দুটি ফাইল
+> (পুরোনো সংস্করণের রেফারেন্স-বিল্ড; চলতি বিল্ড `updates/`-এ)।
 
 ---
 
@@ -18,9 +26,15 @@ Flutter অ্যাপ — যেমন `281.jpg`। প্রতিষ্ঠ�
   বদলে বসানো যায়; **একই দাখিলার তোলা ছবির হিসাব প্রিজার্ভ** থাকে
 - **কাস্টম Excel ইমপোর্ট (.xlsx)** — হেডার কেস-ইনসেনসিটিভ (DAKHILA, STU_NAME,
   CLASS_NAME, FORIK_NO, FATHER_NAME, DAKHILA_YEAR); isolate-এ পার্স
+- **📗 এক্সেল-কলাম গাইড** — কোন শিটে কোন কলাম কী নামে থাকবে তার পূর্ণ তালিকা:
+  `assets/EXCEL-IMPORT-GUIDE.md` (অ্যাপে: ⚙️ সেটিংস → 📗 এক্সেল ইমপোর্ট গাইড)।
+  কোডের ম্যাপিংয়ের সঙ্গে মিল **টেস্টে বাঁধা** (`test/import_guide_test.dart`) —
+  কলাম-নাম কখনো মিসিং হবে না।
 - **ডার্ক মোড** — সিস্টেম/লাইট/ডার্ক (সেটিংসে)
 - **সেটিংস মনে থাকে** — passport/serial/grid মোড ও থিম পরের বারও
-- **ডাটা রিসেট** — confirm দিলে সব মুছে বান্ডেল ডেটা আবার লোড
+- **🔄 নতুন মাদ্রাসা সেটআপ (রিসেট)** — স্তরভেদে (শুধু তালিকা · নতুন মাদ্রাসা ·
+  সম্পূর্ণ), আগে অটো-ব্যাকআপ, "রিসেট" লিখে নিশ্চিতকরণ; চাইলে 📷 ছবি/ডক-ফাইলও মুছে
+  নতুন তালিকা ইমপোর্টের জন্য প্রস্তুত (রিসেটের পর ওনবোর্ডিং পর্দা ফিরে আসে)
 - ডেটা ডিভাইসেই থাকে (SQLite) — কোথাও আপলোড হয় না
 
 ### 🔍 ফিল্টার ও সার্চ
@@ -96,9 +110,11 @@ flutter build apk --release  # APK তৈরি (universal)
 flutter build apk --release --split-per-abi  # ছোট APK (ABI অনুযায়ী আলাদা, ~16-20MB)
 ```
 
-- রেডিমেড **release-signed** বিল্ড (রিপো রুটে): `DakhilaCamera-v2.1.1+32-arm64-release.apk`
+- **পুরোনো রেফারেন্স-বিল্ড** (রিপো রুটে, ২০২৬-০৯-২৪): `DakhilaCamera-v2.1.1+32-arm64-release.apk`
   (~22.6MB, আধুনিক ফোন), `DakhilaCamera-v2.1.1+32-armv7-release.apk` (~20.7MB, পুরনো ফোন)
-  — keystore: `android/key/` (gitignored) • V2 সিগনেচার: `CN=Dakhila Camera`
+  — keystore: `android/key/` (gitignored) • V2 সিগনেচার: `CN=Dakhila Camera` (keystore-অক্ষত, তাই পুরোনো
+  ইনস্টলের ওপরেই আপডেট বসে)। **চলতি বিল্ড এখানে নয়** → `updates/jamiatussunnah-apps-latest*.apk`
+  (split: arm64 ৩৭.২ MB / armv7 ২৯.৯ MB; সার্ভার ফোনের ABI দেখে ভ্যারিয়েন্ট দেয়)
 - Windows-এ Kotlin cache lock error এলে দেখুন: `android/gradle.properties`-এ
   `kotlin.incremental=false` (এই প্রোজেক্টে সেট করা আছে)
 

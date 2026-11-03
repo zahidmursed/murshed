@@ -52,6 +52,9 @@ D:\xampp\mysql\bin\mysql.exe -u root < server\schema.sql
 > (`CREATE TABLE IF NOT EXISTS`, ইনডেক্স টেবিলের ভেতরে — তাই `#1061 Duplicate key`
 > আর আসবে না)।
 
+মোবাইল অ্যাপের নতুন আবেদন/অনুমোদন চালুর জন্যও আপডেটেড `server/schema.sql` একবার চালান।
+অ্যাডমিন প্যানেলের **অ্যাপ আবেদন** পাতায় আবেদন অনুমোদন করলে তবেই শিক্ষক অ্যাকাউন্ট তৈরি হবে।
+
 যাচাই:
 ```powershell
 D:\xampp\mysql\bin\mysql.exe -u root dakhila_camera -e "SHOW TABLES;"
@@ -213,6 +216,55 @@ pwsh -File .\server\smoke-test.ps1 -Base http://127.0.0.1:8123/api -Email ... -P
 `storage_path`, `file_sha256`, `file_size`, `mime_type` আগে থেকেই আছে
 (`pull.php` `SELECT *` দেয়)। শুধু `download_file.php` এখন DB-র হিসাব থেকে
 MIME ও sha256 হেডারে পাঠায়, যাতে ফোন যাচাই করে ফাইল নিতে পারে।
+
+## রিয়েলটাইম ও সিকিউরিটির ডাবল-ক্লিক টুল (আপনার রান, ২০২৬-১১-০৩)
+
+এগুলো **এজেন্ট চালায়নি** — UAC/সিস্টেম-পরিবর্তন জড়িত, তাই `.bat` ডাবল-ক্লিক করে আপনি
+চালাবেন। প্রতিটিতেই ব্যাকআপ + ভেরিফিকেশন + `-Undo`/`-Uninstall` পথ আছে; ব্যর্থ হলে
+আগের অবস্থাই ফিরে আসে। (`.bat`/`.ps1`-এর ভেতর ইংরেজি লেখা — এই পিসিতে বাংলা
+`.ps1`-এর কারণে একবার পুরো বিল্ড ভেঙেছিল, কমিট `7a3a92f`; বাংলা ব্যাখ্যা এই পাতায়ই রাখা হলো।)
+
+| টুল | কী করে | কখন চালাবেন |
+|---|---|---|
+| `tool/enable-wss.bat` | Apache-তে `mod_proxy_wstunnel` + TLS: `https://<IP>/Jamiatussunnah_apps/ws/` → `ws://127.0.0.1:8090` | ইতিমধ্যেই চালানো হয়েছে (F১ ✅) |
+| `tool/enable-proxy-timeout.bat` | ws টানেলে `ProxyTimeout 20` বসায় → **মরা ফোনের সকেট ২০ সে.-এ ছেড়ে আসে** (মাপা: ডিফল্টে ~৩০০ সে. ধরে রাখত → প্রেজেন্স ভুল + রিং কালো-ছিদ্রে হতে পারত, ঝুঁকি R-৯) | এখনই একবার। `httpd -t` ফেল করলে ব্যাকআপ নিজেই রিস্টোর হয়, Apache রিস্টার্ট হয় না; `-Undo` দিয়ে ফেরানো যায় |
+| `tool/install-lan-ca.bat` | PC-র `LocalMachine\Root`-এ **শুধু পাবলিক LAN CA সার্টিফিকেট** বসায় (কী নয়) → ক্রোমে `https://192.168.100.119/Jamiatussunnah_apps/admin/call.php` বিনা-সতর্কতায় খোলে (P৩b-র `getUserMedia`-র জন্য দরকার) | অ্যাডমিন-ব্রাউজার কল ব্যবহারের আগে। স্ট্যাটাস দেখুন: `powershell -NoProfile -ExecutionPolicy Bypass -File tool\install-lan-ca.ps1 -Verify` (মাপা: এখনও **অ-ট্রাস্টেড**) |
+| `tool/install-realtime-service.bat` | LAN সাবনেটের জন্য `:8090` ফায়ারওয়েল + `Jamiatussunnah-Realtime` টাস্ক (লগইনে স্বয়ংক্রিয়ভাবে চলে) → **PC রিবুট হলেও realtime সার্ভার বাঁচে** (V৩-এর T-১১) | একবার। `-Uninstall` দিয়ে টাস্ক+রুল সরানো যায় |
+| `tool/restart-realtime.ps1` | `server.js` বদলালে detached প্রসেস রিস্টার্ট (`-ExecutionPolicy Bypass` লাগবে — নাহলে Windows স্ক্রিপ্ট লোডই হয় না) | প্রতি `tool/realtime-server/server.js` এডিটের পর |
+
+**ফাইল/ডিস্ক পরিষ্কারকরণ এখন স্বয়ংক্রিয় + অ্যাডমিনে দৃশ্যমান:** নতুন পাতা
+**`admin/chat_files.php`** (নেভে “চ্যাট ফাইল”) মোট ডেটা, স্টেট-গণনা (`uploading/ready/failed/deleted`),
+প্রতি-ইউজার ৫০০MB কোটা-বার, কয়টির **কোনো বার্তা নেই** (অর্বান) এবং কয়টির **রো আছে কিন্তু
+ডিস্ক-ফাইল নেই** (ভাঙা ফাইল) দেখায়; 🧹“ডিস্ক পরিস্কার” ও ⚠️“ভাঙা ফাইল চিহ্নিত করুন” বোতাম আছে
+(CSRF, শুধু admin)। নতুন আপলোদের সঙ্গে সঙ্গেই পুরোনো অর্বান/আধা-আপলোদ স্বয়ংক্রিয়ভাবে মোছে
+(`api/file_init.php`); ইউজার মোছার আগে তার চ্যাট-ফাইল+ডিস্ক-কপিও মোছে (`admin/users.php`)।
+
+**বার্তা-লগে খোঁজ:** `admin/messages.php?q=…` — গ্রুপের বার্তার লেখা ও ফাইলের নাম খোঁজে;
+**১-to-১ কথোপকথনের লেখা কুয়েরিতে তোলা হয় না** (N-১৩), তাই সেখানে মিলে কেবল শিরোনাম/সদস্যের নামে।
+
+**গেট (প্রতি পরিবর্তনের পর এই ক্রমে):**
+
+```
+php tool/chat-test-users.php && php tool/chat-test-users.php extra
+php tool/chat-test-users.php --dump-tokens
+node tool/realtime-check.js                     # ২৩ লাইন R1–R23 (রিং-অ্যাক + মেশের কম্পোজিট নজর)
+WS_URL=wss://127.0.0.1/Jamiatussunnah_apps/ws/ node tool/realtime-check.js
+php tool/ws-origin-check.php                    # O1–O13 + L1–L5 (Origin → ৪০৩ BAD_ORIGIN)
+php tool/chat-smoke.php && php tool/throttle-check.php
+php tool/call-check.php                         # ১৯ লাইন (K17 = কল-কোয়ালিটি স্টোরেজ)
+php tool/group-call-check.php                   # G1–G17 (গ্রুপ mesh ≤৪: CALL_FULL/decline/timeout/all_left)
+php tool/mesh-migrate.php --verify              # MESH_SCHEMA_OK (callee NULL + call_participants)
+php tool/drop-legacy-group-tables.php           # ড্রাই-রান: বাতিল group_calls টেবিল দুটো খালি ও অব্যবহৃত
+php tool/file-check.php                         # A1–A26c (অর্বান/ইউজার-পার্জ/ভাঙা-ফাইল)
+php tool/apk-abi-check.php                      # B1–B16 (ছোট ABI + OTA সামঞ্জস্য: latest==ABI build, ট্রায়াল নয়)
+php tool/background-ring-check.php              # R1–R7 (ringing→active→ended/missed)
+php tool/admin-inbox-check.php                  # A1–A14 (খোঁজ + chat_files.php)
+php tool/browser-call-check.php                 # B1–B10 (ব্রাউজার ↔ অ্যাপ কল ব্যাকএন্ড)
+php tool/video-call-check.php                   # V1–V8 (ভিডিও মোড)
+php tool/presence-touch-check.php && php tool/password-live-check.php
+php tool/token-revoke-check.php
+php tool/chat-test-users.php --cleanup          # সবসময় শেষে
+```
 
 ## ট্রাবলশুটিং (যা যা লাইভে ধরা পড়েছে)
 

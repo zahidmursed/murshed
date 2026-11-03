@@ -1,4 +1,33 @@
 # Release APK তৈরি
+> ℹ️ **ভার্সন/বিল্ড নম্বর কীভাবে বাড়ে (সংক্ষেপে):**
+> * রুটের `build_*.bat` স্ক্রিপ্ট এবং `tool/build-apk.ps1` — **বিল্ড নম্বর (+N) নিজে থেকেই ১ বাড়ায়**, সেই নম্বরই APK-তে বসে।
+>   `tool/build-apk.ps1 -VersionBump patch` দিলে **version-name-ও** বাড়ে (যেমন `2.1.1 → 2.1.2`)।
+> * সরাসরি `flutter build apk` (টার্মিনাল/IDE) চালালে **কিছুই বাড়ে না** — প্রতিবার একই নম্বর থেকে যায়,
+>   ফলে সাইডলোড/Play আপডেট-ইনস্টল ব্যর্থ হতে পারে। তাই নিচের স্ক্রিপ্ট বা VS Code টাস্ক দিয়ে বিল্ড করুন।
+
+## পদ্ধতি ১ — `tool/build-apk.ps1` (টার্মিনাল + VS Code, সুপারিশকৃত)
+
+```powershell
+pwsh -File tool/build-apk.ps1                       # build+1 · split-per-abi
+pwsh -File tool/build-apk.ps1 -VersionBump patch     # build+1 · version 2.1.1 → 2.1.2
+pwsh -File tool/build-apk.ps1 -Universal             # build+1 · এক ফাইল, সব ABI
+pwsh -File tool/build-apk.ps1 -Trial -TrialDays 30   # build+1 · ৩০ দিনের ট্রায়াল
+pwsh -File tool/build-apk.ps1 -NoBump                # নম্বর না বাড়িয়ে বিল্ড
+pwsh -File tool/build-apk.ps1 -DryRun                # কিছু বিল্ড না করে শুধু হিসাব দেখায়
+```
+
+ক্রমে যা করে: `pubspec.yaml`-এর `version: x.y.z+N` পড়ে → build+1 (ও চাইলে version-bump) → **শুধু ওই একটি লাইন**
+লেখে (বাকি ফাইল এক বিটও নড়ে না; লেখার পর লাইন-সংখ্যা মিলিয়ে যাচাই) → `flutter clean` + `pub get` →
+`flutter build apk --release --build-number=N --build-name=X.Y.Z` → `updates/jamiatussunnah-apps-latest.apk` ও
+`server/updates/`-এ কপি + পুরনো `.apk_hash.json` মুছে দেয় (অ্যাপের "অ্যাপস আপডেট" বোতাম যেন নতুন APK-ই পায়)।
+split মোডে সঙ্গে সঙ্গে ভ্যারিয়েন্টও বসে: `jamiatussunnah-apps-latest-arm64-v8a.apk`,
+`…-armeabi-v7a.apk` (সার্ভার ফোনের ABI দেখে এগুলো থেকেই বাঁচে — `server/api/_apk_abi.php`)।
+
+**VS Code:** `Ctrl+Shift+B` → টাস্ক-তালিকা (`.vscode/tasks.json`) — "APK: বিল্ড (build+1)", "APK: বিল্ড (build+1 · patch+1)",
+"APK: ইউনিভার্সাল (build+1)", "APK: ট্রায়াল ৩০/৬০ দিন", "APK: বিল্ড (নম্বর না বাড়িয়ে)",
+"বিল্ড: শুধু হিসাব দেখাও (DryRun)", "যাচাই: analyze / test / analyze+test"।
+
+## পদ্ধতি ২ — রুটের `.bat` বিল্ডার (ডাবল-ক্লিক)
 
 প্রজেক্টের মূল ফোল্ডারে থাকা `build_release_apk.bat` ফাইলটিতে ডাবল-ক্লিক করুন। অথবা PowerShell/CMD থেকে চালান:
 
@@ -22,7 +51,7 @@ Trial APK-ও signed release APK; তাই প্রথমে একবার c
 
 ### ইউনিভার্সাল Trial APK (এক ফাইল, সব ফোন)
 
-ফোনের আর্কিটেকচার না জানা থাকলে `build_trial_universal_apk.bat`-এ ডাবল-ক্লিক করুন — ৩০/৬০ দিনের মেয়াদ বেছে নিতে বলবে, তারপর split ছাড়া বিল্ড করে একটাই ফাইল বানাবে (যেমন dakhila-camera-trial-30-days-v2.1.1+25-universal.apk)। Keystore, build number অটো-ইনক্রিমেন্ট, মেয়াদ-গণনা (TRIAL_DAYS) — সব build_trial_apk.bat-এর মতোই, শুধু ABI-ভাগ নেই।
+ফোনের আর্কিটেকচার না জানা থাকলে `build_trial_universal_apk.bat`-এ ডাবল-ক্লিক করুন — ৩০/৬০ দিনের মেয়াদ বেছে নিতে বলবে, তারপর split ছাড়া বিল্ড করে একটাই ফাইল বানাবে (যেমন jamiatussunnah-apps-trial-30-days-v2.1.1+25-universal.apk)। Keystore, build number অটো-ইনক্রিমেন্ট, মেয়াদ-গণনা (TRIAL_DAYS) — সব build_trial_apk.bat-এর মতোই, শুধু ABI-ভাগ নেই।
 
 ## ইউনিভার্সাল APK (এক ফাইল, সব ফোন)
 
@@ -32,9 +61,19 @@ Trial APK-ও signed release APK; তাই প্রথমে একবার c
 build_universal_apk.bat
 ```
 
-এটি `--split-per-abi` ছাড়া বিল্ড করে, ফলে `build\\app\\outputs\\flutter-apk` ফোল্ডারে `dakhila-camera-v<version>-universal.apk` নামে একটাই APK তৈরি হয় (যেমন `dakhila-camera-v2.1.1+24-universal.apk`) — সব Android ফোনে ইনস্টল হবে। Keystore, build number অটো-ইনক্রিমেন্ট, clean/pub get ধাপগুলো `build_release_apk.bat`-এর মতোই।
+এটি `--split-per-abi` ছাড়া বিল্ড করে, ফলে `build\\app\\outputs\\flutter-apk` ফোল্ডারে `jamiatussunnah-apps-v<version>-universal.apk` নামে একটাই APK তৈরি হয় (যেমন `jamiatussunnah-apps-v2.1.1+24-universal.apk`) — সব Android ফোনে ইনস্টল হবে। Keystore, build number অটো-ইনক্রিমেন্ট, clean/pub get ধাপগুলো `build_release_apk.bat`-এর মতোই।
 
 | পদ্ধতি | ফাইল | কখন ব্যবহার করবেন |
 |---|---|---|
 | `build_release_apk.bat` (split) | প্রতি ABI আলাদা, ছোট ফাইল | ফোন 64-bit নিশ্চিত (বেশিরভাগ নতুন ফোন) — `app-arm64-v8a-release.apk` |
 | `build_universal_apk.bat` | এক ফাইল, তুলনামূলক বড় | কোন ফোনে যাবে জানা নেই / একটাই ফাইল শেয়ার করতে চাইলে |
+
+## কোনটা ডিফল্ট, আর সাইজ (নির্দেশ: "ছোট সাইজেরটা")
+
+**ডিফল্ট = `build_release_apk.bat` (split-per-ABI)** — ২০২৬-১১-০৩ থেকে মাপা: **arm64 ৩৭.২ MB**, armv7 ২৯.৯ MB
+(ইউনিভার্সাল ১০৪.৩ MB)। সার্ভার (`api/version.php` + `api/download_apk.php`) ফোনের ABI নিজে থেকেই বাছাই করে
+(`?abi=` কুয়েরি বা `X-Device-Abi` হেডার — `server/api/_apk_abi.php`); ভ্যারিয়েন্ট না-থাকলে ৪০৪ নয়, ডিফল্ট ফাইলে ফেরে।
+শূন্য-অবস্থায় split বিল্ড `latest.apk`-তে **arm64-টাই** বসায়, তাই ABI না-পাঠানো পুরোনো ইনস্টলও arm64 পাবে
+— ৩২-বিট ফোন মিশ্র ফ্লিটে থাকলে সেই দিনের জন্য `build_universal_apk.bat` চালান (সেটি পুরোনো ভ্যারিয়েন্টগুলোও মুছে দেয়)।
+গেট: `php tool/apk-abi-check.php` (B1–B১৪)।
+
