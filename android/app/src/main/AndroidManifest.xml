@@ -8,8 +8,41 @@
     <!-- ক্যামেরা permission -->
     <uses-permission android:name="android.permission.CAMERA" />
 
+    <!-- P৪ অডিও কল: মাইক + অডিও-রাউটিং। রানটাইমে চাই (F5) —
+         lib/utils/permission_helper.dart ব্যাখ্যা দিয়ে তারপর চায়,
+         না দিলে কল স্ক্রিন "মাইক দিন" দেখায়, ক্র্যাশ করে না। -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+    <!-- কল চালু থাকা অবস্থায় স্ক্রিন অফ হলেও মিডিয়া চলবে -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- Android 12+ (API 31): হেডসেট/ব্লুটুথ-অডিও ব্যবহারের অনুমতি (স্ক্যান নয়) -->
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+
+    <!-- বার্তার লাইভ অ্যালার্ট: হেড-আপ নোটিফিকেশন (শব্দ) + ভাইব্রেশন।
+         Android 13+ (API 33)-এ POST_NOTIFICATIONS রানটাইমে চাই —
+         MainActivity.kt requestNotifPermission, Dart: lib/utils/alert_helper.dart -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.VIBRATE" />
+
     <!-- ইন-অ্যাপ APK আপডেট ইনস্টলেশন (Android 8.0+) -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+
+    <!-- P৫ (ধাপ ৫) ব্যাকগ্রাউন্ড কল-গার্ড — "অ্যাপ পেছনে থাকলে/স্ক্রিন অফে কল
+         আসে না" অভিযোগের সমাধান। প্লাগিন ছাড়াই: foreground service (প্রসেস
+         Doze-এ মরে না) + full-screen intent (লক-স্ক্রিনে রিং UI)।
+         ⚠️ যা করে না: অ্যাপ recents থেকে সোয়াইপ-মারা হলে কিছুই ধরবে না —
+         এই LAN-সংস্করণে FCM/push-গেটওয়ে নেই (সিদ্ধান্ত: ইচ্ছাকৃত)।
+         FOREGROUND_SERVICE_PHONE_CALL / _SPECIAL_USE = Android 14 (API 34)-এর
+         বাধ্যতামূলক টাইপ-ভিত্তিক পারমিশন; USE_FULL_SCREEN_INTENT 14+ এ
+         কল/অ্যালার্ম ঘরানার অ্যাপেই ডিফল্ট-গ্রান্টেড, না-মিললে সেটিংস থেকে
+         দিতে হয় (অ্যাপ স্ট্যাটাস দেখে ব্যাখ্যা দেখায়)। -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_PHONE_CALL" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
+    <!-- Doze নেটওয়ার্ক-অ্যাক্সেস ঠান্ডা করে ws সকেট মারে; এক্সেম্পশন-ডায়ালগের
+         জন্য এটা লাগে (ব্যবহারকারী সম্মতিতই বসে, সেটিংস → ব্যাটারি) -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 
     <!-- পুরনো ছবি রিকভারি: গ্যালারির Pictures/DakhilaCamera স্ক্যান (Android 13+) -->
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
@@ -23,12 +56,14 @@
     <!-- Camera feature -->
     <uses-feature android:name="android.hardware.camera" android:required="true"/>
     <uses-feature android:name="android.hardware.camera.autofocus" android:required="false"/>
+    <!-- মাইক লাগে, কিন্তু অ্যাপ ইনস্টল আটকাবে না (মাইক ছাড়া ডিভাইসে চ্যাট চলবেই) -->
+    <uses-feature android:name="android.hardware.microphone" android:required="false"/>
 
     <!-- সিঙ্ক সার্ভার LAN-এ XAMPP-এর plain HTTP-তে চলে, আর targetSdk 36-এ
          cleartext ডিফল্টে ব্লকড — এটা না দিলে INTERNET থাকলেও সিঙ্ক চলবে না।
          ঝুঁকি: একই Wi-Fi-তে লগইন-টোকেন স্নিফ করা সম্ভব; স্থায়ী সমাধান = HTTPS। -->
     <application
-        android:label="Dakhila Camera"
+        android:label="Jamiatussunnah Apps"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher"
         android:usesCleartextTraffic="true"
@@ -60,6 +95,19 @@
         <meta-data
             android:name="flutterEmbedding"
             android:value="2" />
+
+        <!-- P৫: ব্যাকগ্রাউন্ড কল-গার্ড (foreground service) — `CallGuardService.kt`।
+             টাইপ দুটোই দরকার: `phoneCall` কল-চলাকালীন (রিংটোন/লক-স্ক্রিন UI),
+             `specialUse` সেটিংস-টগল-অন থাকলে চ্যাট-সেশন বাঁচিয়ে রাখা। -->
+        <service
+            android:name=".CallGuardService"
+            android:exported="false"
+            android:foregroundServiceType="phoneCall|specialUse">
+            <!-- Android 14: specialUse-এর subtype-ছাড়া Play/সিস্টেম সতর্ক হয় -->
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="LAN chat and call keep-alive (no push provider)" />
+        </service>
 
         <!-- এক্সপোর্ট ফাইল (ZIP/PDF/CSV) শেয়ার করার জন্য FileProvider -->
         <provider

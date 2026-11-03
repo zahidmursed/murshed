@@ -5,13 +5,21 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.content.Intent
+import android.content.ComponentName
 import android.content.pm.PackageManager
+import android.provider.Settings
 import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import androidx.core.app.ActivityCompat
+import androidx.core.app.NotificationCompat
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.media.RingtoneManager
+import android.os.VibrationEffect
 import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -28,10 +36,23 @@ import javax.crypto.spec.GCMParameterSpec
 class MainActivity : FlutterActivity() {
 
     /// Dart side: lib/utils/gallery_saver.dart
-    private val channelName = "dakhila_camera/gallery"
+    private val channelName = "jamiatussunnah_apps/gallery"
     private val albumName = "DakhilaCamera"
     private var galleryReadResult: MethodChannel.Result? = null
     private var folderStageResult: MethodChannel.Result? = null
+
+    /// P৪ অডিও কলের মাইক পারমিশন (Dart: lib/utils/permission_helper.dart)
+    private var micPermResult: MethodChannel.Result? = null
+    private var micPendingRationale = false
+
+    /// P৬ ভিডিও কলের ক্যামেরা পারমিশন
+    private var camPermResult: MethodChannel.Result? = null
+    private var camPendingRationale = false
+
+    /// বার্তার লাইভ অ্যালার্ট (Dart: lib/utils/alert_helper.dart) — নেটিভ
+    /// হেড-আপ নোটিফিকেশন: শব্দ + ভাইব্রেশন, নতুন প্লাগিন ছাড়াই
+    private var notifPermResult: MethodChannel.Result? = null
+    private var notifPendingRationale = false
 
     companion object {
         /// Keystore-এ থাকা AES-256/GCM কীর alias। কী কখনো অ্যাপের বাইরে
@@ -40,6 +61,9 @@ class MainActivity : FlutterActivity() {
         private const val KEYSTORE = "AndroidKeyStore"
         private const val TRANSFORM = "AES/GCM/NoPadding"
         private const val GCM_TAG_BITS = 128
+        private const val TAG = "JamiatussunnahApps"
+        /// বার্তার হেড-আপ নোটিফিকেশনের চ্যানেল (importance HIGH = শব্দসহ)
+        private const val CHAT_CHANNEL = "jamiatussunnah_apps_messages"
     }
 
     /// Keystore থেকে AES কী নেয় (না থাকলে তৈরি করে)।
@@ -269,6 +293,139 @@ class MainActivity : FlutterActivity() {
                         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
                         startActivityForResult(intent, 3001)
                     }
+                    // ---- P৪/P৬: মাইক ও ক্যামেরা পারমিশন (নেটিভ) ----
+                    "hasMicPermission" -> result.success(
+                        ActivityCompat.checkSelfPermission(this, "android.permission.RECORD_AUDIO") ==
+                                PackageManager.PERMISSION_GRANTED
+                    )
+                    "requestMicPermission" -> {
+                        if (ActivityCompat.checkSelfPermission(this, "android.permission.RECORD_AUDIO") ==
+                            PackageManager.PERMISSION_GRANTED
+                        ) {
+                            result.success("granted")
+                        } else {
+                            val showRationale = ActivityCompat.shouldShowRequestPermissionRationale(
+                                this, "android.permission.RECORD_AUDIO"
+                            )
+                            micPermResult = result
+                            ActivityCompat.requestPermissions(
+                                this,
+                                arrayOf("android.permission.RECORD_AUDIO"),
+                                2002
+                            )
+                            micPendingRationale = showRationale
+                        }
+                    }
+                    "hasCameraPermission" -> result.success(
+                        ActivityCompat.checkSelfPermission(this, "android.permission.CAMERA") ==
+                                PackageManager.PERMISSION_GRANTED
+                    )
+                    "requestCameraPermission" -> {
+                        if (ActivityCompat.checkSelfPermission(this, "android.permission.CAMERA") ==
+                            PackageManager.PERMISSION_GRANTED
+                        ) {
+                            result.success("granted")
+                        } else {
+                            val showRationale = ActivityCompat.shouldShowRequestPermissionRationale(
+                                this, "android.permission.CAMERA"
+                            )
+                            camPermResult = result
+                            ActivityCompat.requestPermissions(
+                                this,
+                                arrayOf("android.permission.CAMERA"),
+                                2004
+                            )
+                            camPendingRationale = showRationale
+                        }
+                    }
+                    "openAppSettings" -> {
+                        try {
+                            val intent = Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
+                            intent.data = Uri.parse("package:$packageName")
+                            startActivity(intent)
+                            result.success(true)
+                        } catch (e: Exception) {
+                            result.error("SETTINGS_FAILED", e.message, null)
+                        }
+                    }
+                    // ---- বার্তার লাইভ অ্যালার্ট (নেটিভ, প্লাগিন ছাড়া) ----
+                    "notifPermission" -> result.success(notifAllowed())
+                    "requestNotifPermission" -> {
+                        // Android 13 (API 33)-এর আগে নোটিফিকেশন রানটাইম-পারমিশন চায় না
+                        if (Build.VERSION.SDK_INT < 33 || notifAllowed()) {
+                            result.success("granted")
+                        } else {
+                            val showRationale = ActivityCompat.shouldShowRequestPermissionRationale(
+                                this, "android.permission.POST_NOTIFICATIONS"
+                            )
+                            notifPermResult = result
+                            notifPendingRationale = showRationale
+                            ActivityCompat.requestPermissions(
+                                this,
+                                arrayOf("android.permission.POST_NOTIFICATIONS"),
+                                2003
+                            )
+                        }
+                    }
+                    "notifyMessage" -> {
+                        val id = (call.argument<String>("id") ?: call.argument<Any>("id").toString())
+                        val title = call.argument<String>("title") ?: "নতুন বার্তা"
+                        val body = call.argument<String>("body") ?: ""
+                        result.success(postMessageNotif(id, title, body))
+                    }
+                    "vibrate" -> {
+                        val ms = (call.argument<Any>("ms") as? Number)?.toInt() ?: 250
+                        vibrateFor(ms)
+                        result.success(true)
+                    }
+
+                    // ---- P৫ ব্যাকগ্রাউন্ড কল-গার্ড (নেটিভ, প্লাগিন ছাড়া) ----
+                    "guardStart" -> {
+                        val m = call.argument<String>("mode") ?: "keepalive"
+                        CallGuardService.start(applicationContext, m)
+                        result.success(CallGuardService.running)
+                    }
+                    "guardStop" -> {
+                        CallGuardService.stop(applicationContext)
+                        result.success(false)
+                    }
+                    "guardStatus" -> {
+                        val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
+                        val fsi = if (Build.VERSION.SDK_INT >= 34)
+                            nm.canUseFullScreenIntent() else true
+                        result.success(mapOf(
+                            "running" to CallGuardService.running,
+                            "mode" to CallGuardService.mode,
+                            "notificationsEnabled" to nm.areNotificationsEnabled(),
+                            // Android 14+: ফুল-স্ক্রিন ইন্টেন্ট ব্যবহারকারীর অনুমতি
+                            // ছাড়াই না-ও চলতে পারে → তখন লক-স্ক্রিন UI হবে না,
+                            // শুধু হেড-আপ; Dart সেটি দেখে ব্যাখ্যা দেখাবে
+                            "fullScreenAllowed" to fsi,
+                            "batteryIgnoring" to isBatteryIgnoring(),
+                            "rom" to romName(),
+                        ))
+                    }
+                    "ringNotify" -> {
+                        val title = call.argument<String>("title") ?: "ইনকামিং কল"
+                        val body = call.argument<String>("body") ?: ""
+                        val id = (call.argument<Any>("callId") ?: "call").toString()
+                        result.success(postIncomingCallNotif(id, title, body))
+                    }
+                    "ringCancel" -> {
+                        val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
+                        nm.cancel(CallGuardService.NOTIF_ID + 1)
+                        result.success(true)
+                    }
+                    "requestIgnoreBattery" -> {
+                        // সিস্টেম-ডায়ালগ ("এই অ্যাপকে অপ্টিমাইজেশন থেকে বাদ দিন") —
+                        // Doze সকেট মেরে ফেলার একমাত্র বৈধ প্রতিরোধ
+                        result.success(requestIgnoreBattery())
+                    }
+                    "openAutostartSettings" -> {
+                        // হুয়াওয়ে/মিউআই অটো-স্টার্ট পাতা; না-খুললে অ্যাপ-ইনফো
+                        result.success(openAutostartSettings())
+                    }
+
                     else -> result.notImplemented()
                 }
             }
@@ -280,6 +437,55 @@ class MainActivity : FlutterActivity() {
         grantResults: IntArray
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == 2002) {
+            val granted =
+                grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED
+            micPermResult?.let { pending ->
+                val status = when {
+                    granted -> "granted"
+                    micPendingRationale -> "denied"
+                    else -> "permanentlyDenied"
+                }
+                pending.success(status)
+            }
+            micPermResult = null
+            micPendingRationale = false
+            return
+        }
+        if (requestCode == 2003) {
+            // POST_NOTIFICATIONS (Android 13+) — বার্তার শব্দ/ভাইব্রেশন এখানেই নির্ভর
+            val granted =
+                grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED
+            notifPermResult?.let { pending ->
+                pending.success(
+                    when {
+                        granted -> "granted"
+                        notifPendingRationale -> "denied"
+                        else -> "permanentlyDenied"
+                    }
+                )
+            }
+            notifPermResult = null
+            notifPendingRationale = false
+            return
+        }
+        if (requestCode == 2004) {
+            // P৬ ক্যামেরা পারমিশন (ভিডিও কল)
+            val granted =
+                grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED
+            camPermResult?.let { pending ->
+                pending.success(
+                    when {
+                        granted -> "granted"
+                        camPendingRationale -> "denied"
+                        else -> "permanentlyDenied"
+                    }
+                )
+            }
+            camPermResult = null
+            camPendingRationale = false
+            return
+        }
         if (requestCode == 2001) {
             val granted =
                 grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED
@@ -583,4 +789,232 @@ class MainActivity : FlutterActivity() {
         startActivity(Intent.createChooser(intent, "Share"))
         return true
     }
+
+    // --------------------------------------------------------- বার্তার অ্যালার্ট
+    /**
+     * নতুন বার্তা = হেড-আপ নোটিফিকেশন (সিস্টেম-নোটিফিকেশন সুর + ভাইব্রেশন)।
+     *
+     * কেন নেটিভ, প্লাগিন নয়: `flutter_local_notifications`/`audioplayers` যোগ করলে
+     * Gradle-এর নতুন নির্ভরতা আর Android SDK 37-এর ঝামেলা ফিরে আসে (মাপা অভিজ্ঞতা:
+     * `permission_handler_android`)। যা দরকার তা ফ্রেমওয়ার্ক API-তেই আছে।
+     */
+    private fun notifAllowed(): Boolean {
+        val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
+        return if (Build.VERSION.SDK_INT >= 33) {
+            ActivityCompat.checkSelfPermission(this, "android.permission.POST_NOTIFICATIONS") ==
+                    PackageManager.PERMISSION_GRANTED && nm.areNotificationsEnabled()
+        } else {
+            nm.areNotificationsEnabled()
+        }
+    }
+
+    private fun ensureNotifChannel() {
+        if (Build.VERSION.SDK_INT < 26) return
+        val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
+        if (nm.getNotificationChannel(CHAT_CHANNEL) != null) return
+        val channel = NotificationChannel(
+            CHAT_CHANNEL,
+            "বার্তা",
+            NotificationManager.IMPORTANCE_HIGH   // হেড-আপ + শব্দ (low importance হলে টোস্ট-সাইলেন্ট)
+        ).apply {
+            description = "নতুন বার্তার শব্দ ও ভাইব্রেশন"
+            enableVibration(true)
+            vibrationPattern = longArrayOf(0, 220, 140, 220)
+            setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION), null)
+        }
+        nm.createNotificationChannel(channel)
+    }
+
+    /** একই `id` = একই নোটিফিকেশন — বারবার এলেও স্ট্যাক ভরপূর হয় না, শুধু টেক্সট বদলায়। */
+    private fun postMessageNotif(idStr: String, title: String, body: String): Boolean {
+        return try {
+            ensureNotifChannel()
+            val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
+            if (!nm.areNotificationsEnabled()) return false
+            val open = packageManager.getLaunchIntentForPackage(packageName)
+            val flags = if (open != null) {
+                PendingIntent.getActivity(this, 0, open, PendingIntent.FLAG_UPDATE_CURRENT or
+                        (if (Build.VERSION.SDK_INT >= 23) PendingIntent.FLAG_IMMUTABLE else 0))
+            } else null
+            val n = NotificationCompat.Builder(this, CHAT_CHANNEL)
+                .setSmallIcon(android.R.drawable.ic_dialog_email)
+                .setContentTitle(title.take(80))
+                .setContentText(body.take(200))
+                .setStyle(NotificationCompat.BigTextStyle().bigText(body.take(400)))
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+                .setContentIntent(flags)
+                .setOnlyAlertOnce(true)   // একই conv-এর বার্তা-আপডেটে শব্দ বারবার বাজবে না
+                .setAutoCancel(true)
+                .build()
+            nm.notify(idStr.hashCode(), n)
+            true
+        } catch (e: Exception) {
+            Log.w(TAG, "notifyMessage failed: ${e.message}")
+            false
+        }
+    }
+
+    private fun vibrateFor(ms: Int) {
+        try {
+            val vm = if (Build.VERSION.SDK_INT >= 31) {
+                (getSystemService(VIBRATOR_MANAGER_SERVICE) as? android.os.VibratorManager)?.defaultVibrator
+            } else {
+                @Suppress("DEPRECATION")
+                getSystemService(VIBRATOR_SERVICE) as? android.os.Vibrator
+            } ?: return
+            if (!vm.hasVibrator()) return
+            if (Build.VERSION.SDK_INT >= 26) {
+                vm.vibrate(VibrationEffect.createOneShot(ms.toLong(), VibrationEffect.DEFAULT_AMPLITUDE))
+            } else {
+                @Suppress("DEPRECATION")
+                vm.vibrate(ms.toLong())
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "vibrate failed: ${e.message}")
+        }
+    }
+
+    // ------------------------------------------------- P৫ ব্যাকগ্রাউন্ড কল-গার্ড
+    /**
+     * Doze ব্যাটারি-অপ্টিমাইজেশন থেকে এই অ্যাপ বাদ পড়েছে কি না।
+     *
+     * কেন এত কাণ্ড: স্ক্রিন অফ করার ~১-২ মিনিট পর Doze নেটওয়ার্ক-অ্যাক্সেস
+     * জাম করে রাখে — ws সকেট মরে, `ring` পৌঁছায় না (ম্যাপা: `/health`-এ
+     * `sockets` ২→০)। রিডায়ারেস/ফোরগ্রাউন্ড-সার্ভিস দুটোই সাশ্রয়ী মোডে
+     * দুর্বল; এই এক্সেম্পশন-টাই আসল প্রতিরোধ (ব্যবহারকারীর সম্মতিতে ডায়ালগ)।
+     */
+    private fun isBatteryIgnoring(): Boolean = try {
+        val pm = getSystemService(POWER_SERVICE) as android.os.PowerManager
+        pm.isIgnoringBatteryOptimizations(packageName)
+    } catch (e: Exception) {
+        Log.w(TAG, "battery status failed: ${e.message}")
+        false
+    }
+
+    private fun requestIgnoreBattery(): Boolean = try {
+        // ১) সোজা সিস্টেম-ডায়ালগ: "এই অ্যাপকে ব্যাটারি-অপ্টিমাইজেশন থেকে
+        //    বাদ দেবেন?" — ব্যবহারকারী হ্যাঁ বললে Doze আর সকেট মারে না
+        startActivity(
+            Intent(
+                Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                Uri.parse("package:$packageName")
+            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
+        true
+    } catch (e: Exception) {
+        // ২) অ্যাকশনটি না-থাকলে অপ্টিমাইজেশন-তালিকার পাতা, ৩) সেটিও না-খুললে
+        //    অ্যাপ-ইনফো — কোনোটিই না-চললে স্ট্যাটাস ফলস, ক্র্যাশ নয়
+        try {
+            startActivity(
+                Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+            true
+        } catch (e2: Exception) {
+            try {
+                startActivity(
+                    Intent(
+                        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        Uri.fromParts("package", packageName, null)
+                    ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+                true
+            } catch (e3: Exception) {
+                Log.w(TAG, "battery request failed: ${e3.message}")
+                false
+            }
+        }
+    }
+
+    /** হুয়াওয়ে/রেডমিতে অটো-স্টার্ট পাতা (ROM সেটি বন্ধ রাখলে রিং-ই আসে না);
+     *  পাতা না-খুললে অন্তত অ্যাপ-ইনফো দেখিয়ে দেওয়া যায়। */
+    private fun openAutostartSettings(): Boolean {
+        val candidates = listOf(
+            // Huawei EMUI
+            ComponentName("com.huawei.systemmanager",
+                "com.huawei.systemmanager.startupmgr.ui.StartupNormalAppListActivity"),
+            ComponentName("com.huawei.systemmanager",
+                "com.huawei.systemmanager.appcontrol.activity.StartupAppControlActivity"),
+            // Xiaomi MIUI
+            ComponentName("com.miui.securitycenter",
+                "com.miui.permcenter.autostart.AutoStartManagementActivity"),
+            // Oppo / Vivo / Samsung-এর সাধারণ পোর্টাল
+            ComponentName("com.coloros.safecenter",
+                "com.coloros.safecenter.startupapp.StartupAppListActivity"),
+            ComponentName("com.vivo.permissionmanager",
+                "com.vivo.permissionmanager.activity.BgStartUpManagerActivity"),
+        )
+        for (c in candidates) {
+            try {
+                val i = Intent().setComponent(c).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                if (packageManager.resolveActivity(i, 0) != null) {
+                    startActivity(i)
+                    return true
+                }
+            } catch (e: Exception) { /* পরেরটি চেষ্টা */ }
+        }
+        return try {
+            startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.fromParts("package", packageName, null))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            true
+        } catch (e: Exception) {
+            Log.w(TAG, "autostart settings failed: ${e.message}")
+            false
+        }
+    }
+
+    private fun romName(): String {
+        val m = Build.MANUFACTURER.lowercase()
+        return when {
+            m.contains("huawei") || m.contains("honor") -> "huawei"
+            m.contains("xiaomi") || m.contains("redmi") || m.contains("poco") -> "miui"
+            m.contains("oppo") || m.contains("realme") || m.contains("oneplus") -> "coloros"
+            m.contains("vivo") -> "vivo"
+            m.contains("samsung") -> "samsung"
+            else -> "other"
+        }
+    }
+
+    /**
+     * লক-স্ক্রিনে রিং UI: **full-screen intent** নোটিফিকেশন (`category=CALL`)।
+     *
+     * Android 14+ এ FSI কেবল "phone/alarms" অ্যাপেই ডিফল্ট-গ্রান্টেড — তাই
+     * `guardStatus.fullScreenAllowed` দেখে না-মিললে Dart সেটিংসে ব্যাখ্যা
+     * দেখায় (না-চালু থাকলে হেড-আপ + শব্দ তবু আসে, শুধু লক-স্ক্রিন UI হয় না)।
+     */
+    private fun postIncomingCallNotif(idStr: String, title: String, body: String): Boolean =
+        try {
+            CallGuardService.start(applicationContext, "call")
+            val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
+            if (!nm.areNotificationsEnabled()) return false
+            val open = packageManager.getLaunchIntentForPackage(packageName) ?: return false
+            open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+            val pi = PendingIntent.getActivity(
+                this, 1, open,
+                PendingIntent.FLAG_UPDATE_CURRENT or
+                        (if (Build.VERSION.SDK_INT >= 23) PendingIntent.FLAG_IMMUTABLE else 0)
+            )
+            // রিংটোন + ভাইব্রেশন চ্যানেলেই (CH_CALL) বাঁধা — এখানে আলাদা
+            // .sound দিলে পুরনো অ্যান্ড্রয়েডে দ্বৈত-শব্দ হত
+            val n = NotificationCompat.Builder(this, CallGuardService.channelOf("call"))
+                .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+                .setContentTitle(title.take(80))
+                .setContentText(body.take(120))
+                .setPriority(NotificationCompat.PRIORITY_MAX)
+                .setCategory(NotificationCompat.CATEGORY_CALL)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .setOngoing(true)
+                .setContentIntent(pi)
+                .setFullScreenIntent(pi, true)
+                .setAutoCancel(true)
+                .setTimeoutAfter(30_000L)   // ৩০ সে.-এ আপনি-মুছে যায় (রিং-টাইমআউট ৪৫ সে.)
+                .build()
+            nm.notify(CallGuardService.NOTIF_ID + 1, n)
+            true
+        } catch (e: Exception) {
+            Log.w(TAG, "incoming-call notif failed: ${e.message}")
+            false
+        }
 }

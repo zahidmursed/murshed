@@ -1,0 +1,227 @@
+<?php
+/**
+ * tool/call-check.php — P৪ কল-স্টেট ব্যাকএন্ডের গেট (চেক T-৫ + কল-নিয়ম)।
+ *
+ * চালালে: ৩টি টেস্ট-ইউজার (`call_*test@invalid.local`) + কয়েকটি সেশন তৈরি হয়,
+ * শেষে সব মুছে যায় (`call_events` FK CASCADE — F12)।
+ *
+ * মাপা হয়: 401 / 403 NOT_MEMBER / গ্রুপ-কল 400 / ringing→active→ended ক্রম /
+ * ডুপ-ইভেন্ট dedupe / অবৈধ রূপান্তর 400 / চূড়ান্ত-পরে 409 / BUSY 409 /
+ * রিং-টাইমআউট এক্সপায়ার (SQL-সময় পিছিয়ে) / সর্বোচ্চ-মেয়াদ এক্সপায়ার /
+ * duration_s সার্ভার-ঘড়িতে / call_events-অডিট সংখ্যা / ক্লিনআপ।
+ *
+ *   php tool/call-check.php
+ *
+ * ⚠️ K15 "সব সারণি ০" দাবি **করে না** — এই পিসিতে দুই ফোনের আসল
+ * কথোপকথন/কল-রেকর্ড আছে। দাবি: এই রানের টেস্ট-সারিগুলো CASCADE-তে মুছে গেছে,
+ * আসল ডেটা অক্ষত।
+ */
+declare(strict_types=1);
+$m = new mysqli('127.0.0.1', 'root', '', 'dakhila_camera');
+$m->set_charset('utf8mb4');
+$BASE = 'http://127.0.0.1/Jamiatussunnah_apps/api';
+
+function api(string $file, array $json, string $token = ''): array {
+    $ch = curl_init($GLOBALS['BASE'] . '/' . $file);
+    curl_setopt_array($ch, [
+        CURLOPT_RETURNTRANSFER => true, CURLOPT_POST => true, CURLOPT_TIMEOUT => 20,
+        CURLOPT_HTTPHEADER => ['Content-Type: application/json',
+                               'Authorization: Bearer ' . $token],
+        CURLOPT_POSTFIELDS => json_encode($json, JSON_UNESCAPED_UNICODE),
+    ]);
+    $b = curl_exec($ch); $c = curl_getinfo($ch, CURLINFO_HTTP_CODE); curl_close($ch);
+    return ['code' => $c, 'json' => json_decode((string)$b, true)];
+}
+function uuid(): string {
+    $h = bin2hex(random_bytes(20));
+    return sprintf('%s-%s-%s-%s-%s', substr($h, 0, 8), substr($h, 8, 4),
+        substr($h, 12, 4), substr($h, 16, 4), substr($h, 20, 12));
+}
+
+$fails = 0;
+$gate = function (string $id, string $what, bool $ok, string $got) use (&$fails): void {
+    echo str_pad($id, 6) . ($ok ? 'PASS ' : 'FAIL ') . str_pad($what, 42) . '| ' . $got . "\n";
+    if (!$ok) $fails++;
+};
+
+/** সাময়িক ইউজার + ১ দিনের টোকেন (chat-test-users.php-এরই প্যাটার্ন)। */
+function makeUser(mysqli $m, string $email, string $name): array {
+    $id = uuid();
+    $st = $m->prepare('INSERT INTO users (id, email, full_name, role, password_hash, created_at)
+                       VALUES (?, ?, ?, ?, ?, NOW())');
+    $hash = password_hash(bin2hex(random_bytes(16)), PASSWORD_DEFAULT);
+    $role = 'teacher';
+    $st->bind_param('sssss', $id, $email, $name, $role, $hash);
+    $st->execute();
+    $token = 'TESTCALL' . substr(bin2hex(random_bytes(16)), 0, 24);
+    $tk = $m->prepare('INSERT INTO auth_tokens (token, user_id, device_id, created_at, expires_at)
+                       VALUES (?, ?, ?, NOW(), DATE_ADD(NOW(), INTERVAL 1 DAY))');
+    $dev = 'call-probe';
+    $tk->bind_param('sss', $token, $id, $dev);
+    $tk->execute();
+    return ['id' => $id, 'token' => $token];
+}
+
+$beforeReal = (int)$m->query('SELECT COUNT(*) c FROM call_sessions')->fetch_assoc()['c'];
+
+// ---- সেটআপ: A/B/C + ১-to-১ (A-B) ও গ্রুপ (A+B+C) কথোপকথন ----
+$A = makeUser($m, 'call_a_test@invalid.local', 'TEST-কল-আ');
+$B = makeUser($m, 'call_b_test@invalid.local', 'TEST-কল-বি');
+$C = makeUser($m, 'call_c_test@invalid.local', 'TEST-কল-সি');
+
+$open = api('conversations_open.php', ['peer_user_id' => $B['id']], $A['token']);
+$conv = (string)($open['json']['conversation']['id'] ?? '');
+$grp  = api('group_create.php', ['title' => 'কল-গেট গ্রুপ', 'member_ids' => [$B['id'], $C['id']]], $A['token']);
+$gConv = (string)($grp['json']['conversation']['id'] ?? '');
+$gate('K0', 'সেটআপ: ৩ ইউজার + direct ও গ্রুপ conv', $conv !== '' && $gConv !== '',
+    'conv=' . substr($conv, 0, 8) . ' group=' . substr($gConv, 0, 8));
+
+// ---- K1: call_create → ringing ----
+$r = api('call_create.php', ['conversation_id' => $conv, 'callee_user_id' => $B['id']], $A['token']);
+$callId = (string)($r['json']['call_id'] ?? '');
+$gate('K1', 'call_create → ringing + call_id', $r['code'] === 200 && ($r['json']['state'] ?? '') === 'ringing' && $callId !== '',
+    'HTTP ' . $r['code'] . ' state=' . ($r['json']['state'] ?? '-') . ' call=' . substr($callId, 0, 8));
+
+// ---- K2: টোকেন ছাড়া → 401 ----
+$noTok = api('call_create.php', ['conversation_id' => $conv, 'callee_user_id' => $B['id']]);
+$gate('K2', 'টোকেন ছাড়া → 401 (খালি 200 নয়)', $noTok['code'] === 401, 'HTTP ' . $noTok['code']);
+
+// ---- K3: কথোপকথনের বাইরের ইউজার → 403 ----
+$out = api('call_create.php', ['conversation_id' => $conv, 'callee_user_id' => $B['id']], $C['token']);
+$gate('K3', 'নন-সদস্য → 403', $out['code'] === 403, 'HTTP ' . $out['code'] . ' error=' . ($out['json']['error'] ?? '-'));
+
+// ---- K4: গ্রুপ conv এখন **অস্বীকৃত নয়** (P৯ চালু) ----
+// আগে এখানে 400 `GROUP_CALL_LATER` ফিরত। এখন গ্রুপ পথ সক্রিয় — এই গেটের
+// মুখ্য প্রমাণ `tool/group-call-check.php` (G1–G17); এখানে শুধু রিগ্রেশন দেখা হয়
+// যে পুরোনো "পরের ধাপে" অস্বীকৃতি আর আসে না (এই মুহূর্তে A-র খোলা কল থাকায়
+// দ্বিতীয়-ব্যস্ততার 409 আসে — সেটিও গ্রুপ-পথেরই প্রমাণ)।
+$g = api('call_create.php', ['conversation_id' => $gConv, 'callee_user_id' => $B['id']], $A['token']);
+$gate('K4', 'গ্রুপ conv → `GROUP_CALL_LATER` আর না (P৯ সক্রিয়)',
+    ($g['json']['error'] ?? '') !== 'GROUP_CALL_LATER' && in_array($g['code'], [200, 403, 409], true),
+    'HTTP ' . $g['code'] . ' error=' . ($g['json']['error'] ?? '-'));
+
+// ---- K5: ডাকিনীর আরেকটি খোলা কল → 409 ALREADY_CALLING ----
+$again = api('call_create.php', ['conversation_id' => $conv, 'callee_user_id' => $B['id']], $A['token']);
+$gate('K5', 'দ্বিতীয় কল (নিজের খোলা আছে) → 409', $again['code'] === 409 && ($again['json']['error'] ?? '') === 'ALREADY_CALLING',
+    'HTTP ' . $again['code'] . ' error=' . ($again['json']['error'] ?? '-'));
+
+// ---- K6: পক্ষ না-হওয়া ইউজার state পাঠাতে পারে না → 403 ----
+$bad = api('call_state.php', ['call_id' => $callId, 'state' => 'active'], $C['token']);
+$gate('K6', 'তৃতীয় পক্ষ call_state → 403 NOT_MEMBER', $bad['code'] === 403, 'HTTP ' . $bad['code'] . ' error=' . ($bad['json']['error'] ?? '-'));
+
+// ---- K7: ক্যালি ধরলো → active, connected_at বসে ----
+$act = api('call_state.php', ['call_id' => $callId, 'state' => 'active'], $B['token']);
+$row = $m->query("SELECT state, connected_at FROM call_sessions WHERE id='" . $m->real_escape_string($callId) . "'")->fetch_assoc();
+$gate('K7', 'ringing → active (সার্ভারে connected_at)', $act['code'] === 200 && ($row['state'] ?? '') === 'active' && !empty($row['connected_at']),
+    'HTTP ' . $act['code'] . ' state=' . ($row['state'] ?? '-') . ' connected=' . ($row['connected_at'] ?? '-'));
+
+// ---- K8: ডুপ active → deduped, অডিটে বাড়েনি ----
+$evBefore = (int)$m->query("SELECT COUNT(*) c FROM call_events WHERE call_id='" . $m->real_escape_string($callId) . "'")->fetch_assoc()['c'];
+$dup = api('call_state.php', ['call_id' => $callId, 'state' => 'active'], $B['token']);
+$evAfter = (int)$m->query("SELECT COUNT(*) c FROM call_events WHERE call_id='" . $m->real_escape_string($callId) . "'")->fetch_assoc()['c'];
+$gate('K8', 'ডুপ active → 200 deduped, অডিট অক্ষত', $dup['code'] === 200 && (($dup['json']['deduped'] ?? false) === true) && $evAfter === $evBefore,
+    'HTTP ' . $dup['code'] . ' deduped=' . var_export($dup['json']['deduped'] ?? null, true) . ' events=' . $evBefore . '->' . $evAfter);
+
+// ---- K9: মানচিত্রে-না-থাকা রূপান্তর → 400 BAD_TRANSITION ----
+$ill = api('call_state.php', ['call_id' => $callId, 'state' => 'declined'], $A['token']);
+$gate('K9', 'active → declined অবৈধ → 400', $ill['code'] === 400 && ($ill['json']['error'] ?? '') === 'BAD_TRANSITION',
+    'HTTP ' . $ill['code'] . ' error=' . ($ill['json']['error'] ?? '-'));
+
+// ---- K10: B এই মুহূর্তে BUSY → A যে আরেকজনে ডাকলে 409 CALLEE_BUSY ----
+$C2 = makeUser($m, 'call_d_test@invalid.local', 'TEST-কল-ডি');
+$conv2 = api('conversations_open.php', ['peer_user_id' => $B['id']], $C2['token']);
+$c2id = (string)($conv2['json']['conversation']['id'] ?? '');
+$busy = api('call_create.php', ['conversation_id' => $c2id, 'callee_user_id' => $B['id']], $C2['token']);
+$gate('K10', 'ব্যস্ত ক্যালি → 409 CALLEE_BUSY', $busy['code'] === 409 && ($busy['json']['error'] ?? '') === 'CALLEE_BUSY',
+    'HTTP ' . $busy['code'] . ' error=' . ($busy['json']['error'] ?? '-'));
+
+// ---- K11: ended → duration_s সার্ভার-ঘড়িতে, end_reason বসে ----
+$end = api('call_state.php', ['call_id' => $callId, 'state' => 'ended', 'end_reason' => 'hangup'], $A['token']);
+$row = $m->query("SELECT state, end_reason, duration_s FROM call_sessions WHERE id='" . $m->real_escape_string($callId) . "'")->fetch_assoc();
+$gate('K11', 'active → ended (hangup), duration_s সার্ভার-ঘড়িতে', $end['code'] === 200 && ($row['state'] ?? '') === 'ended'
+    && ($row['end_reason'] ?? '') === 'hangup' && (int)$row['duration_s'] >= 0,
+    'state=' . ($row['state'] ?? '-') . ' reason=' . ($row['end_reason'] ?? '-') . ' duration=' . ($row['duration_s'] ?? '-'));
+
+// ---- K12: চূড়ান্ত অবস্থার পরে আর নড়ে না → 409 ENDED ----
+$late = api('call_state.php', ['call_id' => $callId, 'state' => 'active'], $B['token']);
+$gate('K12', 'চূড়ান্ত-পরে call_state → 409 ENDED', $late['code'] === 409 && ($late['json']['error'] ?? '') === 'ENDED',
+    'HTTP ' . $late['code'] . ' error=' . ($late['json']['error'] ?? '-'));
+
+// ---- K13: পুরোনো ringing স্বয়ংক্রিয় missed (ring_timeout) ----
+$r = api('call_create.php', ['conversation_id' => $conv, 'callee_user_id' => $B['id']], $A['token']);
+$second = (string)($r['json']['call_id'] ?? '');
+$m->query("UPDATE call_sessions SET started_at = DATE_SUB(NOW(), INTERVAL 60 SECOND)
+           WHERE id = '" . $m->real_escape_string($second) . "'");
+api('call_state.php', ['call_id' => $second, 'state' => 'ended'], $A['token']); // expire চালাতে
+$row = $m->query("SELECT state, end_reason FROM call_sessions WHERE id='"
+    . $m->real_escape_string($second) . "'")->fetch_assoc();
+$gate('K13', 'পুরোনো ringing স্বয়ংক্রিয় missed (ring_timeout)',
+    ($row['state'] ?? '') === 'missed' && ($row['end_reason'] ?? '') === 'ring_timeout',
+    'state=' . ($row['state'] ?? '-') . ' reason=' . ($row['end_reason'] ?? '-'));
+
+// ---- K14: খোলা active ১ ঘণ্টা পেরোলে failed (max_duration) ----
+$r = api('call_create.php', ['conversation_id' => $conv, 'callee_user_id' => $B['id']], $A['token']);
+$third = (string)($r['json']['call_id'] ?? '');
+api('call_state.php', ['call_id' => $third, 'state' => 'active'], $B['token']);
+$m->query("UPDATE call_sessions SET connected_at = DATE_SUB(NOW(), INTERVAL 3700 SECOND)
+           WHERE id = '" . $m->real_escape_string($third) . "'");
+api('call_state.php', ['call_id' => $third, 'state' => 'ended'], $A['token']);
+$row = $m->query("SELECT state, end_reason, duration_s FROM call_sessions WHERE id='"
+    . $m->real_escape_string($third) . "'")->fetch_assoc();
+$gate('K14', 'দীর্ঘ active স্বয়ংক্রিয় failed (max_duration)',
+    ($row['state'] ?? '') === 'failed' && ($row['end_reason'] ?? '') === 'max_duration',
+    'state=' . ($row['state'] ?? '-') . ' reason=' . ($row['end_reason'] ?? '-') . ' duration=' . ($row['duration_s'] ?? '-'));
+
+// ---- K15: প্রতিটি ট্রানজিশনের অডিট-ছাপ ----
+$ev = (int)$m->query("SELECT COUNT(*) c FROM call_events WHERE call_id='"
+    . $m->real_escape_string($callId) . "'")->fetch_assoc()['c'];
+$gate('K15', 'call_events-এ প্রতি ট্রানজিশনের ছাপ (>=৩)', $ev >= 3, "rows=$ev");
+
+// ---- K17: কল কোয়ালিটি মেট্রিক্স (avg_rtt_ms, max_jitter_ms, packet_loss) সেভ হয় ----
+$qCall = api('call_create.php', ['conversation_id' => $conv, 'callee_user_id' => $B['id']], $A['token']);
+$qid = (string)($qCall['json']['call_id'] ?? '');
+api('call_state.php', ['call_id' => $qid, 'state' => 'active'], $B['token']);
+$endQ = api('call_state.php', [
+    'call_id' => $qid,
+    'state' => 'ended',
+    'end_reason' => 'hangup',
+    'avg_rtt_ms' => 45,
+    'max_jitter_ms' => 12,
+    'packet_loss' => 3
+], $A['token']);
+$qRow = $m->query("SELECT avg_rtt_ms, max_jitter_ms, packet_loss FROM call_sessions WHERE id='" . $m->real_escape_string($qid) . "'")->fetch_assoc();
+$gate('K17', 'কল কোয়ালিটি মেট্রিক্স কল_সেশনস-এ সেভ হয়',
+    (int)($qRow['avg_rtt_ms'] ?? 0) === 45 && (int)($qRow['max_jitter_ms'] ?? 0) === 12 && (int)($qRow['packet_loss'] ?? 0) === 3,
+    'rtt=' . ($qRow['avg_rtt_ms'] ?? '-') . ' jitter=' . ($qRow['max_jitter_ms'] ?? '-') . ' loss=' . ($qRow['packet_loss'] ?? '-'));
+
+
+// ---- ক্লিনআপ (F12 CASCADE + F11 এতিম-পার্জ) ----
+// এই পিসিতে আসল ফিল্ড-ডেটা আছে, তাই "সব ০" দাবি নয় — **এই রানের** সারি গেল কি না তাই দেখা
+$testIdRows = $m->query("SELECT id FROM call_sessions WHERE caller_user_id IN
+    (SELECT id FROM users WHERE email LIKE 'call\\_%test@invalid.local')
+    OR callee_user_id IN (SELECT id FROM users WHERE email LIKE 'call\\_%test@invalid.local')")->fetch_all(MYSQLI_ASSOC);
+$testIds = array_column($testIdRows, 'id');
+$m->query("DELETE FROM users WHERE email LIKE 'call\\_%test@invalid.local'");
+$m->query("DELETE FROM login_attempts WHERE email LIKE 'call\\_%test@invalid.local'");
+$m->query('DELETE c FROM conversations c LEFT JOIN conversation_members x
+             ON x.conversation_id = c.id WHERE x.conversation_id IS NULL');
+$gone = 0;
+foreach ($testIds as $tid) {
+    $n = (int)$m->query("SELECT
+        (SELECT COUNT(*) FROM call_sessions WHERE id='" . $m->real_escape_string($tid) . "') +
+        (SELECT COUNT(*) FROM call_events WHERE call_id='" . $m->real_escape_string($tid) . "') AS n")
+        ->fetch_assoc()['n'];
+    if ($n === 0) { $gone++; }
+}
+$left = count($testIds) - $gone;
+$orphans = (int)$m->query('SELECT COUNT(*) c FROM conversations c WHERE NOT EXISTS
+    (SELECT 1 FROM conversation_members x WHERE x.conversation_id = c.id)')->fetch_assoc()['c'];
+$afterReal = (int)$m->query('SELECT COUNT(*) c FROM call_sessions')->fetch_assoc()['c'];
+$convLeft  = (int)$m->query('SELECT COUNT(*) c FROM conversations')->fetch_assoc()['c'];
+$gate('K16', 'F12/F11: টেস্ট-সারি CASCADE-তে গেছে, এতিম ০, আসল ডেটা অক্ষত',
+    $left === 0 && $orphans === 0 && $afterReal === $beforeReal,
+    'test_rows_left=' . $left . '/' . count($testIds) . ' orphans=' . $orphans
+    . ' call_sessions=' . $beforeReal . '→' . $afterReal . ' conversations=' . $convLeft);
+
+echo ($fails === 0 ? "ALL_GATES_PASS\n" : "GATE_FAILURES=$fails\n");
+exit($fails === 0 ? 0 : 1);

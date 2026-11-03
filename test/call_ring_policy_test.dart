@@ -1,0 +1,129 @@
+import 'dart:ui' show AppLifecycleState;
+
+import 'package:jamiatussunnah_apps/models/call_models.dart';
+import 'package:jamiatussunnah_apps/services/call_ring_policy.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+/// P৫ ব্যাকগ্রাউন্ড রিং-নীতি: **কোনো Android/নেটওয়ার্ক ছাড়াই** সিদ্ধান্তের টেবিল।
+///
+/// এখানেই ফিল্ড-জুকে ভুল হয় ("স্ক্রিন অফে রিং আসে না"), তাই প্রতিটি
+/// (লাইফসাইকেল × ফেজ) জোড়ার সিদ্ধান্ত দৃঢ়ভাবে পিন করা — পরে কেউ UI
+/// বদলালে ভাঙা সিদ্ধান্ত টেস্টে ধরা পড়বে।
+void main() {
+  const back = [
+    AppLifecycleState.paused,
+    AppLifecycleState.hidden,
+    AppLifecycleState.inactive,
+  ];
+
+  group('ইনকামিং রিং', () {
+    test('অ্যাপ সামনে → CallScreen (নোটিফিকেশন দ্বৈত শব্দ করত)', () {
+      expect(
+        CallRingPolicy.actionFor(
+            lifecycle: AppLifecycleState.resumed,
+            phase: CallPhase.incomingRinging),
+        RingAction.showInApp,
+      );
+    });
+
+    for (final b in back) {
+      test('$b → full-screen-intent নোটিফিকেশন', () {
+        expect(
+          CallRingPolicy.actionFor(lifecycle: b, phase: CallPhase.incomingRinging),
+          RingAction.showNotification,
+        );
+      });
+    }
+  });
+
+  group('আউটগোয়িং রিং ও চলমান কল', () {
+    test('ডায়াল আউট সামনে — নোটিফিকেশন নয় (স্ক্রিন তো দেখাচ্ছেই)', () {
+      expect(
+        CallRingPolicy.actionFor(
+            lifecycle: AppLifecycleState.resumed,
+            phase: CallPhase.outgoingRinging),
+        RingAction.none,
+      );
+    });
+
+    test('ডায়াল আউট ব্যাকগ্রাউন্ডে — "কল করছি" জানাতে হবে', () {
+      expect(
+        CallRingPolicy.actionFor(
+            lifecycle: AppLifecycleState.paused,
+            phase: CallPhase.outgoingRinging),
+        RingAction.showNotification,
+      );
+    });
+
+    test('চলমান কল ব্যাকগ্রাউন্ডে — নোটিফিকেশন (লক-স্ক্রিনে ফিরবার রুট)', () {
+      expect(
+        CallRingPolicy.actionFor(lifecycle: AppLifecycleState.paused, phase: CallPhase.active),
+        RingAction.showNotification,
+      );
+      expect(
+        CallRingPolicy.actionFor(lifecycle: AppLifecycleState.resumed, phase: CallPhase.active),
+        RingAction.none,
+      );
+    });
+  });
+
+  group('ক্লিয়ার ও কিপ-অ্যালাইভ', () {
+    test('idle/ended → নোটিফিকেশন মোছা; রিং/চলমান → রাখা', () {
+      expect(CallRingPolicy.shouldClearNotification(CallPhase.idle), isTrue);
+      expect(CallRingPolicy.shouldClearNotification(CallPhase.ended), isTrue);
+      expect(CallRingPolicy.shouldClearNotification(CallPhase.incomingRinging), isFalse);
+      expect(CallRingPolicy.shouldClearNotification(CallPhase.active), isFalse);
+    });
+
+    test('idle/ended-এর অ্যাকশন সবসময় none (যেকোনো লাইফসাইকেলে)', () {
+      for (final s in AppLifecycleState.values) {
+        expect(CallRingPolicy.actionFor(lifecycle: s, phase: CallPhase.idle),
+            RingAction.none);
+        expect(CallRingPolicy.actionFor(lifecycle: s, phase: CallPhase.ended),
+            RingAction.none);
+      }
+    });
+
+    test('কল চললে টগল-নিরপেক্ষে service চালাতে হবে (মাঝপথে থামালে কল ভাঙে)', () {
+      for (final p in [CallPhase.incomingRinging, CallPhase.outgoingRinging, CallPhase.active]) {
+        expect(
+          CallRingPolicy.shouldRunKeepAlive(
+              enabled: false, loggedIn: false, phase: p),
+          isTrue,
+          reason: '$p অবস্থায় service থামা ঠিক নয়',
+        );
+      }
+    });
+
+    test('টগল-অন + লগইন → service; টগল-অফ বা লগ-আউট → থামে', () {
+      expect(
+        CallRingPolicy.shouldRunKeepAlive(
+            enabled: true, loggedIn: true, phase: CallPhase.idle),
+        isTrue,
+      );
+      expect(
+        CallRingPolicy.shouldRunKeepAlive(
+            enabled: false, loggedIn: true, phase: CallPhase.idle),
+        isFalse,
+      );
+      expect(
+        CallRingPolicy.shouldRunKeepAlive(
+            enabled: true, loggedIn: false, phase: CallPhase.idle),
+        isFalse,
+        reason: 'লগ-আউটে ব্যাকগ্রাউন্ড-কিপার চলবে না (টোকেন-মুক্ত প্রসেস)',
+      );
+    });
+
+    test('isInCall — শুধু রিং/ডায়াল/চলমান তিনটোই', () {
+      expect(CallRingPolicy.isInCall(CallPhase.idle), isFalse);
+      expect(CallRingPolicy.isInCall(CallPhase.ended), isFalse);
+      expect(CallRingPolicy.isInCall(CallPhase.active), isTrue);
+    });
+
+    test('isForeground — শুধু resumed; inactive-ও ব্যাকগ্রাউন্ড (কল-ডায়ালগ ঢাকে)', () {
+      expect(CallRingPolicy.isForeground(AppLifecycleState.resumed), isTrue);
+      expect(CallRingPolicy.isForeground(AppLifecycleState.inactive), isFalse);
+      expect(CallRingPolicy.isForeground(AppLifecycleState.paused), isFalse);
+    });
+  });
+}

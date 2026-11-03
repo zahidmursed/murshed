@@ -1,0 +1,92 @@
+import 'dart:ui' show AppLifecycleState;
+
+import '../models/call_models.dart';
+
+/// **ব্যাকগ্রাউন্ড রিং-নীতি** (P৫ / রোডম্যাপ ধাপ ৫) — খাঁটি ফাংশন, Android ছাড়াই
+/// টেস্ট করা যায় (`test/call_ring_policy_test.dart`)।
+///
+/// সমস্যা (মাপা ফিল্ড-ডেটা): স্ক্রিন অফ/অ্যাপ ব্যাকগ্রাউন্ডে থাকলে Doze ws
+/// সকেট ঠান্ডা করে → `ring` হয়তো পৌঁছায়ই না, অথবা পৌঁছালেও স্ক্রিন জ্বলে না।
+/// সমাধান তিন স্তরে, আর প্রতিটি স্তরেই **কী দেখানো উচিত** তার সিদ্ধান্ত আলাদা —
+/// এই ফাইলটা কেবল সেই সিদ্ধান্তটুকু রাখে:
+///
+///  * অ্যাপ সামনে (resumed) → `CallScreen`-ই যথেষ্ট; নোটিফিকেশন দ্বৈত শব্দ করত
+///  * অ্যাপ পেছনে/স্ক্রিন অফ → **full-screen-intent** নোটিফিকেশন (লক-স্ক্রিনে রিং UI)
+///  * কল শেষ → নোটিফিকেশন মোছা + foreground service থামা
+///
+/// ⚠️ নীতির সীমা (ব্যবহারকারীকে বারবার বলেছি): অ্যাপ **সম্পূর্ণ মেরে ফেলা**
+/// (recents-এ swipe) হলে কিছুই পৌঁছাবে না — এই LAN-সংস্করণে FCM/push নেই, তাই
+/// কোনো নোটিফিকেশন-টেলগ্রাফ নেই। Foreground service শুধু "ব্যাকগ্রাউন্ডে
+/// চলছে"-অবস্থায় সকেট Doze-এ মরা আটকায়।
+enum RingAction {
+  /// কিছুই দেখানো হবে না।
+  none,
+
+  /// `CallScreen`-এ রিং UI দেখাও (অ্যাপ সামনে)।
+  showInApp,
+
+  /// নেটিভ full-screen-intent নোটিফিকেশন (অ্যাপ পেছনে/স্ক্রিন অফ)।
+  showNotification,
+}
+
+class CallRingPolicy {
+  const CallRingPolicy._();
+
+  /// অ্যাপ "দৃশ্যমান" কি না — `inactive` (পার্শিয়াল: কল-ডায়ালগ/নোটিফিকেশন-শেড)
+  /// ও `paused`/`hidden` (স্ক্রিন অফ) তিনটোতেই `CallScreen` দেখা যায় না,
+  /// তাই সেগুলো ব্যাকগ্রাউন্ড ধরা হয়।
+  static bool isForeground(AppLifecycleState s) =>
+      s == AppLifecycleState.resumed;
+
+  /// [lifecycle] — অ্যাপের অবস্থা; [phase] — কল-স্টেট-মেশিনের পর্যায়।
+  static RingAction actionFor({
+    required AppLifecycleState lifecycle,
+    required CallPhase phase,
+  }) {
+    final front = isForeground(lifecycle);
+    switch (phase) {
+      case CallPhase.incomingRinging:
+        return front ? RingAction.showInApp : RingAction.showNotification;
+
+      // ক্যালির নিজের আউটগোয়িং রিং-ও ব্যাকগ্রাউন্ডে হলে জানা দরকার: ফোন লক
+      // করে রাখা অবস্থায় কল করলে "কল করছি" না-দেখলে মনে হয় অ্যাপ হ্যাং করেছে
+      case CallPhase.outgoingRinging:
+        return front ? RingAction.none : RingAction.showNotification;
+
+      // কল চলছে — শব্দ শোনা যাচ্ছে, কিন্তু লক-স্ক্রিন থেকে ফিরে আসার জন্য
+      // (মিউট/কাট বোতাম হাতের কাছে) নোটিফিকেশনটা থাকলে কাজে লাগে
+      case CallPhase.active:
+        return front ? RingAction.none : RingAction.showNotification;
+
+      case CallPhase.idle:
+      case CallPhase.ended:
+        return RingAction.none;
+    }
+  }
+
+  /// রিং/কল-নোটিফিকেশন মোছা যাবে কি না — কল আর চলছে না-থাকলেই হ্যাঁ।
+  static bool shouldClearNotification(CallPhase phase) =>
+      phase == CallPhase.idle || phase == CallPhase.ended;
+
+  /// Foreground service (প্রসেস-কিপার) চলবে কি না।
+  ///
+  /// [enabled] = ব্যবহারকারীর সেটিংস-টগল, [loggedIn] = সেশন আছে,
+  /// [inCall] = কোনো কল রিং/চলছে।
+  ///
+  /// কেন টগল: সবসময় চালু থাকলে নোটিফিকেশন-শেডে স্থায়ী "চলছে" ব্যাজ থাকে —
+  /// অফিসে সেটি সবাই চান না। টগল-অন থাকলেও শুধু লগ-ইন অবস্থায় চালাই
+  /// (লগ-আউটে বন্ধ), আর কল চললে টগল-নিরপেক্ষে চালাই (মাঝপথে থেমে গেলে
+  /// কল ভাঙবে)।
+  static bool shouldRunKeepAlive({
+    required bool enabled,
+    required bool loggedIn,
+    required CallPhase phase,
+  }) =>
+      isInCall(phase) || (enabled && loggedIn);
+
+  /// রিং/ডায়াল/চলমান — "কল আছে" বলে গণ্য।
+  static bool isInCall(CallPhase phase) =>
+      phase == CallPhase.incomingRinging ||
+      phase == CallPhase.outgoingRinging ||
+      phase == CallPhase.active;
+}
