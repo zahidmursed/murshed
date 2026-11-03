@@ -29,11 +29,19 @@ split মোডে সঙ্গে সঙ্গে ভ্যারিয়ে�
 
 ## পদ্ধতি ২ — রুটের `.bat` বিল্ডার (ডাবল-ক্লিক)
 
-প্রজেক্টের মূল ফোল্ডারে থাকা `build_release_apk.bat` ফাইলটিতে ডাবল-ক্লিক করুন। অথবা PowerShell/CMD থেকে চালান:
+প্রজেক্টের মূল ফোল্ডারে থাকা `build_release_apk.bat` ফাইলটিতে **ডাবল-ক্লিক** করুন (অথবা Windows CMD/PowerShell-র নিজস্ব কনসোল থেকে):
 
 ```bat
 build_release_apk.bat
 ```
+
+⚠️ **Git Bash/MSYS থেকে `cmd //c build_release_apk.bat` চালাবেন না** (প্রমাণিত ২০২৬-১১-০৩): স্ক্রিপ্টের `chcp 65001`-এর পর সেখানকার cmd ব্যাচ-ফাইলটি ভুল বাইট-অফসেট থেকে পড়া শুরু করে → `'ho.'`, `'/Y'`, `'destination.'` এরর আসে এবং **শেষের কপি-ধাপ (`:copy_apk`) মোটেই চলে না** — বিল্ড সফল হয়, কিন্তু `updates/`-এর ABI-ভ্যারিয়েন্ট পুরোনো থাকে (গেট **B15** সেটিই ধরে)। এজেন্ট/স্ক্রিপ্ট দিয়ে চালাতে হলে এই পথ ব্যবহার করুন:
+
+```ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File tool/build-apk.ps1
+```
+
+এটি কপি + হ্যাশ-ক্যাশ মোছার সঙ্গে সঙ্গে **`updates/.apk_provenance.json`**ও লেখে (`trial_days`, `build_number`), আর প্রতিবার প্রমোশনের পর যাচাই: `php tool/apk-abi-check.php` (**B1–B16**, `APK_ABI_GATES_PASS`)।
 
 প্রথমবার release APK বিতরণের আগে `create_release_keystore.bat` একবার চালান। এটি আপনার password দিয়ে signing key তৈরি করবে। `android\app\upload-keystore.jks` এবং `android\key.properties` নিরাপদে backup রাখুন; এগুলো হারালে পরের APK পুরোনোটির update হিসেবে ইনস্টল হবে না।
 

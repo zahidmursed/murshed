@@ -225,7 +225,14 @@ $gate('B15', 'latest + প্রতিটি ABI-ভ্যারিয়েন�
         . ' → সমাধান: `build_release_apk.bat` (সব নামে একসঙ্গে বসায়), অথবা '
         . 'ট্রায়াল ফোনে চাইলে trial ফাইলগুলো ABI-নামেও কপি করুন'));
 
-// `latest.apk` কি কোনো ট্রায়াল আর্টিফ্যাক্টের **হুবহু কপি**? (hash-প্রমাণ, হিউরিস্টিক নয়)
+// **B16 — `latest.apk` কি আসলেই সাধারণ (মেয়াদ-বিহীন) বিল্ড?**
+// দুই স্তরে দেখা হয়: (১) `updates/.apk_provenance.json` — বিল্ড-স্ক্রিপ্টের লেপা
+// প্রমাণপত্র (trial_days + build_number); লেপা থাকলে তা *আসল ফাইলের* build_number-এর
+// সঙ্গেও মিলিয়ে দেখা হয়, তাই ফাইল বদলেও প্রমাণপত্র পুরোনো থাকলে ধরা পড়ে।
+// (২) প্রমাণপত্র না-থাকলে `build/`-এর ট্রায়াল আর্টিফ্যাক্টের sha256-তুলনা (নিঃশেষ
+// বিল্ডের পর সেটি ফাঁকা হতে পারে — তখন ফলাফল "প্রমাণ ছাড়া" বলে ছাপা হয়)।
+$provFile = $UPDIR . '/.apk_provenance.json';
+$prov = is_file($provFile) ? (json_decode((string)file_get_contents($provFile), true) ?: null) : null;
 $trial = (array)glob(dirname(__DIR__) . '/build/app/outputs/flutter-apk/trial-*/*arm64-v8a.apk');
 $defSha = is_file($UPDIR . '/' . APK_STEM . '.apk')
     ? hash_file('sha256', $UPDIR . '/' . APK_STEM . '.apk') : '';
@@ -236,11 +243,24 @@ foreach ($trial as $t) {
         break;
     }
 }
-$gate('B16', '`latest.apk`-এ মেয়াদ-সহ ট্রায়াল বিল্ড বসে নেই',
-    $hitTrial === '',
-    'trial_artifacts=' . count($trial)
-    . ' মিল=' . ($hitTrial === '' ? 'না (ঠিক)' : $hitTrial)
-    . ($hitTrial === '' ? '' : ' → যে ক্লায়েন্ট ABI হেডার পাঠায় না সে **মেয়াদ-সহ** APK "আপডেট" নামে পাবে'));
+if (is_array($prov) && isset($prov['trial_days'])) {
+    $pTrial = (int)$prov['trial_days'];
+    $pBuild = isset($prov['build_number']) ? (int)$prov['build_number'] : -1;
+    $fresh  = ($pBuild === $defBuild);
+    $gate('B16', '`latest.apk` = মেয়াদ-বিহীন বিল্ড (প্রমাণপত্রানুযায়ী)',
+        $pTrial === 0 && $fresh,
+        'provenance: trial_days=' . $pTrial . ' build=' . $pBuild
+        . ' script=' . ($prov['script'] ?? '-') . ' built_at=' . ($prov['built_at'] ?? '-')
+        . ' | লাইভ build=' . $defBuild . ($fresh ? ' (মিলেছে)' : ' **মিলেনি — প্রমাণপত্র পুরোনো**')
+        . ($pTrial === 0 && $fresh ? '' : ' → যে ক্লায়েন্ট ABI হেডার পাঠায় না সে ভুল/মেয়াদ-সহ APK পাবে'));
+} else {
+    $gate('B16', '`latest.apk`-এ মেয়াদ-সহ ট্রায়াল বিল্ড বসে নেই (sha-তুলনা)',
+        $hitTrial === '',
+        'provenance-লেপা নেই (tool/build-apk.ps1 দিয়ে বসালে এটি নিজে থেকেই তৈরি হয়)'
+        . ' | trial_artifacts=' . count($trial)
+        . ' মিল=' . ($hitTrial === '' ? ($trial === [] ? 'ধরা নেই (build/ ফাঁকা — প্রমাণ দুর্বল)' : 'না') : $hitTrial)
+        . ($hitTrial === '' ? '' : ' → হেডার-বিহীন ক্লায়েন্ট **মেয়াদ-সহ** APK "আপডেট" নামে পাবে'));
+}
 
 echo PHP_EOL
    . 'লাইভ updates/: ' . implode(', ', array_map('basename', glob($UPDIR . '/*.apk') ?: []))

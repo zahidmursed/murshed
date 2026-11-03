@@ -170,6 +170,22 @@ if ($NoDeploy) {
     # পুরনো হ্যাশ-ক্যাশ মুছে দিই — নইলে version.php পুরনো sha256 দেখাবে
     $hashFile = Join-Path $dir '.apk_hash.json'
     if (Test-Path $hashFile) { Remove-Item $hashFile -Force }
+
+    # OTA provenance stamp - gate B16 (tool/apk-abi-check.php) reads this, so a
+    # trial (time-bombed) build can never masquerade as the plain "latest.apk".
+    # ASCII-only JSON: keys/values above are ASCII; Get-Date/ConvertTo-Json safe.
+    $prov = [ordered]@{
+      built_at              = (Get-Date).ToString('s')
+      script                = 'tool/build-apk.ps1'
+      trial_days            = $(if ($Trial) { [int]$TrialDays } else { 0 })
+      build_number          = [int]$newBuild
+      version               = $versionName
+      universal             = [bool]$Universal
+      abi_files_promoted    = @($abiFiles | ForEach-Object { $_[0] })
+    }
+    ($prov | ConvertTo-Json -Compress) |
+      Set-Content -LiteralPath (Join-Path $dir '.apk_provenance.json') -Encoding ascii
+    Say '  + provenance: .apk_provenance.json (trial_days=উপরে, গেট B16 পড়ে)'
     Say "✔ কপি: $rel\jamiatussunnah-apps-latest.apk"
   }
   Say ''
