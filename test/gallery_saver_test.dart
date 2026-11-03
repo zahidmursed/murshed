@@ -1,4 +1,4 @@
-import 'package:dakhila_camera/utils/gallery_saver.dart';
+import 'package:jamiatussunnah_apps/utils/gallery_saver.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -7,7 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  const channel = MethodChannel('dakhila_camera/gallery');
+  const channel = MethodChannel('jamiatussunnah_apps/gallery');
 
   Future<void> mock(Future<Object?>? Function(MethodCall) handler) async {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger

@@ -6,7 +6,7 @@
   php_flag engine off
 </IfModule>
 
-<FilesMatch "\.(php|php[0-9]?|phtml|phar|pl|py|cgi|asp|aspx|jsp|sh|htaccess)$">
+<FilesMatch "\.(php|php[0-9]?|phtml|phar|pl|py|cgi|asp|aspx|jsp|sh|htaccess|key)$">
   <IfModule mod_authz_core.c>
     Require all denied
   </IfModule>

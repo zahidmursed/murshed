@@ -6,7 +6,7 @@ import 'package:flutter/services.dart';
 /// Android 10+ এ নিজের সেভ করা ফাইলে কোনো permission লাগে না;
 /// Android 9-এ WRITE_EXTERNAL_STORAGE (best-effort)।
 class GallerySaver {
-  static const MethodChannel _channel = MethodChannel('dakhila_camera/gallery');
+  static const MethodChannel _channel = MethodChannel('jamiatussunnah_apps/gallery');
   static const String album = 'DakhilaCamera';
 
   /// ছবিটি গ্যালারিতে সেভ/আপডেট করে (একই নামের আগের এন্ট্রি replace হয়)।
