@@ -12,6 +12,7 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/_guard.php';
 require_once __DIR__ . '/_layout.php';
+require_once __DIR__ . '/../api/_file_lib.php';   // F১১: ইউজার-ডিলিটে চ্যাট-ফাইল+ডিস্ক পার্জ
 $me = require_admin_panel();
 $myId = (string)$me['id'];
 $plainOn = pw_plain_enabled();
@@ -64,6 +65,44 @@ function revoke_user_tokens(string $id): void
     $st->execute();
 }
 
+/**
+ * F3: একটি **নির্দিষ্ট ফোনের** সেশন বাতিল।
+ *
+ * শনাক্তকরণ দুইভাবে: `device_id` (আপ-এর নিজস্ব পরিচয়) — না-থাকলে টোকেনের
+ * প্রথম ৬ অক্ষর (পূর্ণ টোকেন কখনো পেজে ছাপা হয় না, তাই ফাঁস হয় না)।
+ */
+function revoke_one_token(string $uid, string $deviceId, string $prefix): bool
+{
+    if ($deviceId !== '') {
+        $st = db()->prepare('DELETE FROM auth_tokens WHERE user_id = ? AND device_id = ?');
+        $st->bind_param('ss', $uid, $deviceId);
+        $st->execute();
+        return $st->affected_rows > 0;
+    }
+    if (strlen($prefix) >= 6) {
+        $like = $prefix . '%';
+        $st = db()->prepare('DELETE FROM auth_tokens WHERE user_id = ? AND token LIKE ?');
+        $st->bind_param('ss', $uid, $like);
+        $st->execute();
+        return $st->affected_rows > 0;
+    }
+    return false;
+}
+
+/** ইউজারের মেয়াদ-আওয়া সক্রিয় অ্যাপ-সেশন (ফোন-মডেলসহ, F3-র তালিকা)। */
+function user_sessions(string $uid): array
+{
+    $st = db()->prepare(
+        'SELECT token, device_id, device_model, device_manufacturer,
+                android_version, app_version, last_seen_at, expires_at
+           FROM auth_tokens
+          WHERE user_id = ? AND expires_at > NOW()
+          ORDER BY last_seen_at DESC');
+    $st->bind_param('s', $uid);
+    $st->execute();
+    return $st->get_result()->fetch_all(MYSQLI_ASSOC);
+}
+
 
 
 
@@ -103,13 +142,26 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
         $new = (string)($_POST['password'] ?? '');
         if (strlen($new) < 6) {
             flash('নতুন পাসওয়ার্ড কমপক্ষে ৬ অক্ষরের হতে হবে।', 'err');
-        } elseif ($new === (string)($target['password_plain'] ?? '')) {
-            flash('পাসওয়ার্ডটি একই আছে।', 'err');
+        } elseif (pw_check($target, $new)) {
+            // F2-এর পর প্লেইন কপি না-ও থাকতে পারে — তাই "একই পাসওয়ার্ড" হ্যাশ
+            // দিয়েই ধরা হয় (পাশাপাশি দরকার হলে হ্যাশ argon2id-ও আপগ্রেড হয়)
+            flash('পাসওয়ার্ডটি একই আছে — বদলানোর দরকার নেই।', 'err');
         } else {
             pw_save($uid, $new);
             revoke_user_tokens($uid);
             flash('✓ পাসওয়ার্ড বদলানো হয়েছে: ' . (string)$target['email'] . ' — তার অ্যাপ-সেশন বাতিল, নতুন পাসওয়ার্ড দিয়ে লগইন করতে হবে।');
         }
+    } elseif ($action === 'revoke_token' && $target) {
+        // F3: হারানো/বদলানো ফোনের সেশন আলাদা করে বাতিল (পুরো অ্যাকাউন্ট নয়)
+        $dev = substr(trim((string)($_POST['device_id'] ?? '')), 0, 190);
+        $pfx = substr(trim((string)($_POST['token_prefix'] ?? '')), 0, 12);
+        $done = revoke_one_token($uid, $dev, $pfx);
+        flash($done
+            ? '✓ ওই ফোনের সেশন বাতিল — সেই ফোন পরের ব্যবহারে আবার লগইন করবে। বাকি ফোন চলতে থাকবে।'
+            : 'এমন কোনো সেশন পাওয়া যায়নি (ইতিমধ্যে বাতিল হয়ে থাকতে পারে)।', $done ? '' : 'err');
+    } elseif ($action === 'revoke_all' && $target) {
+        revoke_user_tokens($uid);
+        flash('✓ ' . (string)$target['email'] . ' —র সব অ্যাপ-সেশন বাতিল (পাসওয়ার্ড অক্ষত)।');
     } elseif ($action === 'role' && $target) {
         $newRole = (string)($_POST['role'] ?? '') === 'admin' ? 'admin' : 'teacher';
         if ($uid === $myId) {
@@ -130,10 +182,17 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
             flash('সর্বশেষ admin মুছে ফেলা যাবে না।', 'err');
         } else {
             $docs = user_upload_count($uid);
+            // F১১: ইউজার মোছার পর `attachments` সারি FK CASCADE-তে চলে যায়,
+            // কিন্তু **ডিস্ক-ফাইল থেকে যায়** (কারো অ্যাকাউন্ট-নেই ফাইল = লিক)।
+            // তা আগেই সারি+ফাইল দুটোই মোছা হয়।
+            $att = file_purge_user_files($uid);
             $del = db()->prepare('DELETE FROM users WHERE id = ?');
             $del->bind_param('s', $uid);
             $del->execute();
             $note = $docs > 0 ? " — তার আপলোড করা $docs টি ডক ফাইল ডাটাবেসে থাকবে, কিন্তু কে আপলোড করেছে তা আর দেখা যাবে না" : '';
+            if ($att['rows'] > 0) {
+                $note .= " — চ্যাট-ফাইল {$att['rows']} টি (ডিস্কসহ) মোছা হয়েছে";
+            }
             flash('✓ মুছে ফেলা হয়েছে: ' . (string)$target['email'] . $note, 'err');
         }
     }
@@ -143,7 +202,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
 
 $rows = db()->query(
     "SELECT u.id, u.email, u.full_name, u.role, u.password_plain, u.created_at,
-            (SELECT COUNT(*) FROM auth_tokens t WHERE t.user_id = u.id) AS active_tokens,
+            (SELECT COUNT(*) FROM auth_tokens t WHERE t.user_id = u.id AND t.expires_at > NOW()) AS active_tokens,
             (SELECT COUNT(*) FROM documents d WHERE d.captured_by = u.id) AS uploads
        FROM users u ORDER BY FIELD(u.role, 'admin', 'teacher'), u.full_name"
 )->fetch_all(MYSQLI_ASSOC);
@@ -176,7 +235,7 @@ layout_header('ইউজার ব্যবস্থাপনা', $me);
 <table>
   <thead><tr>
     <th>নাম</th><th>ইমেইল</th><th>ভূমিকা</th><th>পাসওয়ার্ড</th>
-    <th>অ্যাপ-টোকেন</th><th>আপলোড</th><th>তৈরি</th><th>অ্যাকশন</th>
+    <th>ফোন / সেশন (F৩)</th><th>আপলোড</th><th>তৈরি</th><th>অ্যাকশন</th>
   </tr></thead>
   <tbody>
   <?php foreach ($rows as $r): $isMe = (string)$r['id'] === $myId; ?>
@@ -200,10 +259,61 @@ layout_header('ইউজার ব্যবস্থাপনা', $me);
         <?php if ($pl !== ''): ?>
           <code style="background:#fff4e0;padding:2px 6px;border-radius:5px"><?= h($pl) ?></code>
         <?php else: ?>
-          <span class="muted" title="এই ইউজার এখনো সাধারণ কপি ছাড়া লগইন করেনি">লুকানো*</span>
+          <span class="muted" title="F২: পাসওয়ার্ড শুধু argon2id হ্যাশে থাকে — মানুষ-পাঠ্য কপি সংরক্ষিত হয় না">লুকানো (হ্যাশ)</span>
         <?php endif; ?>
       </td>
-      <td><?= (int)$r['active_tokens'] > 0 ? '<span class="badge b-ok">সক্রিয়</span>' : '<span class="badge b-mut">নেই</span>' ?></td>
+      <td>
+        <?php $sessions = user_sessions((string)$r['id']); ?>
+        <?php if (!$sessions): ?>
+          <span class="badge b-mut">নেই</span>
+        <?php else: ?>
+          <details>
+            <summary><span class="badge b-ok"><?= count($sessions) ?>টি সক্রিয়</span></summary>
+            <table style="margin-top:6px">
+              <tbody>
+              <?php foreach ($sessions as $i => $s):
+                  $dev = (string)($s['device_id'] ?? '');
+                  $pfx = substr((string)$s['token'], 0, 6);
+                  $label = trim(($s['device_manufacturer'] ?? '') . ' ' . ($s['device_model'] ?? ''));
+                  if ($label === '') { $label = 'অজ্ঞাত ফোন'; }
+              ?>
+                <tr>
+                  <td style="font-size:12px">
+                    <b><?= h($label) ?></b><br>
+                    <span class="muted">
+                      Android <?= h((string)($s['android_version'] ?? '?')) ?> ·
+                      অ্যাপ <?= h((string)($s['app_version'] ?? '?')) ?> ·
+                      শেষ দেখা <?= dt((string)($s['last_seen_at'] ?? '')) ?> ·
+                      মেয়াদ <?= dt((string)($s['expires_at'] ?? '')) ?>
+                      <?= $dev === '' ? '· টোকেন ' . h($pfx) . '…' : '' ?>
+                    </span>
+                  </td>
+                  <td style="text-align:right;white-space:nowrap">
+                    <form method="post">
+                      <?= csrf_field() ?>
+                      <input type="hidden" name="action" value="revoke_token">
+                      <input type="hidden" name="uid" value="<?= h((string)$r['id']) ?>">
+                      <input type="hidden" name="device_id" value="<?= h($dev) ?>">
+                      <input type="hidden" name="token_prefix" value="<?= h($dev === '' ? $pfx : '') ?>">
+                      <button class="tiny ghost" type="submit"
+                              onclick="return confirm('এই ফোনের সেশন বাতিল করবেন? ওই ফোনে আবার লগইন করতে হবে।')">
+                        এই ফোন বাতিল
+                      </button>
+                    </form>
+                  </td>
+                </tr>
+              <?php endforeach; ?>
+              </tbody>
+            </table>
+            <form method="post" style="margin-top:4px">
+              <?= csrf_field() ?>
+              <input type="hidden" name="action" value="revoke_all">
+              <input type="hidden" name="uid" value="<?= h((string)$r['id']) ?>">
+              <button class="tiny ghost" type="submit"
+                      onclick="return confirm('এই ইউজারের সব ফোনের সেশন বাতিল করবেন?')">সব বাতিল</button>
+            </form>
+        <?php endif; ?>
+      </td>
       <td><?= (int)$r['uploads'] ?></td>
       <td class="muted" style="font-size:12px"><?= dt((string)$r['created_at']) ?></td>
       <td style="white-space:nowrap">

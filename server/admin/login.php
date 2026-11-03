@@ -36,8 +36,9 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
             if (($user['role'] ?? '') !== 'admin') {
                 $error = 'এই প্যানেল কেবল admin ব্যবহারকারীর জন্য।';
             } else {
-                // প্রয়োজনে পাসওয়ার্ড-হ্যাশ আপগ্রেড (PHP-র নতুন ডিফল্ট এলে) — সাধারণ কপিও থাকে
-                if (password_needs_rehash((string)$user['password_hash'], PASSWORD_DEFAULT)) {
+                // প্রয়োজনে হ্যাশ বর্তমান নীতিতে (F2: argon2id) আপগ্রেড —
+                // pw_check() এটি নিজেই করে; এখানে কেবল পুরনো লেগাসি-শাখা
+                if (pw_needs_upgrade((string)$user['password_hash'])) {
                     pw_save((string)$user['id'], $pass);
                 }
                 throttle_clear($bucket);
@@ -59,12 +60,12 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>লগইন · Dakhila Camera Admin</title>
+<title>লগইন · Jamiatussunnah Apps Admin</title>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <div class="login-wrap">
-  <div class="brand" style="color:#00695c;margin-bottom:6px">📸 Dakhila Camera <span style="background:#e0efec;color:#00695c">Admin</span></div>
+  <div class="brand" style="color:#00695c;margin-bottom:6px">📸 Jamiatussunnah Apps <span style="background:#e0efec;color:#00695c">Admin</span></div>
   <p class="muted" style="margin-top:0">সার্ভারের ছাত্র-তালিকা, ডকুমেন্ট ও অগ্রগতি দেখতে অ্যাডমিন হিসেবে লগইন করুন।</p>
 
   <?php if ($error !== ''): ?>

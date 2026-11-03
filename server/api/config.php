@@ -1,6 +1,6 @@
 <?php
 /**
- * Dakhila Camera API — সাধারণ কনফিগ (XAMPP)
+ * Jamiatussunnah Apps API — সাধারণ কনফিগ (XAMPP)
  * এই ফাইলেই DB-পাসওয়ার্ড; প্রোডাকশনে ওয়েবরুটের বাইরে রাখা ভালো।
  */
 
@@ -24,6 +24,13 @@ const UPLOAD_DIR = __DIR__ . '/../uploads';
 
 /** টোকেন কত দিন বৈধ (দিন) */
 const TOKEN_DAYS = 60;
+
+/**
+ * অতিরিক্ত ws-Origin হোস্ট (LAN-এর বাইরে সাজানোর সময়)।
+ * LAN-স্কোপে খালি-ই ঠিক: `ws_origin_ok()` localhost/`.local`/প্রাইভেট IP
+ * নিজেই চেনে (V3 #৫৯)। উদাহরণ: ['school.example.edu']
+ */
+const WS_EXTRA_ORIGINS = [];
 
 /** JSON রেসপন্স + বন্ধ */
 function json_out(array $data, int $code = 200): void {
@@ -143,18 +150,83 @@ function new_token(): string {
 /* ==========================================================================
  * পাসওয়ার্ড সংরক্ষণ-নীতি  (⚠️ নিরাপত্তা-সংশ্লিষ্ট — ভালো করে পড়ে বদলান)
  * --------------------------------------------------------------------------
+ * PASSWORD_ALGO — নতুন/আপগ্রেড হ্যাশে কোন অ্যালোরিদম:
+ *   'argon2id' (ডিফল্ট, F2) → PHP-তে libsodium সমর্থন থাকলে ব্যবহার হয়; না-থাকলে
+ *             স্বয়ংক্রিয়ভাবে bcrypt-এ নামে (লগইন ভাঙে না)। মাপা: এই পিসির
+ *             PHP ৭.৪.৩৩-এ argon2id চলে, ৬৪ MiB/৪ টাইম = ~৯৪ মি.সে./লগইন।
+ *   'bcrypt'  → পুরনো আচরণ (PASSWORD_DEFAULT)।
  * PASSWORD_STORAGE:
- *   'plain' → bcrypt হ্যাশের **সাথে** `users.password_plain` কলামে মানুষ-পাঠ্য
- *             কপিও রাখা হয়। উদ্দেশ্য: অফিস/অ্যাডমিন শিক্ষককে পাসওয়ার্ড দেখে
- *             বলতে পারে। ⚠️ ঝুঁকি: DB-ডাম্প / phpMyAdmin / ব্যাকআপ ফাঁস হলে
- *             পাসওয়ার্ড সরাসরি পড়া যায় — এবং লোকটি অন্য জায়গায় একই পাসওয়ার্ড
- *             ব্যবহার করলে (যেমন ব্যক্তিগত জিমেইল) সেই অ্যাকাউন্টও ঝুঁকিতে পড়ে।
- *             তাই: `api/config.php` ওয়েবরুটের বাইরে রাখুন, DB-ইউজারের পাসওয়ার্ড
- *             দিন, ডাম্প ফাইল ওয়েবরুটে রাখবেন না, এবং HTTPS ব্যবহার করুন।
- *   'hash'  → শুধু bcrypt (ডিফল্ট নিরাপদ আচরণ)। ফিরে যেতে চাইলে এখানে 'hash'
- *             দিন — পুরনো পাসওয়ার্ড হ্যাশ থেকেই কাজ করতে থাকবে।
+ *   'hash'  (ডিফল্ট, F2-এর পর) → **শুধু হ্যাশ**। লগইন যাচাই সবসময় হ্যাশ দিয়েই
+ *             হয় (`password_verify`) — অর্থাৎ DB ফাঁস হলেও পাসওয়ার্ড পড়া যায় না।
+ *   'plain' → ঐতিহাসিক মোড: হ্যাশের *সাথে* `users.password_plain`-এ মানুষ-পাঠ্য
+ *             কপিও রাখত, যাতে অ্যাডমিন শিক্ষককে পাসওয়ার্ড বলে দিতে পারেন।
+ *             ⚠️ এটি নিরাপত্তা-ফাঁদ: ডাম্প/phpMyAdmin/ব্যাকআপ ফাঁস = সব পাসওয়ার্ড
+ *             সরাসরি পাঠযোগ্য, শিক্ষক অন্য জায়গায় একই পাসওয়ার্ড ব্যবহার করলে
+ *             সেগুলোও পড়ে। মোড বন্ধ করলেও **আগ থেকে জমা প্লেইন কপি `NULL` না করা
+ *             পর্যন্ত ডেটাবেসে থেকে যায়** — সেটি এই টুল দিয়ে করুন:
+ *             `php tool/password-migrate-argon2.php --scrub`
+ * মাইগ্রেশন (পাসওয়ার্ড না জেনেই, কারণ প্লেইন কপি ছিল):
+ *   php tool/password-migrate-argon2.php            → অডিট (কিছু লেখে না)
+ *   php tool/password-migrate-argon2.php --apply    → সবার হ্যাশ argon2id-এ উঠে
+ *   php tool/password-migrate-argon2.php --scrub    → প্লেইন কপি NULL (আগে ব্যাকআপ)
  * ========================================================================== */
-const PASSWORD_STORAGE = 'plain';
+const PASSWORD_ALGO = 'argon2id';
+const PASSWORD_STORAGE = 'hash';
+
+/**
+ * argon2id সমর্থিত কিনা দেখে আসল PHP কনস্ট্যান্ট ফেরায় (ব্যাকআপ: bcrypt)।
+ *
+ * নী: PHP ৭.x-এ PASSWORD_ARGON2ID একটি **স্ট্রিং** ('argon2id') আর
+ * PASSWORD_DEFAULT একটি int — তাই ফাংশনটির রিটার্ন টাইপ দেওয়া যায় না।
+ */
+function pw_algo()
+{
+    if (PASSWORD_ALGO === 'argon2id' && defined('PASSWORD_ARGON2ID')) {
+        return PASSWORD_ARGON2ID;
+    }
+    if (PASSWORD_ALGO === 'argon2i' && defined('PASSWORD_ARGON2I')) {
+        return PASSWORD_ARGON2I;
+    }
+    return PASSWORD_DEFAULT;
+}
+
+/**
+ * argon2-এর খরচের সীমা — OWASP-এর পরামর্শের কাছাকাছি (৬৪ MiB)।
+ * প্রতি লগইনে ~৯০ মি.সে. (মাপা) — লগইন তো দুই-চার মাসে একবার, তাই চলবে;
+ * সস্তায় নামাতে চাইলে memory_cost কমান, কিন্তু ৮ MiB-এর নিচে যাবেন না।
+ */
+function pw_algo_options(): array
+{
+    $algo = pw_algo();
+    if (defined('PASSWORD_ARGON2ID') && $algo === PASSWORD_ARGON2ID) {
+        return ['memory_cost' => 65536, 'time_cost' => 4, 'threads' => 2];
+    }
+    if (defined('PASSWORD_ARGON2I') && $algo === PASSWORD_ARGON2I) {
+        return ['memory_cost' => 65536, 'time_cost' => 4, 'threads' => 2];
+    }
+    return [];
+}
+
+/** হ্যাশ থেকে পঠনযোগ্য অ্যালোরিদম-লেবেল (অ্যাডমিন প্যানেল/টুল রিপোর্টে)। */
+function pw_algo_of(string $hash): string
+{
+    if (strpos($hash, '$argon2id$') === 0) return 'argon2id';
+    if (strpos($hash, '$argon2i$') === 0)  return 'argon2i';
+    if (strpos($hash, '$2y$') === 0 || strpos($hash, '$2b$') === 0) return 'bcrypt';
+    return $hash === '' ? 'খালি' : 'অজ্ঞাত';
+}
+
+/** বর্তমান নীতিতে হ্যাশটি আপগ্রেড-যোগ্য কি না। */
+function pw_needs_upgrade(string $hash): bool
+{
+    if ($hash === '') {
+        return true;
+    }
+    $opts = pw_algo_options();
+    return $opts === []
+        ? password_needs_rehash($hash, pw_algo())
+        : password_needs_rehash($hash, pw_algo(), $opts);
+}
 
 /** আসল পাসওয়ার্ড দেখা/রাখার সুবিধা চালু আছে কি না (প্যানেলে সতর্কবার্তার জন্য)। */
 function pw_plain_enabled(): bool
@@ -194,9 +266,12 @@ function pw_ensure_plain_column(): bool
 /** নতুন/বদলানো পাসওয়ার্ড সংরক্ষণের মান — ['hash' => ..., 'plain' => ...|null] */
 function pw_store(string $plain): array
 {
+    $algo = pw_algo();
+    $opts = pw_algo_options();
+    $hash = $opts === [] ? password_hash($plain, $algo) : password_hash($plain, $algo, $opts);
     $keepPlain = pw_plain_enabled() && pw_ensure_plain_column();
     return [
-        'hash'  => password_hash($plain, PASSWORD_DEFAULT),
+        'hash'  => $hash,
         'plain' => $keepPlain ? $plain : null,
     ];
 }
@@ -219,32 +294,39 @@ function pw_save(string $uid, string $plain): void
 }
 
 /**
- * লগইন-যাচাই। plaintext কপি থাকলে সেটিই (hash_equals — timing-safe), নইলে
- * bcrypt হ্যাশ। হ্যাশে মিলে গেলে এবং plaintext কপি খালি থাকলে **এখুনি কপিটা
- * লিখে রাখা হয়** (পুরনো ইনস্টলের স্বয়ংক্রিয় মাইগ্রেশন)।
+ * লগইন যাচাই — **সবসময় হ্যাশ দিয়ে** (`password_verify`)। F2-এর আগে প্লেইন কপি
+ * থাকলে সেটিই তুলনা হতো, অর্থাৎ হ্যাশ কখনো যাচাইই হতো না — সেটি বন্ধ।
+ *
+ * মিলে গেলে হ্যাশ আজকের নীতিতে (argon2id) আপগ্রেড হয়, ইউজার কিছু না-করেই;
+ * ফলে মাইগ্রেশন ধাপে-ধাপে স্বয়ংক্রিয়। হ্যাশ কলাম একেবারে খালি (আগেকার
+ * ইনস্টল) — শুধু সেখানেই প্লেইন কপি দিয়ে মিলিয়ে সঙ্গে সঙ্গে হ্যাশ বসানো হয়।
  */
 function pw_check(array $row, string $plain): bool
 {
     if ($plain === '') {
         return false;
     }
-    $stored = (string)($row['password_plain'] ?? '');
-    if ($stored !== '') {
-        return hash_equals($stored, $plain);
-    }
     $hash = (string)($row['password_hash'] ?? '');
-    if ($hash === '' || !password_verify($plain, $hash)) {
-        return false;
-    }
-    if (pw_plain_enabled() && pw_ensure_plain_column() && !empty($row['id'])) {
-        try {
-            $st = db()->prepare('UPDATE users SET password_plain = ? WHERE id = ?');
-            $uid = (string)$row['id'];
-            $st->bind_param('ss', $plain, $uid);
-            $st->execute();
-        } catch (Throwable $e) {
-            // মাইগ্রেশন ব্যর্থ হলেও লগইন আটকাবে না
+    if ($hash !== '' && password_verify($plain, $hash)) {
+        $uid = (string)($row['id'] ?? '');
+        if ($uid !== '' && pw_needs_upgrade($hash)) {
+            try {
+                pw_save($uid, $plain);
+            } catch (Throwable $e) {
+                // আপগ্রেড ব্যর্থ হলেও লগইন আটকাবে না
+            }
         }
+        return true;
     }
-    return true;
+    $stored = (string)($row['password_plain'] ?? '');
+    $uid2 = (string)($row['id'] ?? '');
+    if ($hash === '' && $stored !== '' && $uid2 !== '' && hash_equals($stored, $plain)) {
+        try {
+            pw_save($uid2, $plain);   // উত্তরাধিকার: এখনই হ্যাশ তৈরি
+        } catch (Throwable $e) {
+            // হ্যাশ বানাতে না-পারলেও এবারের লগইন চলবে
+        }
+        return true;
+    }
+    return false;
 }

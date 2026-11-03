@@ -14,7 +14,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $Conf    = 'D:\xampp\apache\conf\httpd.conf'
 $SrcDir  = 'D:\dakhila_camera\server'
-$WebDir  = 'D:\xampp\htdocs\dakhila_camera'
+$WebDir  = 'D:\xampp\htdocs\Jamiatussunnah_apps'
 $RuleName = 'XAMPP Apache HTTP 80'
 
 Write-Host "`n=== ১. httpd.conf ব্যাকআপ ও Listen বদল ===" -ForegroundColor Cyan
@@ -66,7 +66,7 @@ $IPs = Get-NetIPAddress -AddressFamily IPv4 |
     Select-Object -ExpandProperty IPAddress
 
 foreach ($Target in (@('127.0.0.1') + $IPs)) {
-    $Url = "http://$Target/dakhila_camera/api/ping.php"
+    $Url = "http://$Target/Jamiatussunnah_apps/api/ping.php"
     try {
         $R = Invoke-WebRequest $Url -UseBasicParsing -TimeoutSec 8
         Write-Host "OK   $Url`n     $($R.Content)" -ForegroundColor Green
@@ -80,7 +80,7 @@ Write-Host @"
 --- শেষ ---
 ফোনের অ্যাপে Settings > সিঙ্ক-এ এই ঠিকানা লিখুন (http:// ছাড়াও চলে):
 
-$(if ($IPs) { "    $($IPs[0])/dakhila_camera" } else { '    <পিসির IP>/dakhila_camera' })
+$(if ($IPs) { "    $($IPs[0])/Jamiatussunnah_apps" } else { '    <পিসির IP>/Jamiatussunnah_apps' })
 
 ঠিকানাটি রাউটার থেকে DHCP-তে আসে, তাই পাল্টে যেতে পারে। বদলালে
 ipconfig চালিয়ে নতুন IPv4 দেখে নিন।

@@ -15,12 +15,12 @@ require_once __DIR__ . '/_guard.php';
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>পাসওয়ার্ড ভুলে গেছেন? · Dakhila Camera Admin</title>
+<title>পাসওয়ার্ড ভুলে গেছেন? · Jamiatussunnah Apps Admin</title>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <div class="login-wrap" style="max-width:520px">
-  <div class="brand" style="color:#00695c;margin-bottom:6px">📸 Dakhila Camera
+  <div class="brand" style="color:#00695c;margin-bottom:6px">📸 Jamiatussunnah Apps
     <span style="background:#e0efec;color:#00695c">Admin</span></div>
   <h1 style="font-size:19px">পাসওয়ার্ড ভুলে গেছেন?</h1>
   <p class="muted">এই সার্ভারে ইমেইল পাঠানোর ব্যবস্থা (SMTP) নেই, তাই স্বয়ংক্রিয়
@@ -31,7 +31,7 @@ require_once __DIR__ . '/_guard.php';
     <b>ইউজার</b> পেজ থেকে আপনার পাসওয়ার্ড নতুন করে সেট করে দিতে পারেন।</p>
 
   <h2 style="font-size:16px">২) সার্ভার-কম্পিউটার থেকে (কমান্ড-লাইন)</h2>
-  <pre style="background:#f2f6f5;border:1px solid #d8e2df;border-radius:8px;padding:10px;overflow:auto">cd D:\xampp\htdocs\dakhila_camera\api
+  <pre style="background:#f2f6f5;border:1px solid #d8e2df;border-radius:8px;padding:10px;overflow:auto">cd D:\xampp\htdocs\Jamiatussunnah_apps\api
 D:\xampp\php\php.exe set_password.php zahidbd25@gmail.com "নতুন-পাসওয়ার্ড"</pre>
   <p class="muted">এতে পুরনো সব অ্যাপ-টোকেন বাতিল হয় — ফোনে নতুন পাসওয়ার্ড দিয়ে আবার লগইন করতে হবে।</p>
 

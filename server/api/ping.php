@@ -17,7 +17,7 @@ try {
 
 json_out([
     'ok'      => true,
-    'app'     => 'dakhila-camera',
+    'app'     => 'jamiatussunnah-apps',
     'api'     => 1,
     'db'      => $dbOk,
     'students'=> $count,

@@ -1,7 +1,7 @@
-<#
+﻿<#
   tool/deploy-server.ps1 — server/ ফোল্ডার থেকে লাইভ Apache রুটে ডিপ্লয়।
 
-  প্রেক্ষাপট: এই পিসিতে Apache হোস্ট করে `http://localhost/dakhila_camera/api/`,
+  প্রেক্ষাপট: এই পিসিতে Apache হোস্ট করে `http://localhost/Jamiatussunnah_apps/api/`,
   অর্থাৎ রিপো-রুট নিজেই ওয়েবরুট (ডিপ্লয় আর্টিফ্যাক্ট: api/, schema.sql,
   smoke-test.ps1, SETUP-XAMPP.md, uploads/) — সেগুলো git-এ নয় (.gitignore দেখুন)।
 
@@ -97,4 +97,4 @@ foreach ($f in $files) {
 }
 
 Write-Host "সম্পন্ন — কপি: $copied · আগেই সমান: $same · স্কিপ: $skipped" -ForegroundColor Cyan
-Write-Host "যাচাই: http://localhost/dakhila_camera/api/ping.php" -ForegroundColor Yellow
+Write-Host "যাচাই: http://localhost/Jamiatussunnah_apps/api/ping.php" -ForegroundColor Yellow

@@ -125,10 +125,50 @@ foreach ($health as $hh) {
 
 
 
+// --- আজকের হাজিরা (PLAN-ATTENDANCE.md পর্যায় ৪) ---
+$attRows = db()->query(
+    "SELECT COUNT(*) AS marked,
+            COALESCE(SUM(status = 'P'), 0) AS present,
+            COALESCE(SUM(status = 'A'), 0) AS absent,
+            COUNT(DISTINCT class_name) AS classes
+       FROM attendance
+      WHERE att_date = CURDATE() AND period = ''")->fetch_assoc() ?: [];
+$attMarked  = (int)($attRows['marked'] ?? 0);
+$attPresent = (int)($attRows['present'] ?? 0);
+$attAbsent  = (int)($attRows['absent'] ?? 0);
+$attClasses = (int)($attRows['classes'] ?? 0);
+$attClassAll = (int)(db()->query(
+    "SELECT COUNT(DISTINCT class_name) AS c FROM students
+      WHERE deleted_at IS NULL AND class_name IS NOT NULL AND class_name <> ''")
+    ->fetch_assoc()['c'] ?? 0);
+$attDoneAll = ($attClassAll > 0 && $attClasses >= $attClassAll);
+// ব্যাজের অবস্থা: শুরু হয়নি → আংশিক → সম্পূর্ণ
+if ($attMarked === 0) {
+    $attBadge = 'b-wait';
+    $attText  = 'শুরু হয়নি';
+} elseif ($attDoneAll) {
+    $attBadge = 'b-ok';
+    $attText  = '🎉 সম্পূর্ণ';
+} else {
+    $attBadge = 'b-wait';
+    $attText  = $attClasses . '/' . $attClassAll . ' ক্লাস';
+}
+$attBarPct = $attClassAll > 0 ? (int)round(100 * $attClasses / $attClassAll) : 0;
+
 layout_header('ড্যাশবোর্ড', $user);
 ?>
 <!-- ===== KPI কার্ড ===== -->
 <div class="kpis">
+  <a class="kpi" href="attendance.php?date=today" title="আজকের হাজিরা নিন">
+    <span class="ki">📅</span>
+    <span class="kv"><?= $attMarked ?></span>
+    <span class="kk">আজকের হাজিরা</span>
+    <span class="ks">
+      <span class="badge <?= $attBadge ?>"><?= h($attText) ?></span>
+      <?php if ($attMarked > 0): ?>✓ <?= $attPresent ?> · ✕ <?= $attAbsent ?><?php endif; ?>
+    </span>
+    <span class="kbar"><i style="width:<?= $attBarPct ?>%"></i></span>
+  </a>
   <a class="kpi" href="students.php">
     <span class="ki">👥</span>
     <span class="kv"><?= $totalStudents ?></span>
@@ -173,10 +213,12 @@ layout_header('ড্যাশবোর্ড', $user);
 <!-- ===== দ্রুত কাজ ===== -->
 <div class="quick">
   <span class="ql">দ্রুত কাজ</span>
+  <a href="attendance.php?date=today">📅 আজকের হাজিরা</a>
+  <a href="attendance_report.php">📊 হাজিরা রিপোর্ট</a>
   <a href="students.php?missing=photo">📷 ছবি বাকিরা</a>
   <a href="report.php?docs=partial">⚠️ আংশিক ডক</a>
   <a href="report.php?docs=none">❌ কোনো ডক নেই</a>
-  <a href="report.php&amp;format=csv">⬇️ সব ডাটা CSV</a>
+  <a href="report.php?format=csv">⬇️ সব ডাটা CSV</a>
   <a href="students.php?docs=edited">✏️ সম্পাদিত ছাত্র</a>
   <a href="sync_log.php">🔄 সিঙ্ক লগ</a>
 </div>
@@ -283,6 +325,25 @@ layout_header('ড্যাশবোর্ড', $user);
   <!-- ===== এখনই যা দরকার ===== -->
   <section class="panel">
     <h2>এখনই যা দরকার</h2>
+    <?php /* আজকের হাজিরা — সবচেয়ে জরুরি দৈনিক কাজ আগে (পর্যায় ৪) */ ?>
+    <?php if ($attMarked === 0): ?>
+      <div class="todo">
+        <span class="td">📅 আজকের হাজিরা</span>
+        <span class="tb"><i style="width:0%"></i></span>
+        <span class="tn">শুরু হয়নি — এখনই নিন</span>
+        <a href="attendance.php?date=today" title="হাজিরা নিন">→</a>
+      </div>
+    <?php elseif (!$attDoneAll): ?>
+      <div class="todo">
+        <span class="td">📅 আজকের হাজিরা</span>
+        <span class="tb"><i style="width:<?= $attBarPct ?>%"></i></span>
+        <span class="tn"><?= $attClasses ?>/<?= $attClassAll ?> ক্লাস · <?= $attMarked ?> জন মার্ক</span>
+        <a href="attendance.php?date=today" title="বাকি ক্লাসের হাজিরা নিন">→</a>
+      </div>
+    <?php else: ?>
+      <p class="allgood">🎉 আজকের হাজিরা সব ক্লাসে সম্পূর্ণ — <?= $attMarked ?> জন
+        (✓ <?= $attPresent ?>)। <a href="attendance_report.php">রিপোর্ট →</a></p>
+    <?php endif; ?>
     <?php
     $shown = 0;
     $todoTotal = 0;

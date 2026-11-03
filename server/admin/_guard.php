@@ -19,9 +19,11 @@ require_once __DIR__ . '/../api/config.php';
 if (session_status() !== PHP_SESSION_ACTIVE) {
     $https = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off');
     session_name('dakhila_admin');
+    // path ফিক্সড রাখা হয়েছে — যেকোনো IP/hostname থেকে একই session চলবে
+    // (dynamic dirname ব্যবহারে ভিন্ন URL-এ session মিলত না)
     session_set_cookie_params([
         'lifetime' => 0,
-        'path'     => dirname($_SERVER['SCRIPT_NAME'] ?? '/'),
+        'path'     => '/', // URL-রুট — /dakhila_camera/admin ও /Jamiatussunnah_apps/admin উভয়েই সেশন চলবে
         'httponly' => true,
         'samesite' => 'Lax',
         'secure'   => $https,
@@ -278,6 +280,85 @@ function refresh_student_doc_counts(string $dakhila): void
     $stmt->bind_param('s', $dakhila);
     $stmt->execute();
 }
+
+/** ডকুমেন্টের জন্য ডিরেক্টরি নিশ্চিত করে (uploads/docs/<dakhila>/)। */
+function ensure_doc_dir(string $dakhila): string {
+    $root = realpath(UPLOAD_DIR);
+    if ($root === false) {
+        @mkdir(UPLOAD_DIR, 0755, true);
+        $root = realpath(UPLOAD_DIR);
+    }
+    $dir = $root . '/docs/' . $dakhila;
+    if (!is_dir($dir)) {
+        @mkdir($dir, 0755, true);
+    }
+    return $dir;
+}
+
+/**
+ * আপলোড করা ফাইল যাচাই ও সেভ করে।
+ * রিটার্ন: ['storage_path' => ..., 'mime_type' => ..., 'file_size' => ..., 'file_sha256' => ..., 'ext' => ...]
+ * ব্যর্থ হলে Exception ফেলে।
+ */
+function save_uploaded_doc(array $file, string $dakhila, string $docType): array {
+    $allowed = [
+        'image/jpeg'   => 'jpg',
+        'image/png'    => 'png',
+        'application/pdf' => 'pdf',
+    ];
+    $maxSize = 5 * 1024 * 1024; // ৫ MB
+
+    $err = (int)($file['error'] ?? UPLOAD_ERR_OK);
+    if ($err !== UPLOAD_ERR_OK) {
+        switch ($err) {
+            case UPLOAD_ERR_INI_SIZE:
+            case UPLOAD_ERR_FORM_SIZE:
+                $msg = 'ফাইলটি খুব বড়।'; break;
+            case UPLOAD_ERR_PARTIAL:
+                $msg = 'আপলোড আধফে বন্ধ হয়ে গেল।'; break;
+            case UPLOAD_ERR_NO_FILE:
+                $msg = 'কোনো ফাইল পাওয়া যায়নি।'; break;
+            case UPLOAD_ERR_NO_TMP_DIR:
+                $msg = 'সার্ভারের অস্থায়ী ফোল্ডার নেই।'; break;
+            case UPLOAD_ERR_CANT_WRITE:
+                $msg = 'ফাইল লেখা গেল না।'; break;
+            case UPLOAD_ERR_EXTENSION:
+                $msg = 'পিএইচএক্সটেনশন আপলোড বন্ধ করেছে।'; break;
+            default:
+                $msg = 'আপলোডে অজানা ত্রুটি (কোড ' . $err . ')।'; break;
+        }
+        throw new Exception($msg);
+    }
+    $tmp = $file['tmp_name'] ?? '';
+    if (!is_uploaded_file($tmp)) {
+        throw new Exception('অকার্যকর আপলোড ফাইল।');
+    }
+    $finfo = new \finfo(\FILEINFO_MIME_TYPE);
+    $mime = $finfo->file($tmp);
+    if (!array_key_exists($mime, $allowed)) {
+        throw new Exception('শুধু JPG, PNG বা PDF আপলোড করা যাবে। পাওয়া গেছে: ' . h($mime));
+    }
+    $size = (int)filesize($tmp);
+    if ($size === 0 || $size > $maxSize) {
+        throw new Exception('ফাইলের আকার ৫ মেবির কম হতে হবে।');
+    }
+    $sha = hash_file('sha256', $tmp);
+    $ext = $allowed[$mime];
+    $dir = ensure_doc_dir($dakhila);
+    $abs = $dir . '/' . $docType . '.' . $ext;
+    if (!move_uploaded_file($tmp, $abs)) {
+        throw new Exception('ফাইল ডিস্কে সেভ করা যায়নি।');
+    }
+    $rel = 'docs/' . $dakhila . '/' . $docType . '.' . $ext;
+    return [
+        'storage_path' => $rel,
+        'mime_type'    => $mime,
+        'file_size'    => $size,
+        'file_sha256'  => $sha,
+        'ext'          => $ext,
+    ];
+}
+
 
 /** CSV ঘরে ফর্মুলা-ইনজেকশন এড়ানো (=, +, -, @ দিয়ে শুরু হলে ' দিয়ে এগিয়ে দিই)। */
 function csv_safe($v): string

@@ -1,6 +1,7 @@
 <?php
 /** POST {email, password, device_id?, device{...}?} → {ok, token, user{...}, expires_at} */
 require_once __DIR__ . '/config.php';
+require_once __DIR__ . '/_throttle_lib.php';
 
 if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') fail('METHOD', 'POST প্রয়োজন', 405);
 
@@ -26,16 +27,22 @@ $dAbi   = $dClean('abi', 40);
 
 if ($email === '' || $pass === '') fail('ARGS', 'ইমেইল ও পাসওয়ার্ড দিন');
 
-$stmt = db()->prepare('SELECT * FROM users WHERE email = ? LIMIT 1');
-$stmt->bind_param('s', $email);
+// F4: ব্রুট-ফোর্স থ্রোটল — ৫ ভুল → ৫ মিনিট (ওয়েব প্যানেলের নীতিরই অনুরূপ)
+$ip = substr((string)($_SERVER['REMOTE_ADDR'] ?? ''), 0, 45);
+throttle_guard($email, $ip);
+
+$stmt = db()->prepare('SELECT * FROM users WHERE email = ? OR username = ? ORDER BY (email = ?) DESC LIMIT 1');
+$stmt->bind_param('sss', $email, $email, $email);
 $stmt->execute();
 $user = $stmt->get_result()->fetch_assoc();
 
 // ভুল ইমেইল/পাসওয়ার্ড — একই বার্তা (ইনুমারেশন এড়াতে) + brute-force ধীর করতে সামান্য দেরি
 if (!$user || !pw_check($user, $pass)) {
-    usleep(400000);   // ০.৪ সেকেন্ড
+    usleep(400000);   // ০.৪ সেকেন্ড — গেস ধীর করা (থাটার সঙ্গে দ্বৈত সুরক্ষা)
+    throttle_note_failure($email, $ip);
     fail('BAD_LOGIN', 'ইমেইল বা পাসওয়ার্ড ভুল', 401);
 }
+throttle_clear($email, $ip);   // সফল লগইন — এই ডিভাইসের ভুল-হিসাব মুছে গেল
 
 // পুরনো/মেয়াদোত্তীর্ণ টোকেন পরিষ্কার (হালকা হাউসকিপিং)
 db()->query('DELETE FROM auth_tokens WHERE expires_at < NOW()');
