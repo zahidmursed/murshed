@@ -5,7 +5,9 @@ import 'package:flutter_webrtc/flutter_webrtc.dart';
 
 import '../models/call_models.dart';
 import '../models/sync_models.dart';
+import 'call_peer_link.dart';
 import 'chat_service.dart';
+import 'rtc_peer_engine.dart';
 import 'sync_api.dart';
 import '../utils/permission_helper.dart';
 
@@ -63,8 +65,8 @@ class CallService extends ChangeNotifier {
   /// পুরোনো APK-তে অ্যাক-কোড নেই, তাই এটি কল থামায় না।
   String deliveryNotice = '';
 
-  CallService({required this.settings}) {
-    _api = SyncApi(baseUrl: settings.serverUrl, token: settings.token);
+  CallService({required this.settings, @visibleForTesting SyncApi? api}) {
+    _api = api ?? SyncApi(baseUrl: settings.serverUrl, token: settings.token);
   }
 
   void reconfigure(SyncSettings s) {
@@ -190,12 +192,22 @@ class CallService extends ChangeNotifier {
     if (meId.isNotEmpty && s.from == meId) return; // নিজের রিলে-করা বার্তা নয়
     final now = DateTime.now();
 
+    // P৯: গ্রুপ-সিগন্যাল আলাদা পথে (ring শাখাটি নিচেই দেখে নেয়)। ১-to-১-এর
+    // রাজ্য-যন্ত্র এতে মোটেই ছোয়া যায় না — সেটি ফোনে যাচাই-করা।
+    if (s.event != 'ring' && await _handleGroupSignal(s, raw, now)) return;
+
     switch (s.event) {
       case 'ring':
         // R-৯: অ্যাপটি ডাক *পেয়েছে* — প্রেরককে সেটি জানিয়ে দেওয়া হয় (সার্ভার
         // ৬ সে. নজর রেখেছিল)। ডুপ-রিং হলেও অ্যাক দিই: নিরীহ, আর প্রেরকের UI
         // সঠিক থাকে।
         _sendSignalTo(s.from, {'event': 'ack', 'call_id': s.callId});
+        if (raw['group'] == 1 || raw['group'] == true) {
+          // মেশে নজর `call_id:to`-ধরে — তাই প্রতি-পিয়ারের নিজস্ব অ্যাক দরকার
+          await _handleGroupSignal(s, raw, now);
+          notifyListeners();
+          break;
+        }
         final t = machine.receiveIncoming(s.callId, s.from, now, mode: s.mode);
         if (t.accepted) {
           convId = (raw['conv'] ?? '').toString();
@@ -323,6 +335,11 @@ class CallService extends ChangeNotifier {
   /// ক্যালি: ধরা
   Future<void> accept() async {
     if (machine.phase != CallPhase.incomingRinging) return;
+    // P৯: গ্রুপ রিং হলে mesh-পথ (offer পরে `roster`-এর পর নিজেই শুরু হবে)
+    if (machine.isGroup) {
+      await acceptGroup();
+      return;
+    }
     final mic = await PermissionHelper.requestMicrophone();
     if (mic != MicResult.granted) {
       lastError = PermissionHelper.message(mic);
@@ -353,6 +370,10 @@ class CallService extends ChangeNotifier {
   /// ক্যালি: অস্বীকার
   Future<void> decline() async {
     if (machine.phase != CallPhase.incomingRinging) return;
+    if (machine.isGroup) {
+      await declineGroup();
+      return;
+    }
     final id = machine.callId;
     machine.end(CallEndReason.declined);
     _sendSignalTo(machine.peerId ?? '', {'event': 'hangup', 'call_id': id ?? ''});
@@ -364,6 +385,13 @@ class CallService extends ChangeNotifier {
   /// যেকোনো পাশ: শেষ
   Future<void> hangup() async {
     if (machine.phase == CallPhase.idle || machine.phase == CallPhase.ended) return;
+    // P৯: গ্রুপে নিজে বের হওয়া মানে `call_peer.php`-এ নিজের সারি `left` —
+    // `call_state.php`-এ `ended` পাঠালে **পুরো সেশন** শেষ হয়ে যেত, বাকিদের
+    // কথা চলতে থাকা অবস্থাতেই (সার্ভারের নিয়ম: শেষ অংশগ্রহণকারী/ডাকিনীই বন্ধ করে)।
+    if (machine.isGroup) {
+      await leaveGroup();
+      return;
+    }
     final id = machine.callId;
     machine.end(CallEndReason.hangup);
     _send({'event': 'hangup', 'call_id': id ?? ''});
@@ -379,9 +407,13 @@ class CallService extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// যে লোকাল স্ট্রিম এখন চালু (১-to-১: `_localStream`, গ্রুপ: `_groupLocal`) —
+  /// মিউট/ক্যামেরা-টগল দুই পাথেই একই সূত্রে কাজ করে।
+  MediaStream? get _activeLocal => _groupLocal ?? _localStream;
+
   Future<void> toggleMute() async {
     muted = !muted;
-    for (final t in _localStream?.getAudioTracks() ?? const <MediaStreamTrack>[]) {
+    for (final t in _activeLocal?.getAudioTracks() ?? const <MediaStreamTrack>[]) {
       t.enabled = !muted; // enabled=false মানে মিউট
     }
     notifyListeners();
@@ -399,7 +431,7 @@ class CallService extends ChangeNotifier {
   Future<void> toggleVideo() async {
     if (!machine.isVideo) return;
     videoOn = !videoOn;
-    for (final t in _localStream?.getVideoTracks() ?? const <MediaStreamTrack>[]) {
+    for (final t in _activeLocal?.getVideoTracks() ?? const <MediaStreamTrack>[]) {
       t.enabled = videoOn;
     }
     notifyListeners();
@@ -408,7 +440,7 @@ class CallService extends ChangeNotifier {
   /// P৬: ফ্রন্ট ↔ রিয়ার ক্যামেরা সুইচ।
   Future<void> switchCamera() async {
     if (!machine.isVideo) return;
-    final tracks = _localStream?.getVideoTracks() ?? const <MediaStreamTrack>[];
+    final tracks = _activeLocal?.getVideoTracks() ?? const <MediaStreamTrack>[];
     if (tracks.isEmpty) return;
     try {
       await Helper.switchCamera(tracks.first);
@@ -419,22 +451,445 @@ class CallService extends ChangeNotifier {
 
   /// রিং-টাইমআউট প্রয়োগ (UI টাইমার থেকে কল করা)
   Future<void> tick() async {
+    final wasGroup = machine.isGroup || creatorId.isNotEmpty;
     final t = machine.tick(DateTime.now());
-    if (t.accepted) {
-      await _teardown();
-      await _reportState(t.endReason == CallEndReason.missed ? 'missed' : 'canceled');
+    if (!t.accepted) return;
+    if (wasGroup) {
+      // গ্রুপে নিজের টাইমআউট `call_state.php`-এ পাঠালে **পুরো সেশন** `missed`
+      // হয়ে যেত, বাকিরা কথা বলছে থাকা অবস্থায়। সার্ভার নিজেই অ-ধরা সারিগুলো
+      // `missed` করে (গেট G15) → এখানে শুধু লোকাল পরিষ্কার।
+      await _teardownGroup();
       notifyListeners();
+      return;
+    }
+    await _teardown();
+    await _reportState(t.endReason == CallEndReason.missed ? 'missed' : 'canceled');
+    notifyListeners();
+  }
+
+  // ============================================ P৯: গ্রুপ কল (mesh ≤৪)
+  //
+  // **১-to-১ পথ (`_pc`-ভিত্তিক) এখানে ছোয়া হয়নি** — সেটি দুই ফোনে যাচাই
+  // হয়েছে (P৪/P৬), আর mesh-এর জন্য সেটি ভাঙার ঝুঁকি নেওয়া অনাবশ্যক। গ্রুপ পথ
+  // প্রতি-পিয়ার [CallPeerLink] ব্যবহার করে; ইঞ্জিন টেস্টে ফেক বসে
+  // ([peerEngineFactory]) — `flutter test`-এ প্লাগিন চলে না।
+  //
+  // **mesh-নিয়ম (glare-বিহীন একটিই পথ):** *যে পরে যোগ দেয়, সেই offer করে*।
+  //  ১) ডাকিনী `call_create.php`-এ সবার সারি বানায় → প্রত্যেককে `ring` (`group:1`)
+  //  ২) যে ধরে, সে ডাকিনীকে `accept` পাঠায়; ডাকিনী উল্টো `roster` পাঠায়
+  //     (যারা এখনো active তাদের তালিকা) — **পরিচয় করিয়ে দেওয়াটাই ডাকিনীর কাজ**
+  //  ৩) নতুন যোগদানকারী roster-এর প্রত্যেকের লিংক খুলে `offer` পাঠায়, ওপাশ
+  //     `answer` দেয় → সরাসরি P2P (ডাকিনীর ফোন মাধ্যম নয়, SFU-ও নয় — D-৫)
+  //  ৪) কেউ ছাড়লে `bye`: সাধারণ পিয়ার হলে শুধু তার টাইল, **ডাকিনী ছাড়লে পুরো
+  //     কল শেষ** (সার্ভারের গেট G13b-এরই প্রতিরূপ)
+  final Map<String, CallPeerLink> _links = <String, CallPeerLink>{};
+  MediaStream? _groupLocal;
+  String creatorId = '';
+
+  /// DB-তে নিজের সারির অবস্থা (`call_peer.php`): active / declined / left
+  String _peerReported = '';
+
+  /// টেস্ট-সিম: ফেক ইঞ্জিন বসালে `getUserMedia`-ই হয় না (প্লাগিন VM-তে চলে না)।
+  @visibleForTesting
+  RtcPeerEngine Function(String peerId, MediaStream? local, bool video)?
+      peerEngineFactory;
+
+  /// টেস্টে মাইক/ক্যামেরা-পারমিশন প্লাগিন-কল — ফেক-ইঞ্জিনের পরীক্ষায় এটি বন্ধ করা হয়
+  @visibleForTesting
+  bool skipPermissions = false;
+
+  bool get isGroup => machine.isGroup;
+  List<CallPeer> get groupPeers => machine.peers.values.toList();
+
+  /// অন্তত একটি পিয়ার-লিংকে রিমোট মিডিয়া এসেছে কি না (টাইলের "কথা চলছে")
+  bool get groupHasMedia => _links.values.any((l) => l.hasRemoteMedia);
+
+  /// গ্রুপ কল ডাকা। [invitees] = user_id → নাম (সর্বোচ্চ ৩ জন, ডাকিনীসহ ৪)।
+  Future<bool> startGroup(String targetConv, Map<String, String> invitees,
+      {CallMode mode = CallMode.audio}) async {
+    lastError = null;
+    if (!settings.isLoggedIn) {
+      lastError = 'সার্ভারে লগইন করুন (সেটিংস → সার্ভার সিঙ্ক)';
+      notifyListeners();
+      return false;
+    }
+    if (!canSignal) {
+      lastError = 'কলের জন্য রিয়েলটাইম সার্ভার লাগে — চালু নয়';
+      notifyListeners();
+      return false;
+    }
+    if (meId.isEmpty) {
+      lastError = 'নিজের পরিচয় পাওয়া যায়নি — একবার সিঙ্ক চালান';
+      notifyListeners();
+      return false;
+    }
+    if (machine.busy) return false;
+    if (invitees.isEmpty) {
+      lastError = 'কমপক্ষে একজনকে ডাকুন';
+      notifyListeners();
+      return false;
+    }
+    if (1 + invitees.length > CallMachine.maxPeers) {
+      lastError = 'এক কলে সর্বোচ্চ ${CallMachine.maxPeers} জন';
+      notifyListeners();
+      return false;
+    }
+    if (!await _ensurePermissions(mode)) return false;
+
+    final String callId;
+    try {
+      final r = await _api.chatPost('call_create.php', {
+        'conversation_id': targetConv,
+        'callee_user_ids': invitees.keys.toList(),
+        'mode': mode.name,
+      });
+      final id = (r['call_id'] ?? '').toString();
+      if (id.isEmpty) {
+        lastError = 'কল শুরু করা যায়নি';
+        notifyListeners();
+        return false;
+      }
+      callId = id;
+    } on SyncApiException catch (e) {
+      lastError = e.message;
+      notifyListeners();
+      return false;
+    }
+
+    convId = targetConv;
+    creatorId = meId;
+    peerName = 'গ্রুপ কল';
+    final t = machine.startGroup(callId, invitees, DateTime.now(), mode: mode);
+    if (!t.accepted) {
+      lastError = 'গ্রুপ কল খোলা যায়নি';
+      await _reportState('failed');
+      notifyListeners();
+      return false;
+    }
+    if (mode == CallMode.video) videoOn = true;
+    notifyListeners();
+
+    // রিং আগে (ডাকিনীর নজর/অ্যাক-লজিক ১-to-১-এরই মতো), তারপর মিডিয়া
+    for (final uid in invitees.keys) {
+      _sendGroupSignal(uid, {
+        'event': 'ring',
+        'mode': mode.name,
+        'invited': invitees.keys.toList(),
+      });
+    }
+    try {
+      await _ensureGroupLocalStream(mode);
+    } catch (e) {
+      lastError = 'মাইক/ক্যামেরা তৈরি করা যায়নি: $e';
+      for (final uid in invitees.keys) {
+        _sendGroupSignal(uid, {'event': 'cancel'});
+      }
+      await _fail();
+      notifyListeners();
+      return false;
+    }
+    return true;
+  }
+
+  /// গ্রুপ রিং ধরা (আমন্ত্রিত পক্ষ)। offer-গুলো এর পর `roster` এলে নিজেই শুরু করি।
+  Future<void> acceptGroup() async {
+    if (machine.phase != CallPhase.incomingRinging || !machine.isGroup) return;
+    if (!await _ensurePermissions(machine.mode)) {
+      await declineGroup();
+      return;
+    }
+    final now = DateTime.now();
+    try {
+      await _ensureGroupLocalStream(machine.mode);
+    } catch (e) {
+      lastError = 'মাইক/ক্যামেরা খোলা যায়নি: $e';
+      await declineGroup();
+      return;
+    }
+    machine.selfJoined(now);
+    _sendGroupSignal(creatorId, {'event': 'accept'});
+    await _reportPeer('active');
+    notifyListeners();
+  }
+
+  /// গ্রুপ রিং অস্বীকার
+  Future<void> declineGroup() async {
+    if (machine.phase != CallPhase.incomingRinging) return;
+    _sendGroupSignal(creatorId, {'event': 'decline'});
+    machine.end(CallEndReason.declined);
+    await _reportPeer('declined');
+    await _teardownGroup();
+    notifyListeners();
+  }
+
+  /// নিজে বেরিয়ে আসা (সবার টাইল আপডেট হয়; ডাকিনী হলে সার্ভার সেশন শেষ করে)
+  Future<void> leaveGroup() async {
+    if (machine.phase == CallPhase.idle || machine.phase == CallPhase.ended) return;
+    // লিংক নয়, **peer-তালিকা**ই সত্য — যোগদানকারীর লিংক এখনো না-খোলা
+    // অবস্থায় ছাড়লেও ওপাশের টাইল 'ছেড়েছে' দেখানো দরকার
+    for (final p in machine.peers.values) {
+      if (p.userId == meId) continue;
+      _sendGroupSignal(p.userId, {'event': 'bye'});
+    }
+    machine.end(CallEndReason.hangup);
+    await _reportPeer('left');
+    if (creatorId == meId) await _reportState('ended', endReason: 'hangup');
+    await _teardownGroup();
+    notifyListeners();
+  }
+
+  /// টাইল-ভিত্তিক ভিডিও রেন্ডারার বাঁধা (গ্রুপ ভিডিও হলে)
+  Future<void> bindPeerRenderer(String uid, RTCVideoRenderer r) async {
+    final l = await _linkFor(uid, create: true);
+    await l?.bindRenderer(r);
+  }
+
+  /// সব লিংকের স্ট্যাটস একসাথে — UI-তে সবচেয়ে খারাপ পাশটাই দেখানো ঠিক
+  Future<void> sampleGroupQuality() async {
+    if (_links.isEmpty) return;
+    int worstRtt = -1;
+    int worstJitter = -1;
+    int lost = 0;
+    for (final l in _links.values) {
+      final s = await l.sampleStats();
+      if (s == null) continue;
+      final r = s.roundTripMs;
+      final j = s.jitterMs;
+      if (r != null && r > worstRtt) worstRtt = r;
+      if (j != null && j > worstJitter) worstJitter = j;
+      lost += s.packetsLost ?? 0;
+    }
+    if (worstRtt < 0 && worstJitter < 0) return;
+    quality = CallQuality(
+      roundTripMs: worstRtt < 0 ? null : worstRtt.toDouble(),
+      jitterMs: worstJitter < 0 ? null : worstJitter.toDouble(),
+      bufferMs: 0,
+      packetsLost: lost,
+      at: DateTime.now(),
+    );
+    notifyListeners();
+  }
+
+  void _sendGroupSignal(String to, Map<String, dynamic> part) {
+    _sendSignalTo(to, {
+      'group': 1,
+      'creator': creatorId.isEmpty ? meId : creatorId,
+      ...part,
+    });
+  }
+
+  Future<CallPeerLink?> _linkFor(String uid, {bool create = false}) async {
+    final exist = _links[uid];
+    if (exist != null) return exist;
+    if (!create) return null;
+    final local = _groupLocal;
+    final factory = peerEngineFactory;
+    if (local == null && factory == null) return null; // প্রোডাকশনে স্ট্রিম বাধ্য
+    final wantVideo = machine.isVideo;
+    final engine = factory?.call(uid, local, wantVideo) ??
+        WebRtcPeerEngine(localStream: local!, wantVideo: wantVideo);
+    final link = CallPeerLink(
+      peerId: uid,
+      engine: engine,
+      send: (p) => _sendGroupSignal(uid, p),
+    );
+    link.onRemoteMedia = notifyListeners;
+    link.onFailed = () => notifyListeners();
+    _links[uid] = link;
+    return link;
+  }
+
+  /// গ্রুপের নিজস্ব লোকাল স্ট্রিম (১-to-১-এর `_localStream`- থেকে আলাদা —
+  /// দুই পাশ একসাথে চলবে না, তবু আলাদা রাখার কারণ: dispose-এর ক্রম)।
+  Future<void> _ensureGroupLocalStream(CallMode mode) async {
+    if (_groupLocal != null) return;
+    // টেস্ট-সিম: ফেক ইঞ্জিন বসানো থাকলে প্লাগিন ডাকা হয় না (VM-তে চলে না)
+    if (peerEngineFactory != null) return;
+    try {
+      _groupLocal = await navigator.mediaDevices
+          .getUserMedia(_mediaConstraints(mode));
+    } catch (e) {
+      lastError = 'মাইক খোলা যায়নি: $e';
+      rethrow;
+    }
+  }
+
+  Future<bool> _ensurePermissions(CallMode mode) async {
+    if (skipPermissions) return true;
+    final mic = await PermissionHelper.requestMicrophone();
+    if (mic != MicResult.granted) {
+      lastError = PermissionHelper.message(mic);
+      notifyListeners();
+      return false;
+    }
+    if (mode == CallMode.video) {
+      final cam = await PermissionHelper.requestCamera();
+      if (cam != CameraResult.granted) {
+        lastError = PermissionHelper.cameraMessage(cam);
+        notifyListeners();
+        return false;
+      }
+    }
+    return true;
+  }
+
+  Future<void> _reportPeer(String state) async {
+    final id = machine.callId;
+    if (id == null || id.isEmpty) return;
+    if (_peerReported == state) return; // ডুপ-লেখা সার্ভারে 200 deduped, তবু কমাই
+    try {
+      await _api.chatPost('call_peer.php', {'call_id': id, 'state': state});
+      _peerReported = state;
+    } on SyncApiException catch (e) {
+      debugPrint('call_peer failed: ${e.code} ${e.message}');
+    }
+  }
+
+  Future<void> _teardownGroup() async {
+    for (final l in _links.values) {
+      await l.stop();
+    }
+    _links.clear();
+    final ls = _groupLocal;
+    _groupLocal = null;
+    creatorId = '';
+    _peerReported = '';
+    try {
+      await ls?.dispose();
+    } catch (_) {}
+  }
+
+  /// গ্রুপ সিগন্যালের রাজ্য-অংশ — `true` হলে ১-to-১ শাখাটি চলবে না।
+  Future<bool> _handleGroupSignal(CallSignal s, Map<dynamic, dynamic> raw,
+      DateTime now) async {
+    final group = raw['group'] == 1 || raw['group'] == true;
+    if (!group && !machine.isGroup) return false;
+
+    switch (s.event) {
+      case 'ring':
+        final invited = (raw['invited'] as List?)
+                ?.map((e) => e.toString())
+                .where((e) => e.isNotEmpty && e != meId)
+                .toList() ??
+            const <String>[];
+        final t = machine.receiveGroupIncoming(s.callId, s.from, s.from, now,
+            others: invited, mode: s.mode);
+        if (t.accepted) {
+          // ডাকিনীর পরিচয় **শুধু গ্রহণের পরেই** বসে — ব্যস্ত অবস্থায় উপেক্ষিত
+          // ডাক আগের কলের ডাকিনীকে নড়ালে বাকি সিগন্যাল ভুল পাশে যেত
+          creatorId = s.from;
+          convId = (raw['conv'] ?? '').toString();
+          peerName = s.from;
+          notifyListeners();
+        } else if (t.endReason == CallEndReason.busy) {
+          _sendGroupSignal(s.from, {'event': 'busy'});
+        }
+        return true;
+
+      case 'accept':
+        machine.peerEvent(s.from, PeerState.active, now);
+        if (creatorId == meId) {
+          // পরিচয়: যারা active তাদের তালিকা (যোগদানকারী বাদে)
+          final others = machine.peers.values
+              .where((p) =>
+                  p.userId != s.from && p.state == PeerState.active)
+              .map((p) => p.userId)
+              .toList();
+          _sendGroupSignal(s.from, {
+            'event': 'roster',
+            'payload': {'peers': others},
+          });
+        }
+        notifyListeners();
+        return true;
+
+      case 'decline':
+        machine.peerEvent(s.from, PeerState.declined, now);
+        notifyListeners();
+        return true;
+
+      case 'roster': {
+        final p = s.payload;
+        final ids = (p is Map ? p['peers'] : null);
+        if (ids is! List) return true;
+        for (final e in ids.map((x) => x.toString())) {
+          if (e.isEmpty || e == meId) continue;
+          final l = await _linkFor(e, create: true);
+          await l?.makeOffer(video: machine.isVideo);
+        }
+        notifyListeners();
+        return true;
+      }
+
+      case 'offer': {
+        final d = RtcSdp.fromPayload(s.payload);
+        if (d == null) return true;
+        final l = await _linkFor(s.from, create: true);
+        if (l != null) await l.handleOffer(d);
+        return true;
+      }
+
+      case 'answer': {
+        final d = RtcSdp.fromPayload(s.payload);
+        if (d == null) return true;
+        final l = await _linkFor(s.from);
+        if (l != null) await l.handleAnswer(d);
+        machine.peerEvent(s.from, PeerState.active, now);
+        return true;
+      }
+
+      case 'ice': {
+        final c = RtcIce.fromPayload(s.payload);
+        if (c == null) return true;
+        final l = await _linkFor(s.from, create: true);
+        if (l != null) await l.handleIce(c);
+        return true;
+      }
+
+      case 'bye':
+      case 'hangup':
+      case 'cancel':
+        if (s.from == creatorId && creatorId != meId) {
+          // ডাকিনী গেছে → সেশন শেষ (সার্ভারও একই নিয়ম: গেট G13b)
+          machine.end(CallEndReason.remoteHangup, id: s.callId);
+          await _teardownGroup();
+          notifyListeners();
+          return true;
+        }
+        machine.peerEvent(s.from, PeerState.left, now);
+        final l = _links[s.from];
+        if (l != null) {
+          await l.stop();
+          _links.remove(s.from);
+        }
+        notifyListeners();
+        return true;
+
+      case 'busy':
+        machine.peerEvent(s.from, PeerState.declined, now);
+        notifyListeners();
+        return true;
+
+      default:
+        return false; // ack/unconfirmed/undelivered ১-to-১ শাখায় সামলায়
     }
   }
 
   // ----------------------------------------------------------- অভ্যন্তরীণ
   /// নিজের user_id — নিজের রিলে-করা সিগন্যাল উপেক্ষা করতে (ChatProvider দেয়)।
-  String meId = '';
+  /// গ্রুপ কলে `CallMachine.myId`-ও এখান থেকেই বসে: "আমি কে" না-জানলে
+  /// creator/invited গণনাই করা যায় না (১-to-১-এ `peerId`-ই যথেষ্ট ছিল)।
+  String _meId = '';
+  String get meId => _meId;
+  set meId(String v) {
+    _meId = v;
+    machine.myId = v;
+  }
 
-  Future<void> _initPeer({CallMode mode = CallMode.audio}) async {
-    if (_pc != null) return;
-    try {
-      final Map<String, dynamic> constraints = {
+  /// getUserMedia-এর কনস্ট্রেইন্ট — ১-to-১ (P৪/P৬, ফোনে যাচাইকরা) ও গ্রুপ (P৯)
+  /// **একই** মান ব্যবহার করে, যাতে AEC/NS-র আচরণ দুই পথে এক থাকে।
+  static Map<String, dynamic> _mediaConstraints(CallMode mode) =>
+      <String, dynamic>{
         'audio': <String, dynamic>{
           'optional': <Map<String, dynamic>>[
             <String, dynamic>{
@@ -461,7 +916,12 @@ class CallService extends ChangeNotifier {
               }
             : false,
       };
-      _localStream = await navigator.mediaDevices.getUserMedia(constraints);
+
+  Future<void> _initPeer({CallMode mode = CallMode.audio}) async {
+    if (_pc != null) return;
+    try {
+      _localStream =
+          await navigator.mediaDevices.getUserMedia(_mediaConstraints(mode));
     } catch (e) {
       lastError = mode == CallMode.video
           ? 'মাইক/ক্যামেরা খোলা যায়নি: $e'
@@ -701,6 +1161,8 @@ class CallService extends ChangeNotifier {
     localRenderer = null;
     remoteRenderer = null;
     videoOn = false;
+    // P৯: গ্রুপ লিংকগুলোও একই সঙ্গে বন্ধ (১-to-১-এ খালি → অক্ষুণ্ণ আচরণ)
+    await _teardownGroup();
   }
 
   /// স্ক্রিন বন্ধ হলে/নতুন কলের জন্য
@@ -713,6 +1175,11 @@ class CallService extends ChangeNotifier {
     videoOn = false;
     ringAcked = false;
     deliveryNotice = '';
+    // P৯: গ্রুপ-অবস্থাও নতুন কলের জন্য পরিষ্কার (ইঞ্জিন বন্ধ `_teardown`-এ হয়;
+    // এখানে শুধু রেফারেন্স, যাতে আগের কলের টাইল নতুন কলে ঢুকে না দেখায়)
+    creatorId = '';
+    _links.clear();
+    _peerReported = '';
     notifyListeners();
   }
 

@@ -6,6 +6,7 @@ import '../models/chat_models.dart';
 import '../providers/chat_provider.dart';
 import '../services/call_service.dart';
 import 'call_screen.dart';
+import 'group_call_screen.dart';
 import '../widgets/contact_picker_sheet.dart';
 import '../widgets/online_dot.dart';
 
@@ -144,6 +145,108 @@ class _ChatThreadScreenState extends State<ChatThreadScreen> {
     await _reload();
   }
 
+  /// গ্রুপ কল (P৯, mesh ≤৪): আগে কাউকে বাছুন — ডাকিনীসহ সর্বোচ্চ ৪ জন।
+  ///
+  /// **কেন আগে-বাছনি:** সার্ভার এক সেশনেই অংশগ্রহণকারীর সারি বানায়
+  /// (`call_create.php` → `call_participants`); কল চলতে থাকলে পরে কাউকে
+  /// যোগ করার ইভেন্ট এখনো নেই (P১০)।
+  Future<void> _startGroupCall() async {
+    final provider = context.read<ChatProvider>();
+    final conv = provider.conversationOf(widget.conversation.id) ??
+        widget.conversation;
+    if (provider.source == null || !(provider.source?.connected ?? false)) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('কলের জন্য রিয়েলটাইম সার্ভার লাগে — '
+            'node tool/realtime-server/server.js চালু করুন, নইলে ধীরগতিতে চলে'),
+      ));
+      return;
+    }
+    final others =
+        conv.peers.where((p) => !p.isMe && p.id.isNotEmpty).toList();
+    if (others.isEmpty) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('ডাকার মতো আর কেউ এই গ্রুপে নেই')));
+      return;
+    }
+    const maxInvitees = 3; // ডাকিনীসহ ৪ = সার্ভারের CALL_MAX_PEERS
+    final picked = <String, String>{};
+    if (!mounted) return;
+    final result = await showModalBottomSheet<Map<String, String>>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheet) => SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('কার কার ফোনে বাজবে?',
+                    style: Theme.of(ctx).textTheme.titleMedium),
+                const SizedBox(height: 4),
+                const Text('সর্বোচ্চ ৩ জন (আপনাসহ ৪) — এক কলে এর বেশি হলে '
+                    'ফোন গরম হয় ও LAN-এ সংযোগ ভাঙে',
+                    style: TextStyle(fontSize: 12)),
+                Flexible(
+                  child: ListView(
+                    shrinkWrap: true,
+                    children: [
+                      for (final p in others)
+                        CheckboxListTile(
+                          dense: true,
+                          contentPadding: EdgeInsets.zero,
+                          value: picked.containsKey(p.id),
+                          // সীমা ছুঁলে বাকিদের চেক বক্সই নিষ্ক্রিয় (409 নয়, আগেই থামে)
+                          onChanged: picked.containsKey(p.id) ||
+                                  picked.length < maxInvitees
+                              ? (on) {
+                                  setSheet(() {
+                                    if (on == true) {
+                                      picked[p.id] = p.name;
+                                    } else {
+                                      picked.remove(p.id);
+                                    }
+                                  });
+                                }
+                              : null,
+                          title: Text(p.name.isEmpty ? '—' : p.name),
+                        ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: FilledButton.icon(
+                    onPressed: picked.isEmpty
+                        ? null
+                        : () => Navigator.of(ctx).pop(Map<String, String>.of(picked)),
+                    icon: const Icon(Icons.groups),
+                    label: Text('ডাকুন${picked.isEmpty ? '' : ' (${picked.length})'}'),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    if (result == null || result.isEmpty || !mounted) return;
+    await Navigator.push(
+        context,
+        MaterialPageRoute(
+            builder: (_) => ChangeNotifierProvider<CallService>.value(
+                  value: context.read<CallService>(),
+                  child: GroupCallScreen(
+                      conversation: conv,
+                      outgoing: true,
+                      invitees: result),
+                )));
+    await _reload();
+  }
+
   Future<void> _showMembers() async {
     final provider = context.read<ChatProvider>();
     final conv = provider.conversationOf(widget.conversation.id) ??
@@ -267,13 +370,10 @@ class _ChatThreadScreenState extends State<ChatThreadScreen> {
         actions: [
           IconButton(
             tooltip: conv.isGroup
-                ? 'গ্রুপ কল পরের ধাপে (P৯/P১০)'
+                ? 'গ্রুপ কল (আপনাসহ সর্বোচ্চ ৪ জন)'
                 : (provider.anyPeerOnline(conv) ? 'অডিও কল' : 'কল — প্রতিপক্ষ সদ্যসক্রিয় নয়'),
-            icon: Icon(conv.isGroup ? Icons.videocam_off_outlined : Icons.call),
-            onPressed: conv.isGroup
-                ? () => ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-                    content: Text('গ্রুপ কল পরের ধাপে (P৯/P১০) — এখন শুধু ১-to-১')))
-                : _startCall,
+            icon: Icon(conv.isGroup ? Icons.groups : Icons.call),
+            onPressed: conv.isGroup ? _startGroupCall : _startCall,
           ),
           IconButton(
             tooltip: 'সদস্য / তথ্য',

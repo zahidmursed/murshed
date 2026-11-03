@@ -7,6 +7,7 @@ import '../models/call_models.dart';
 import '../models/chat_models.dart';
 import '../providers/chat_provider.dart';
 import '../screens/call_screen.dart';
+import '../screens/group_call_screen.dart';
 import '../services/call_ring_policy.dart';
 import '../services/call_service.dart';
 import '../utils/alert_helper.dart';
@@ -157,8 +158,11 @@ class _CallHostState extends State<CallHost> with WidgetsBindingObserver {
     // নতুন কথোপকথন লোকাল তালিকায় এখনো না-ও থাকতে পারে (কল-ই-প্রথম সংযোগ)
     final known = calls.convId.isEmpty ? null : _chat?.conversationOf(calls.convId);
     final conv = known ?? ChatConversation(id: calls.convId, title: calls.peerName);
-    pushRoot<void>((_) => CallScreen(conversation: conv, outgoing: false))
-        .then((_) => _ringShown = false);
+    // P৯: গ্রুপ ডাক → টাইল-স্ক্রিন (১-to-১-এর CallScreen ভাঙে না)
+    final screen = calls.isGroup
+        ? GroupCallScreen(conversation: conv, outgoing: false)
+        : CallScreen(conversation: conv, outgoing: false);
+    pushRoot<void>((_) => screen).then((_) => _ringShown = false);
   }
 
   /// অ্যাপ পেছনে — নেটিভ full-screen-intent নোটিফিকেশন (লক-স্ক্রিনে রিং UI)।
@@ -172,7 +176,7 @@ class _CallHostState extends State<CallHost> with WidgetsBindingObserver {
         ? 'কল চলছে'
         : (phase == CallPhase.outgoingRinging
             ? 'কল করা হচ্ছে…'
-            : 'ইনকামিং কল');
+            : (calls.isGroup ? 'গ্রুপ কলে ডাকা হয়েছে' : 'ইনকামিং কল'));
     final body = phase == CallPhase.active
         ? 'চাপ দিয়ে কলে ফিরুন'
         : '${calls.peerName.isEmpty ? 'নতুন কল' : calls.peerName} · চাপুন';
