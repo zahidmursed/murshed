@@ -13,10 +13,17 @@ function layout_header(string $title, ?array $user = null): void
         'teachers.php'  => 'শিক্ষক তালিকা',
         'teacher_invite.php' => 'শিক্ষক আমন্ত্রণ',
         'import_results.php' => 'নম্বর এন্ট্রি',
+        'attendance.php'     => 'হাজিরা',
+        'attendance_report.php' => 'হাজিরা রিপোর্ট',
         'report.php'    => 'রিপোর্ট',
         'sync_log.php'  => 'সিঙ্ক লগ',
+        'messages.php' => 'বার্তা লগ',
+        'chat_files.php' => 'চ্যাট ফাইল',
+        'call.php'      => 'লাইভ কল',
+        'docs_browser.php' => 'ডক ফোল্ডার',
         'backup.php'    => 'ব্যাকআপ',
         'users.php'     => 'ইউজার',
+        'registrations.php' => 'অ্যাপ আবেদন',
         'change_password.php' => 'পাসওয়ার্ড',
     ];
     $cur = basename((string)($_SERVER['SCRIPT_NAME'] ?? ''));
@@ -25,12 +32,12 @@ function layout_header(string $title, ?array $user = null): void
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title><?= h($title) ?> · Dakhila Camera Admin</title>
+<title><?= h($title) ?> · Jamiatussunnah Apps Admin</title>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <header class="top">
-  <div class="brand">📸 Dakhila Camera <span>Admin</span></div>
+  <div class="brand">📸 Jamiatussunnah Apps <span>Admin</span></div>
   <nav>
     <?php foreach ($nav as $file => $label): ?>
       <a href="<?= h($file) ?>"<?= $cur === $file ? ' class="on"' : '' ?>><?= h($label) ?></a>
@@ -59,7 +66,7 @@ function layout_footer(): void
     ?>
 </main>
 <footer class="foot">
-  Dakhila Camera — অফলাইন অ্যাপের সার্ভার-সাইড (XAMPP/MySQL) · এই প্যানেল কেবল <b>admin</b>-এর জন্য
+  Jamiatussunnah Apps — অফলাইন অ্যাপের সার্ভার-সাইড (XAMPP/MySQL) · এই প্যানেল কেবল <b>admin</b>-এর জন্য
 </footer>
 </body>
 </html>

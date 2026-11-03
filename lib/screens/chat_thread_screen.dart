@@ -1,0 +1,598 @@
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+
+import '../models/chat_models.dart';
+import '../providers/chat_provider.dart';
+import '../services/call_service.dart';
+import 'call_screen.dart';
+import '../widgets/contact_picker_sheet.dart';
+import '../widgets/online_dot.dart';
+
+/// একটি কথোপকথনের ভেতর (P১) — ১-to-১ ও গ্রুপ একই স্ক্রিনে।
+///
+/// বার্তার ক্রম **সার্ভারের `seq`** অনুযায়ী; ফোনের ঘড়ি কেবল অপেক্ষমাণ
+/// (pending) সারির সময়-ছাপাতে ব্যবহার হয়।
+class ChatThreadScreen extends StatefulWidget {
+  final ChatConversation conversation;
+  final Future<void> Function()? onOpen;
+
+  const ChatThreadScreen({super.key, required this.conversation, this.onOpen});
+
+  @override
+  State<ChatThreadScreen> createState() => _ChatThreadScreenState();
+}
+
+class _ChatThreadScreenState extends State<ChatThreadScreen> {
+  final _input = TextEditingController();
+  final _scroll = ScrollController();
+  List<ChatMessage> _messages = const [];
+
+  ChatProvider? _chat;
+  int _seenVersion = -1;
+
+  /// স্ক্রল-অবস্থা: নিচে থাকলে নতুন বার্তা স্বয়ংক্রিয়ভাবে দেখানো হয়, আর
+  /// ব্যবহারকারী ওপরে উঠে পড়ছেন [ _newWhileUp ] গুনে 'নতুন বার্তা' পিল দেখায় —
+  /// মাঝপথে টেনে নেওয়া পড়া ভাঙে, তাই জোর করা হয় না।
+  bool _atBottom = true;
+  int _newWhileUp = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    // প্রোভাইডারের নতুন বার্তা (poll tick বা ws-নোটিশ) এই স্ক্রিনেও আসতে হবে —
+    // ব্যবহারকারীর ফিডব্যাক: স্ক্রিন খোলা থাকলে বার্তা দেখাত না, বাইরে থেকে
+    // আবার ঢুকলে দেখাত (স্ক্রিন নিজের কপি ধরে রেখেছিল)।
+    _chat = context.read<ChatProvider>();
+    _chat!.addListener(_onChatChanged);
+    _scroll.addListener(_onScroll);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _open());
+  }
+
+  void _onScroll() {
+    if (!_scroll.hasClients) return;
+    final p = _scroll.position;
+    _atBottom = p.pixels >= p.maxScrollExtent - 120;
+    if (_atBottom && _newWhileUp != 0 && mounted) setState(() => _newWhileUp = 0);
+  }
+
+  @override
+  void dispose() {
+    _scroll.removeListener(_onScroll);
+    _chat?.removeListener(_onChatChanged);
+    _chat?.markOpen(null);
+    _input.dispose();
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  void _onChatChanged() {
+    final v = _chat?.messageVersion ?? -1;
+    if (v == _seenVersion) return;
+    _seenVersion = v;
+    _reload();
+  }
+
+  Future<void> _open() async {
+    _chat?.markOpen(widget.conversation.id);
+    await widget.onOpen?.call();
+    await _reload();
+    _scrollToEnd();
+  }
+
+  Future<void> _reload() async {
+    final before = _messages.length;
+    final msgs = await context.read<ChatProvider>().messagesOf(widget.conversation.id);
+    if (!mounted) return;
+    final added = msgs.length - before;
+    setState(() {
+      _messages = msgs;
+      if (added > 0) {
+        if (_atBottom) {
+          _newWhileUp = 0;     // নিচে ছিলেন — নতুন বার্তা সঙ্গে সঙ্গে দেখানো হয়
+        } else {
+          _newWhileUp += added; // ওপরে পড়ছেন — পিলে গুনে রাখি
+        }
+      }
+    });
+    if (added > 0 && _atBottom) _scrollToEnd(animate: true);
+  }
+
+  void _scrollToEnd({bool animate = false}) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_scroll.hasClients) return;
+      final target = _scroll.position.maxScrollExtent;
+      if (animate) {
+        _scroll.animateTo(target,
+            duration: const Duration(milliseconds: 260), curve: Curves.easeOut);
+        if (_newWhileUp != 0) setState(() => _newWhileUp = 0);
+      } else {
+        _scroll.jumpTo(target);
+      }
+    });
+  }
+
+  Future<void> _send() async {
+    final text = _input.text.trim();
+    if (text.isEmpty) return;
+    _input.clear();
+    final provider = context.read<ChatProvider>();
+    await provider.send(widget.conversation.id, text);
+    await _reload();
+    _scrollToEnd();
+  }
+
+  /// ১-to-১ অডিও কল — রিয়েলটাইম সোর্স না থাকলে স্ক্রিনই কারণ বলে (§২)
+  Future<void> _startCall() async {
+    final provider = context.read<ChatProvider>();
+    final conv = provider.conversationOf(widget.conversation.id) ?? widget.conversation;
+    if (provider.source == null || !(provider.source?.connected ?? false)) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('কলের জন্য রিয়েলটাইম সার্ভার লাগে — '
+            'node tool/realtime-server/server.js চালু করুন, নইলে ধীরগতিতে চলে'),
+      ));
+    }
+    if (!mounted) return;
+    await Navigator.push(
+        context,
+        MaterialPageRoute(
+            builder: (_) => ChangeNotifierProvider<CallService>.value(
+                  value: context.read<CallService>(),
+                  child: CallScreen(conversation: conv, outgoing: true),
+                )));
+    await _reload();
+  }
+
+  Future<void> _showMembers() async {
+    final provider = context.read<ChatProvider>();
+    final conv = provider.conversationOf(widget.conversation.id) ??
+        widget.conversation;
+    await showModalBottomSheet<void>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Padding(
+              padding: const EdgeInsets.all(12),
+              child: Text(conv.displayName,
+                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+            ),
+            Flexible(
+              child: ListView(
+                shrinkWrap: true,
+                children: [
+                  for (final p in conv.peers)
+                    ListTile(
+                      dense: true,
+                      leading: OnlineDot(online: provider.peerOnline(p.id, conv)),
+                      title: Text(p.isMe ? '${p.name} (আপনি)' : p.name),
+                      subtitle: Text(switch (p.memberRole) {
+                        'owner' => 'গ্রুপ মালিক',
+                        'admin' => 'অ্যাডমিন',
+                        _ => p.role == 'admin' ? 'প্রধান' : 'শিক্ষক',
+                      }),
+                    ),
+                ],
+              ),
+            ),
+            if (conv.isGroup)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        icon: const Icon(Icons.person_add, size: 18),
+                        label: const Text('সদস্য যোগ'),
+                        onPressed: () {
+                          Navigator.pop(ctx);
+                          _addMember();
+                        },
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        icon: const Icon(Icons.exit_to_app, size: 18),
+                        label: const Text('গ্রুপ ছাড়ুন'),
+                        onPressed: () async {
+                          Navigator.pop(ctx);
+                          await provider.groupAction(conv.id, 'leave', provider.meId);
+                          if (mounted) Navigator.pop(context);
+                        },
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _addMember() async {
+    final provider = context.read<ChatProvider>();
+    final conv = provider.conversationOf(widget.conversation.id) ??
+        widget.conversation;
+    final contacts = await provider.loadContacts();
+    if (!mounted) return;
+    final have = conv.peers.map((p) => p.id).toSet();
+    final candidates = contacts.where((c) => !have.contains(c.id)).toList();
+    if (candidates.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('যোগ করার মতো কেউ বাকি নেই')));
+      return;
+    }
+    await ContactPickerSheet.show(
+      context,
+      title: 'সদস্য যোগ করুন',
+      contacts: candidates,
+      onPick: (c) async {
+        await provider.groupAction(conv.id, 'add', c.id);
+        await _reload();
+      },
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final provider = context.watch<ChatProvider>();
+    final conv = provider.conversationOf(widget.conversation.id) ??
+        widget.conversation;
+    final meId = provider.meId;
+
+    return Scaffold(
+      appBar: AppBar(
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(conv.displayName,
+                style: const TextStyle(fontSize: 16), maxLines: 1,
+                overflow: TextOverflow.ellipsis),
+            Text(
+              conv.isGroup
+                  ? 'গ্রুপ • ${conv.peers.length} জন'
+                  : (provider.typingIn(conv.id) != null
+                  ? '${provider.authorName(conv.id, provider.typingIn(conv.id)!)} লিখছেন…'
+                  : (provider.anyPeerOnline(conv)
+                      ? 'অনলাইন'
+                      : (provider.degraded ? 'ধীরগতি' : 'সদ্য দেখা যায়নি'))),
+              style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.normal),
+            ),
+          ],
+        ),
+        actions: [
+          IconButton(
+            tooltip: conv.isGroup
+                ? 'গ্রুপ কল পরের ধাপে (P৯/P১০)'
+                : (provider.anyPeerOnline(conv) ? 'অডিও কল' : 'কল — প্রতিপক্ষ সদ্যসক্রিয় নয়'),
+            icon: Icon(conv.isGroup ? Icons.videocam_off_outlined : Icons.call),
+            onPressed: conv.isGroup
+                ? () => ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+                    content: Text('গ্রুপ কল পরের ধাপে (P৯/P১০) — এখন শুধু ১-to-১')))
+                : _startCall,
+          ),
+          IconButton(
+            tooltip: 'সদস্য / তথ্য',
+            icon: const Icon(Icons.people_outline),
+            onPressed: _showMembers,
+          ),
+        ],
+      ),
+      body: Column(
+        children: [
+          if (provider.lastError != null)
+            Material(
+              color: Colors.red.shade50,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                child: Text(provider.lastError!,
+                    style: TextStyle(fontSize: 12, color: Colors.red.shade800)),
+              ),
+            ),
+          Expanded(
+            child: Stack(
+              children: [
+                Positioned.fill(
+                  child: RefreshIndicator(
+                    onRefresh: _open,
+                    child: _messages.isEmpty
+                        ? ListView(
+                            physics: const AlwaysScrollableScrollPhysics(),
+                            children: [
+                              const SizedBox(height: 110),
+                              Center(
+                                child: Text('এখনো কোনো বার্তা নেই\nনিচে লিখে পাঠান',
+                                    textAlign: TextAlign.center,
+                                    style: TextStyle(color: Colors.grey.shade600)),
+                              ),
+                            ],
+                          )
+                        : ListView.builder(
+                            controller: _scroll,
+                            physics: const AlwaysScrollableScrollPhysics(),
+                            padding:
+                                const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                            itemCount: _messages.length,
+                            itemBuilder: (_, i) =>
+                                _bubble(_messages[i], conv, meId, provider),
+                          ),
+                  ),
+                ),
+                if (_newWhileUp > 0)
+                  Positioned(right: 14, bottom: 14, child: _newMessagesPill()),
+              ],
+            ),
+          ),
+          _composer(provider),
+        ],
+      ),
+    );
+  }
+
+  /// ওপরে উঠে পড়া অবস্থায় নতুন বার্তা এলে এই পিল — চাপলেই সবচেয়ে নতুন
+  /// বার্তায় নেমে যায় (জোর করে টানা হয় না, পড়া ভাঙে না)।
+  Widget _newMessagesPill() {
+    return Material(
+      color: Theme.of(context).colorScheme.primary,
+      shape: const StadiumBorder(),
+      elevation: 3,
+      child: InkWell(
+        customBorder: const StadiumBorder(),
+        onTap: () => _scrollToEnd(animate: true),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text('$_newWhileUpটি নতুন',
+                  style: const TextStyle(color: Colors.white, fontSize: 12)),
+              const SizedBox(width: 6),
+              const Icon(Icons.keyboard_arrow_down, color: Colors.white, size: 18),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _bubble(ChatMessage m, ChatConversation conv, String meId,
+      ChatProvider provider) {
+    if (m.kind == 'system') {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 6),
+        child: Center(
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+            decoration: BoxDecoration(
+              color: Colors.grey.shade200,
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Text(m.body,
+                style: TextStyle(fontSize: 11.5, color: Colors.grey.shade800)),
+          ),
+        ),
+      );
+    }
+    final mine = m.isMineBy(meId);
+    return Align(
+      alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
+      child: Container(
+        margin: const EdgeInsets.symmetric(vertical: 3),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        constraints: const BoxConstraints(maxWidth: 420),
+        decoration: BoxDecoration(
+          color: mine
+              ? Theme.of(context).colorScheme.primaryContainer
+              : Colors.grey.shade200,
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Column(
+          crossAxisAlignment:
+              mine ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+          children: [
+            if (!mine && conv.isGroup)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 2),
+                child: Text(provider.authorName(conv.id, m.authorId),
+                    style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                        color: Colors.blueGrey.shade700)),
+              ),
+            if (m.attachment != null)
+              _attachmentTile(m, provider, mine)
+            else
+              SelectableText(m.body, style: const TextStyle(fontSize: 14.5)),
+            // ফাইলের সঙ্গে টেক্সট থাকলে সেটি ক্যাপশন হিসেবে নিচে দেখানো হয়
+            if (m.attachment != null && m.body.trim().isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: Text(m.body, style: const TextStyle(fontSize: 13)),
+              ),
+            const SizedBox(height: 2),
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(_time(m.createdAt),
+                    style: TextStyle(fontSize: 10.5, color: Colors.grey.shade600)),
+                // ১-to-১: ওপাশ এই seq পর্যন্ত পড়ে থাকলে ✓✓ ( গ্রুপে অর্থহীন)
+                if (mine && !m.pending && !conv.isGroup) ...[
+                  const SizedBox(width: 3),
+                  Icon(
+                    m.serverSeq > 0 && m.serverSeq <= conv.peerReadSeq
+                        ? Icons.done_all
+                        : Icons.done,
+                    size: 13,
+                    color: m.serverSeq > 0 && m.serverSeq <= conv.peerReadSeq
+                        ? Colors.blue.shade600
+                        : Colors.grey.shade500,
+                  ),
+                ],
+                if (m.pending) ...[
+                  const SizedBox(width: 4),
+                  Icon(Icons.access_time, size: 12, color: Colors.grey.shade600),
+                ],
+                if (m.sendError != null) ...[
+                  const SizedBox(width: 6),
+                  InkWell(
+                    onTap: provider.busy ? null : () => provider.retry(m),
+                    child: Row(
+                      children: [
+                        Icon(Icons.error_outline,
+                            size: 13, color: Colors.red.shade700),
+                        const SizedBox(width: 2),
+                        Text('আবার পাঠান',
+                            style:
+                                TextStyle(fontSize: 10.5, color: Colors.red.shade700)),
+                      ],
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _composer(ChatProvider provider) {
+    return SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(10, 6, 10, 10),
+        child: Row(
+          children: [
+            IconButton(
+              // P৭: ফাইল সংযুক্তি (📎) — ছবি/ভিডিও/অডিও/ডকুমেন্ট
+              onPressed: provider.busy ? null : _attach,
+              icon: const Icon(Icons.attach_file, size: 22),
+              tooltip: 'ফাইল পাঠান',
+            ),
+            Expanded(
+              child: TextField(
+                controller: _input,
+                onChanged: (v) {
+                  if (v.trim().isNotEmpty) {
+                    provider.sendTyping(widget.conversation.id);
+                  }
+                },
+                minLines: 1,
+                maxLines: 4,
+                textInputAction: TextInputAction.send,
+                onSubmitted: (_) => _send(),
+                decoration: const InputDecoration(
+                  hintText: 'বার্তা লিখুন…',
+                  isDense: true,
+                  border: OutlineInputBorder(
+                      borderRadius: BorderRadius.all(Radius.circular(12))),
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            FilledButton(
+              onPressed: provider.busy ? null : _send,
+              child: provider.busy
+                  ? const SizedBox(
+                      width: 18, height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2))
+                  : const Icon(Icons.send, size: 18),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// ফাইল বেছে → আপলোদ (প্রগ্রেস বার্তা-ফুলারেই দেখায়)।
+  ///
+  /// `FileType.any`: অফিসের কাজে ছবি-ভিডিও-পিডি-এক্সেল সবই লাগে। সার্ভার
+  /// কিন্ড-সীমা (ছবি ১০ / ভিডিও ৫০ / অডিও-ডকুমেন্ট ২০MB), এক্সটেনশন-ব্লক আর
+  /// ম্যাজিক-বাইট নিজেই যাচাই করে — এখানে শুধু বেছে নেওয়া হয়।
+  Future<void> _attach() async {
+    final provider = context.read<ChatProvider>();
+    List<PlatformFile> files;
+    try {
+      files = await FilePicker.pickFiles(type: FileType.any);
+    } catch (e) {
+      debugPrint('Pick file error: $e');
+      return;
+    }
+    final path = files.isEmpty ? null : files.first.path;
+    if (path == null || !mounted) return;
+    await provider.sendFile(widget.conversation.id, path);
+    if (!mounted) return;
+    if (provider.lastError != null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(provider.lastError!), duration: const Duration(seconds: 4)));
+    }
+    await _reload();
+    _scrollToEnd();
+  }
+
+  /// ফাইল-বার্তার ফুল-উপযোগী বাবল (নাম, সাইজ, প্রগ্রেস/ডাউনলোড-অবস্থা)।
+  Widget _attachmentTile(ChatMessage m, ChatProvider provider, bool mine) {
+    final a = m.attachment!;
+    final up = provider.uploadProgressOf(m.clientId);
+    final down = provider.downloadProgressOf(m.clientId);
+    final icon = switch (a.kind) {
+      'image' => Icons.image_outlined,
+      'video' => Icons.movie_outlined,
+      'audio' => Icons.audiotrack,
+      _ => Icons.description_outlined,
+    };
+    return InkWell(
+      onTap: a.isReady && !m.pending ? () => provider.openAttachment(m) : null,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 26, color: Colors.blueGrey.shade700),
+          const SizedBox(width: 8),
+          Flexible(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(a.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 13.5)),
+                Text(a.sizeLabel,
+                    style:
+                        TextStyle(fontSize: 11, color: Colors.grey.shade600)),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          if (up > 0 && up < 1)
+            SizedBox(
+                width: 34,
+                height: 34,
+                child: CircularProgressIndicator(value: up, strokeWidth: 3))
+          else if (down > 0 && down < 1)
+            SizedBox(
+                width: 34,
+                height: 34,
+                child: CircularProgressIndicator(value: down, strokeWidth: 3))
+          else if (a.isReady && a.hasLocal)
+            Icon(Icons.cloud_done, size: 20, color: Colors.green.shade700)
+          else if (a.isReady)
+            const Icon(Icons.download_for_offline_outlined, size: 20)
+          else
+            const Icon(Icons.hourglass_bottom, size: 18),
+        ],
+      ),
+    );
+  }
+
+  static String _time(String? raw) {
+    final dt = DateTime.tryParse(raw ?? '');
+    if (dt == null) return '';
+    final l = dt.toLocal();
+    return '${l.hour.toString().padLeft(2, '0')}:'
+        '${l.minute.toString().padLeft(2, '0')}';
+  }
+}

@@ -1,0 +1,585 @@
+#!/usr/bin/env node
+/**
+ * tool/realtime-server/server.js — LAN চ্যাট/কলের রিয়েলটাইম সার্ভার (P২)।
+ *
+ * কেন Node, আর কেন **শূন্য ডিপেন্ডেন্সি**:
+ *  * XAMPP/Apache+PHP স্থায়ী কানেকশন ধরে রাখতে পারে না → একটা ছোট প্রসেস দরকার
+ *    (এই পিসিতে Node v24.18.0 ইনস্টলড — মাপা)।
+ *  * `ws` প্যাকেজ ইনস্টল করলে PC বদলানো/অফলাইনে আবার `npm install` লাগত;
+ *    WebSocket হ্যান্ডশেক+ফ্রেম (RFC 6455) ~১০০ লাইনে নিয়ন্ত্রিত, তাই স্বয়ং সম্পূর্ণ।
+ *  * **PHP-ই একমাত্র লেখক** (PLAN §৪.১): এটি MySQL ছোঁয় না, শুধু
+ *    `realtime_tail.php` পড়ে ও `ws_auth.php` দিয়ে অনুমোদন নেয়।
+ *  * বার্তার **ভেতরের কথা এখানে আসে না** — কেবল {conv, seq} নোটিফিকেশন।
+ *
+ * চলানোর নিয়ম (ডিবাগ):
+ *   node tool/realtime-server/server.js --api-base http://127.0.0.1/Jamiatussunnah_apps
+ * প্রোডাকশনের মতো চালু: `tool/install-realtime-service.ps1` (Windows টাস্ক)।
+ */
+'use strict';
+
+const http = require('http');
+const crypto = require('crypto');
+const fs = require('fs');
+const path = require('path');
+const { URL } = require('url');
+
+// --------------------------------------------------------------- কনফিগ
+const argv = process.argv.slice(2);
+const opt = (flag, dflt) => {
+  const i = argv.indexOf(flag);
+  return i >= 0 && argv[i + 1] ? argv[i + 1] : dflt;
+};
+
+const PORT = parseInt(opt('--port', '8090'), 10);
+const HOST = opt('--host', '0.0.0.0');            // LAN থেকে ফোন আসবে
+const API_BASE = opt('--api-base', 'http://127.0.0.1/Jamiatussunnah_apps');
+// কী-ফাইল: PHP `realtime_authorize()` যেখানে লেখে — **ওয়েবরুটের** uploads/
+// (এই রিপো-রুটই ওয়েবরুট, তাই `api/../uploads` = এখানে)। সেটি `*.key`-এ 403।
+const KEY_FILE = opt('--key-file',
+  path.join(__dirname, '..', '..', 'uploads', 'realtime.key'));
+const TAIL_MS = parseInt(opt('--tail-ms', '400'), 10);   // ≤~৪৫০ মি.সে. ল্যাটেন্সি
+// P২.৩ প্রেজেন্স-জানালা: মৃত সকেট কত তাড়াতাড়ি ধরা পড়ে।
+// মাপা: সোজা ws-এ RST সঙ্গে সঙ্গেই ধরে ('close' ইভেন্ট, R১৬ ms≈০), কিন্তু
+// **wss/Apache `mod_proxy_wstunnel`-এর ভেতর দিয়ে ক্লায়েন্টের RST/Fin উপরে
+// দেরিতে পৌঁছায়** (মাপা: FIN-এ ~১২ সে.; RST-এ আরও বেশি) — তাই সেখানে একমাত্র
+// সহারা পিং/পং টাইমআউট। জানালা ৫+১০ সে. = সর্বোচ্চ ~১৫ সে. (আগে ১৫+৩৫ = ৫০ সে.),
+// ফোন কম্পটিভ: অফলাইন প্রেরককে `signal:undelivered`-ও তত দ্রুত ফেরত যায়।
+const PING_MS = parseInt(opt('--ping-ms', '5000'), 10);
+const ALIVE_MS = parseInt(opt('--alive-ms', '10000'), 10);
+const AUTH_MS = parseInt(opt('--auth-ms', '5000'), 10);
+// V3 #৫৯ (পরের অর্ধ): inbound frame-এর স্লাইডিং-উইন্ডো লিমিট — ফ্লাড/লুপ
+// আটকায়, মানুষকে ছুঁয়েও না। মানুষের স্বাভাবিক চাপ (বার্তা + typing ২সে.
+// থ্রোটল + read + সিগন্যাল-অ্যাক) ৬০ সে.-এর ভেতর ১২০-এর অনেক নিচে থাকে;
+// R৬-এর ৫-বার্স্ট আর গেটের সিগন্যাল-সিকোয়েন্সও নিরাপদ সীমার ভেতরে।
+const MSGS_PER_MIN = parseInt(opt('--msg-per-min', '120'), 10);
+// R-৯-এর দ্বিতীয় অর্ধ: রিং-অ্যাক। টানেল মরা সকেট ধরে রাখলে Node-কে "সকেট
+// আছে" বোঝে, কিন্তু বার্তা অন্ধকারে হারায় — তাই ক্যালি অ্যাপ `event:'ack'`
+// পাঠায়; না-এলে প্রেরককে ৬ সে.-এর মধ্যে `signal:unconfirmed` জানানো হয়
+// (পুরোনো APK অ্যাক পাঠায় না → তখন এটি কেবল নরম নোটিশ, কল বন্ধ হয় না)।
+const ACK_MS = parseInt(opt('--ack-ms', '6000'), 10);
+
+const log = (...a) => console.log(new Date().toISOString(), ...a);
+
+let secret = '';
+function readSecret() {
+  try {
+    const s = fs.readFileSync(KEY_FILE, 'utf8').trim();
+    if (/^[0-9a-f]{16,128}$/i.test(s)) { secret = s.toLowerCase(); return true; }
+  } catch (_) { /* PHP প্রথম কলে তৈরি করে দেবে — পরের টেইলে ধরা পড়বে */ }
+  return false;
+}
+readSecret();
+
+// ------------------------------------------- PHP-এর লুপব্যাক HTTP কল
+function phpCall(pathname, { method = 'GET', query = null, token = null, body = null } = {}) {
+  return new Promise((resolve, reject) => {
+    const u = new URL(API_BASE + pathname);
+    if (query) for (const [k, v] of Object.entries(query)) u.searchParams.set(k, v);
+    const headers = { 'Accept': 'application/json' };
+    if (token) headers['Authorization'] = 'Bearer ' + token;
+    const payload = body ? JSON.stringify(body) : null;
+    if (payload) {
+      headers['Content-Type'] = 'application/json; charset=utf-8';
+      headers['Content-Length'] = Buffer.byteLength(payload);
+    }
+    const req = http.request(
+      { hostname: u.hostname, port: u.port || 80, path: u.pathname + u.search, method, headers },
+      (res) => {
+        let data = '';
+        res.on('data', (c) => { data += c; if (data.length > 4e6) res.destroy(); });
+        res.on('end', () => {
+          let json = null;
+          try { json = JSON.parse(data); } catch (_) { /* BAD_JSON */ }
+          resolve({ status: res.statusCode, json });
+        });
+      });
+    req.setTimeout(4000, () => req.destroy(new Error('php-timeout')));
+    req.on('error', reject);
+    if (payload) req.write(payload);
+    req.end();
+  });
+}
+
+// --------------------------------------------------- RFC 6455 ফ্রেম
+const EMPTY_FRAME = Buffer.alloc(0);
+
+function decodeFrame(buf) {
+  // {opcode, payload, fin, consumed} | null (অপর্যাপ্ত)
+  if (buf.length < 2) return null;
+  const b0 = buf[0], b1 = buf[1];
+  const fin = (b0 & 0x80) !== 0;
+  const opcode = b0 & 0x0f;
+  const masked = (b1 & 0x80) !== 0;
+  let len = b1 & 0x7f;
+  let off = 2;
+  if (len === 126) {
+    if (buf.length < off + 2) return null;
+    len = buf.readUInt16BE(off); off += 2;
+  } else if (len === 127) {
+    if (buf.length < off + 8) return null;
+    const big = buf.readBigUInt64BE(off);
+    if (big > 1048576n) return { error: 'too-big' };
+    len = Number(big); off += 8;
+  }
+  let maskKey = null;
+  if (masked) {
+    if (buf.length < off + 4) return null;
+    maskKey = buf.subarray(off, off + 4); off += 4;
+  }
+  if (buf.length < off + len) return null;
+  let payload = buf.subarray(off, off + len);
+  if (masked) {
+    const out = Buffer.allocUnsafe(len);
+    for (let i = 0; i < len; i++) out[i] = payload[i] ^ maskKey[i & 3];
+    payload = out;
+  }
+  return { fin, opcode, payload: Buffer.from(payload), consumed: off + len };
+}
+
+function encodeFrame(opcode, payload) {
+  const len = payload.length;
+  let header;
+  if (len < 126) { header = Buffer.alloc(2); header[1] = len; }
+  else if (len < 65536) { header = Buffer.alloc(4); header[1] = 126; header.writeUInt16BE(len, 2); }
+  else { header = Buffer.alloc(10); header[1] = 127; header.writeBigUInt64BE(BigInt(len), 2); }
+  header[0] = 0x80 | opcode;
+  return Buffer.concat([header, payload]);
+}
+
+const OP = { TEXT: 1, CLOSE: 8, PING: 9, PONG: 10 };
+
+function send(sock, obj) {
+  if (!sock.writable || !sock._open) return;
+  try { sock.write(encodeFrame(OP.TEXT, Buffer.from(JSON.stringify(obj)))); }
+  catch (e) { sock.destroy(); }
+}
+
+// ------------------------------------------------------ সকেট-রাজ্য
+const sockets = new Map();       // sock → {token,user_id,role,convs:Set,alive,isAlive}
+const pendingRings = new Map();  // "call_id:to" → {sock, to, conv, callId, timer}
+const byUser = new Map();       // user_id → Set<sock>
+let tailCursor = 0;              // messages.id কার্সর (গ্লোবাল)
+let tailFails = 0;
+const startedAt = Date.now();
+
+/**
+ * `auth_tokens.last_seen_at` তাজা করা — PHP-ই একমাত্র লেখক (§৪.১), তাই এটিও
+ * PHP-কল। REST অনুরোধ এটি নিজেই করে; এখানে ধরা হয় **শুধু ws-সেশন** (ট্যাবে
+ * বসে থাকা কিন্তু HTTP-কল না-করা ফোন) ও ডিসকানেক্টের সঠিক মুহূর্ত।
+ */
+function touch(st) {
+  if (!st || !st.user_id || !st.tokenHint) return;
+  phpCall('/api/ws_touch.php', { method: 'POST', token: st.tokenHint, body: {} })
+    .catch(() => { /* ব্যর্থতা চুপ করে উপেক্ষা — presence তোলাই থাকে */ });
+}
+
+function joinConv(sock, conv) {
+  const st = sockets.get(sock);
+  if (!st || st.convs.has(conv)) return;
+  st.convs.add(conv);
+}
+
+function broadcastToConv(conv, obj, exceptSock) {
+  let n = 0;
+  for (const [sock, st] of sockets) {
+    if (sock === exceptSock) continue;
+    if (st.convs.has(conv)) { send(sock, obj); n++; }
+  }
+  return n;
+}
+
+/**
+ * কথোপকথনের সদস্যপদ PHP-তেই আছে — এই সকেটের টোকেন দিয়ে সেটি জিজ্ঞেস করে
+ * সদস্য-সেট ফেরায় (মিল না খাওয়া/সদস্য না-থাকলে null)। ফলাফল সকেট-ক্যাশে
+ * থাকে, তাই একটি কনেরশনে প্রতি conv-এ একবারই PHP-কল।
+ *
+ * কেন দরকার: কানেক্ট-সময় PHP যে `conversations[]` দিয়েছিল, তারপর **নতুন
+ * কথোপকথন খুললে** সেটি কোনো সকেটের সাবস্ক্রিপশনেই থাকে না — ফলে পুরোনো
+ * `signal` রিলে (শুধু সাবস্ক্রাইবারকে পাঠাত) রিং নীরবে ফেলে দিত। এটি সে-পথ
+ * খোলে ও `to`-যাচাই করে।
+ */
+function verifyConv(sock, st, conv) {
+  const hit = st.members.get(conv);
+  if (hit) return Promise.resolve(hit);
+  return phpCall('/api/ws_auth.php',
+    { method: 'POST', token: st.tokenHint || '', body: { conversation_id: conv, origin: st.origin || '' } })
+    .then((r) => {
+      if (!r.json || r.json.ok !== true || r.json.allowed !== true) return null;
+      const set = new Set(Array.isArray(r.json.members) ? r.json.members : []);
+      if (!set.has(st.user_id)) return null;   // নিজের সদস্যপদ PHP-তে নেই → না
+      st.members.set(conv, set);
+      joinConv(sock, conv);                     // এই conv-এর ব্রডকাস্টও পাবে
+      return set;
+    });
+}
+
+/**
+ * কল-সিগন্যাল রিলে — `to` থাকলে শুধু সেই ইউজারের সকেটে (PHP-যাচাই করা
+ * সদস্য), না থাকলে পুরো কথোপকথনের সাবস্ক্রাইবারে। গ্রাহকের সকেট না-মিললে
+ * প্রেরককে `signal:undelivered` দিয়ে জানিয়ে দেওয়া হয় — নীরবে হারায় না
+ * (ফিল্ড-ফিডব্যাক: "কল দিলে অন্য মোবাইলে কোনো একশন হয় না")।
+ */
+function relaySignal(sock, st, conv, to, out, members) {
+  let n = 0;
+  if (to) {
+    if (!members.has(to)) return send(sock, { type: 'error', error: 'NOT_MEMBER', conv, to });
+    for (const s of (byUser.get(to) || [])) {
+      if (s === sock) continue;
+      const rs = sockets.get(s);
+      if (!rs) continue;
+      joinConv(s, conv);      // ধরার পর যেন offer/answer/ICE-ও পায়
+      send(s, out);
+      n++;
+    }
+  } else {
+    n = broadcastToConv(conv, out, sock);
+  }
+  if (!n && to) {
+    send(sock, {
+      type: 'signal:undelivered', conv, to,
+      event: out.event, call_id: out.call_id,
+    });
+  } else if (n && to && out.event === 'ring') {
+    // সকেট পাওয়া গেছে — এখন *নিশ্চিত* হওয়া পর্যন্ত দেখা হয় (R-৯)
+    watchRing(sock, conv, to, String(out.call_id || ''));
+  } else if (n && to && ['hangup', 'accept', 'cancel', 'decline'].includes(out.event)) {
+    clearRing(String(out.call_id || ''), to);   // কল শেষ/ধরা — এই পিয়ারের নজর রেহাই
+  }
+  return n;
+}
+
+/**
+ * রিং-নজর — **গ্রুপ-নিরাপদ কী**: `call_id + ':' + to`। একই কলে ৩ জনকে ডাকলে
+ * প্রত্যেকের অ্যাক আলাদাভাবে দেখা হয় — একজন অ্যাক না-দিলেও বাকিদের নজর ভাঙে না
+ * (P৯ মেশে এটিই শর্ত; `call_id`-একায় কী রাখলে তিনজনের নজর মিশে যেত)।
+ * `ACK_MS`-এর ভেতর `event:'ack'` না-এলে প্রেরককে `signal:unconfirmed` —
+ * "সকেট ছিল, নিশ্চিতকরণ ফেরেনি" (wss টানেলের কালো-গর্তের লক্ষণ; পুরোনো APK-তে
+ * অ্যাক-কোড নেই, তাই এটি কল থামায় না, শুধু জানায়)।
+ */
+function ringKey(callId, to) { return String(callId) + ':' + String(to); }
+
+function watchRing(sock, conv, to, callId) {
+  if (!callId || !to) return;
+  const key = ringKey(callId, to);
+  clearRingKey(key);
+  const timer = setTimeout(() => {
+    const w = pendingRings.get(key);
+    pendingRings.delete(key);
+    if (!w) return;
+    send(w.sock, { type: 'signal:unconfirmed', conv: w.conv, to: w.to, call_id: callId });
+    log('RING_UNCONFIRMED', String(w.to).slice(0, 8), 'call=' + String(callId).slice(0, 8)
+      + ' after_ms=' + ACK_MS);
+  }, ACK_MS);
+  pendingRings.set(key, { sock: sock, to: to, conv: conv, callId: String(callId), timer: timer });
+}
+
+function clearRingKey(key) {
+  const w = pendingRings.get(key);
+  if (!w) return;
+  clearTimeout(w.timer);
+  pendingRings.delete(key);
+}
+
+/** নজর মুছা — `to` দিলে শুধু সেই পিয়ারের, না দিলে ঐ কলের সব নজর। */
+function clearRing(callId, to) {
+  if (to) { clearRingKey(ringKey(callId, to)); return; }
+  for (const [k, w] of pendingRings) {
+    if (w.callId === String(callId)) clearRingKey(k);
+  }
+}
+
+/** ক্যালি থেকে অ্যাক এলে: নজর শেষ + প্রেরককে ইতিমধ্যেই সিগন্যাল হিসেবে রিলে করা হয়েছে। */
+function resolveRing(callId, userId) {
+  const key = ringKey(callId, userId);
+  if (!pendingRings.has(key)) return false;
+  clearRingKey(key);
+  log('RING_ACKED', String(userId).slice(0, 8), 'call=' + String(callId).slice(0, 8));
+  return true;
+}
+
+function presenceSnapshot() {  const seen = new Map(); // user_id → since
+  for (const [, st] of sockets) {
+    if (!st.user_id) continue;
+    if (!seen.has(st.user_id)) seen.set(st.user_id, st.since);
+  }
+  return [...seen.entries()].map(([id, since]) => ({ user_id: id, since }));
+}
+
+function publishPresence() {
+  const snap = presenceSnapshot();
+  for (const [sock] of sockets) send(sock, { type: 'presence', online: snap });
+}
+
+// --------------------------------------------- টেইল (PHP → নোটিফিকেশন)
+async function tailOnce() {
+  if (!secret) readSecret();
+  // কী এখনো নেই → তবু একটি কল: PHP-র realtime_authorize() নিজেই
+  // `uploads/realtime.key` তৈরি করে ফেলে, পরের টেইলে তা ধরা পড়ে।
+  let res;
+  try {
+    res = await phpCall('/api/realtime_tail.php', {
+      query: { since_id: String(tailCursor), key: secret },
+    });
+  } catch (e) {
+    noteTailFailure('network: ' + e.message);
+    return;
+  }
+  if (!res.json || res.json.ok !== true) {
+    noteTailFailure('http ' + res.status + ' ' + (res.json && res.json.error));
+    return;
+  }
+  tailFails = 0;
+  const evs = res.json.events || [];
+  for (const ev of evs) {
+    tailCursor = Math.max(tailCursor, ev.id);
+    broadcastToConv(ev.conv, {
+      type: 'message:new', conv: ev.conv, seq: ev.seq,
+      author: ev.author, kind: ev.kind, deleted: !!ev.deleted,
+    });
+  }
+  if (evs.length >= 200) setImmediate(tailOnce); // বড় ব্যাচে দেরি করবে না
+}
+
+function noteTailFailure(why) {
+  tailFails++;
+  if (tailFails === 1 || tailFails % 20 === 0) log('TAIL_FAIL', why);
+  if (!secret && tailFails % 25 === 0) readSecret();
+}
+
+// --------------------------------------------------------- HTTP (/health)
+const server = http.createServer((req, res) => {
+  const u = (req.url || '').split('?')[0];
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  if (u === '/health') {
+    res.end(JSON.stringify({
+      ok: true,
+      up_s: Math.round((Date.now() - startedAt) / 1000),
+      sockets: sockets.size,
+      users: byUser.size,
+      tail_id: tailCursor,
+      tail_fails: tailFails,
+      has_key: !!secret,
+      ping_ms: PING_MS, alive_ms: ALIVE_MS,   // P২.৩: প্রেসেন্স-নীতি দৃশ্যমান
+      api_base: API_BASE,
+    }));
+    return;
+  }
+  res.statusCode = 404;
+  res.end(JSON.stringify({ ok: false, error: 'NOT_FOUND' }));
+});
+
+// --------------------------------------------------- WebSocket আপগ্রেড
+server.on('upgrade', (req, socket) => {
+  const key = req.headers['sec-websocket-key'];
+  if (!key) { socket.destroy(); return; }
+  const accept = crypto.createHash('sha1')
+    .update(key + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64');
+  socket.write('HTTP/1.1 101 Switching Protocols\r\n'
+    + 'Upgrade: websocket\r\nConnection: Upgrade\r\n'
+    + `Sec-WebSocket-Accept: ${accept}\r\n\r\n`);
+
+  const token = (req.headers.authorization || '').replace(/^Bearer\s+/i, '');
+  // ব্রাউজার কানেক্টে `Origin` থাকে (Flutter পাঠায় না) — অনুমোদনের সিদ্ধান্ত
+  // PHP-তেই, তাই এটি শুধু *বহন* করে দেওয়া হয় (V3 #৫৯)
+  const origin = String(req.headers.origin || '');
+  socket._open = true;
+  socket._buf = EMPTY_FRAME;
+  socket._frag = [];
+  const st = { user_id: null, role: null, convs: new Set(), members: new Map(),
+               alive: true, since: Date.now(), isAlive: true, tokenHint: token,
+               origin: origin, recent: [] };
+  sockets.set(socket, st);
+  socket.on('close', () => dropSocket(socket));
+  socket.on('error', () => dropSocket(socket));
+  socket.on('data', (chunk) => onData(socket, chunk));
+
+  if (!token) {
+    send(socket, { type: 'error', error: 'NO_TOKEN' });
+    dropSocket(socket);
+    return;
+  }
+  // অনুমোদন PHP-তেই (auth_tokens এক সত্য-উৎস); নির্দিষ্ট সময়ের বেশি হলে বন্ধ
+  const timeout = setTimeout(() => {
+    if (!st.user_id) { send(socket, { type: 'error', error: 'AUTH_TIMEOUT' }); dropSocket(socket); }
+  }, AUTH_MS);
+  phpCall('/api/ws_auth.php', { method: 'POST', token, body: { origin: st.origin || '' } })
+    .then((r) => {
+      clearTimeout(timeout);
+      if (!r.json || r.json.ok !== true || !r.json.user_id) {
+        send(socket, { type: 'error', error: (r.json && r.json.error) || 'BAD_TOKEN' });
+        dropSocket(socket);
+        return;
+      }
+      st.user_id = r.json.user_id;
+      st.role = r.json.role || 'teacher';
+      for (const c of (r.json.conversations || [])) st.convs.add(c);
+      if (!byUser.has(st.user_id)) byUser.set(st.user_id, new Set());
+      byUser.get(st.user_id).add(socket);
+      socket._open = true;
+      touch(st);                       // ws-দখলও "সদ্য সক্রিয়" গণনা হয়
+      send(socket, {
+        type: 'ready', user_id: st.user_id, role: st.role,
+        conversations: [...st.convs], server_time: Date.now(),
+      });
+      publishPresence();
+      log('AUTH_OK', st.user_id.slice(0, 8), 'convs=' + st.convs.size,
+        'sockets=' + sockets.size);
+    })
+    .catch((e) => {
+      clearTimeout(timeout);
+      send(socket, { type: 'error', error: 'AUTH_UNAVAILABLE' });
+      log('AUTH_ERR', e.message);
+      dropSocket(socket);
+    });
+});
+
+function dropSocket(socket) {
+  const st = sockets.get(socket);
+  sockets.delete(socket);
+  socket._open = false;
+  // প্রেরকের সকেট মরলে তার নজরও বাতিল (মৃত সকেটে লিখব না)
+  for (const [cid, w] of pendingRings) {
+    if (w.sock === socket) clearRingKey(cid);
+  }
+  if (st && st.user_id) {
+    touch(st);                         // শেষ সক্রিয়তা = এই মুহূর্ত
+    const set = byUser.get(st.user_id);
+    if (set) { set.delete(socket); if (!set.size) byUser.delete(st.user_id); }
+    publishPresence();
+  }
+  try { socket.destroy(); } catch (_) { /* already gone */ }
+}
+
+function onData(socket, chunk) {
+  const st = sockets.get(socket);
+  if (!st) return;
+  socket._buf = Buffer.concat([socket._buf, chunk]);
+  if (socket._buf.length > 2 * 1024 * 1024) { dropSocket(socket); return; }
+  for (;;) {
+    const f = decodeFrame(socket._buf);
+    if (!f) return;
+    if (f.error) { dropSocket(socket); return; }
+    socket._buf = socket._buf.subarray(f.consumed);
+    if (f.opcode === OP.CLOSE) {
+      try { socket.write(encodeFrame(OP.CLOSE, EMPTY_FRAME)); } catch (_) { }
+      dropSocket(socket); return;
+    }
+    if (f.opcode === OP.PING) { socket.write(encodeFrame(OP.PONG, f.payload)); continue; }
+    if (f.opcode === OP.PONG) { st.isAlive = true; continue; }
+    if (f.opcode === OP.TEXT) {
+      let text = f.payload.toString('utf8');
+      if (!f.fin) { socket._frag.push(text); continue; }
+      if (socket._frag.length) { text = socket._frag.join('') + text; socket._frag = []; }
+      onMessage(socket, st, text);
+    }
+  }
+}
+
+/** ৬০ সে.-এর স্লাইডিং উইন্ডোয় inbound ফ্রেম-গণনা; সীমা ছুঁলে `true`। */
+function overRate(st) {
+  const now = Date.now();
+  if (!st.recent) st.recent = [];
+  st.recent.push(now);
+  // উইন্ডোর বাইরেরগুলো ফেলে দেওয়া — লিস্ট কখনো অসীমে বাড়বে না
+  const cutoff = now - 60000;
+  while (st.recent.length && st.recent[0] <= cutoff) st.recent.shift();
+  if (st.recent.length > 1000) st.recent.splice(0, st.recent.length - 1000);
+  return st.recent.length > MSGS_PER_MIN;
+}
+
+function onMessage(socket, st, text) {
+  let m;
+  try { m = JSON.parse(text); } catch (_) { return send(socket, { type: 'error', error: 'BAD_JSON' }); }
+  st.isAlive = true;
+
+  // ফ্লাড-লিমিট (V3 #৫৯): ৬০ সে. স্লাইডিং উইন্ডোয় `MSGS_PER_MIN`-এর বেশি
+  // inbound ফ্রেম = প্রোগ্রাম-স্তরে অস্বাভাবিক → বাংলা-বার্তাসহ সকেট বন্ধ।
+  if (st.throttled) return;                  // ইতিমধ্যে বন্ধ-পথে, আর কিছু করি না
+  if (overRate(st)) {
+    st.throttled = true;
+    send(socket, { type: 'error', error: 'RATE_LIMITED', limit_per_min: MSGS_PER_MIN });
+    log('RATE_LIMITED', String(st.user_id || '?').slice(0, 8), 'per_min=' + MSGS_PER_MIN);
+    setTimeout(() => dropSocket(socket), 150);   // এরর-ফ্রেমটি আগে পৌঁছাক
+    return;
+  }
+
+  const type = m.type;
+
+  if (type === 'subscribe') {
+    const conv = String(m.conv || '');
+    if (!conv) return;
+    // membership-সিদ্ধান্ত PHP-তেই (Node অনুমান করে না)
+    phpCall('/api/ws_auth.php', { method: 'POST', token: st.tokenHint || '', body: { conversation_id: conv, origin: st.origin || '' } })
+      .then((r) => {
+        if (r.json && r.json.ok === true && r.json.allowed === true) {
+          joinConv(socket, conv);
+          send(socket, { type: 'subscribed', conv });
+        } else {
+          send(socket, { type: 'error', error: 'NOT_MEMBER', conv });
+        }
+      })
+      .catch(() => send(socket, { type: 'error', error: 'AUTH_UNAVAILABLE', conv }));
+    return;
+  }
+
+  if (type === 'typing') {
+    const conv = String(m.conv || '');
+    if (conv && st.convs.has(conv)) {
+      broadcastToConv(conv, { type: 'typing', conv, from: st.user_id }, socket);
+    }
+    return;
+  }
+
+  if (type === 'read') {
+    const conv = String(m.conv || '');
+    if (conv && st.convs.has(conv)) {
+      broadcastToConv(conv, { type: 'read', conv, by: st.user_id, seq: m.seq || 0 }, socket);
+    }
+    return;
+  }
+
+  // P৪/পরে: কল-সিগন্যালিং (offer/answer/ICE/ring/accept/reject/hangup)
+  // — Node কিছুই সংরক্ষণ করে না, শুধু PHP-যাচাই করা সদস্যদের মধ্যে পাঠায়।
+  if (type === 'signal') {
+    const conv = String(m.conv || '');
+    if (!conv || !st.user_id) return;
+    const to = m.to ? String(m.to) : '';
+    // ক্যালি-অ্যাপের নিশ্চিতকরণ — নজরের টাইমার বাতিল (রিলে নিচেই হবে)
+    if (m.event === 'ack') resolveRing(String(m.call_id || ''), st.user_id);
+    const out = {
+      type: 'signal', conv, from: st.user_id,
+      call_id: m.call_id || null, to: to || null,
+      event: m.event || null,
+      payload: m.payload === undefined ? null : m.payload,
+    };
+    verifyConv(socket, st, conv)
+      .then((members) => {
+        if (!members) return send(socket, { type: 'error', error: 'NOT_MEMBER', conv });
+        relaySignal(socket, st, conv, to, out, members);
+      })
+      .catch(() => send(socket, { type: 'error', error: 'AUTH_UNAVAILABLE', conv }));
+    return;
+  }
+
+  if (type === 'ping') return send(socket, { type: 'pong', t: m.t });
+}
+
+// ---------------------------------------------------- টাইমার
+setInterval(() => { tailOnce().catch(() => { }); }, TAIL_MS);
+setInterval(() => {
+  for (const [sock, st] of sockets) {
+    if (!st.isAlive) { dropSocket(sock); continue; }
+    st.isAlive = false;
+    try { sock.write(encodeFrame(OP.PING, EMPTY_FRAME)); } catch (_) { dropSocket(sock); }
+  }
+}, PING_MS);
+setInterval(publishPresence, ALIVE_MS);
+// P২.৩: সক্রিয় সকেটগুলোর last_seen ৬০ সে. পরপর তাজা (REST-কল না-করলেও)
+setInterval(() => { for (const [, st] of sockets) touch(st); }, 60000);
+
+server.listen(PORT, HOST, () => {
+  log('LISTENING', HOST + ':' + PORT, 'api=' + API_BASE, 'tail=' + TAIL_MS + 'ms',
+    'key=' + (secret ? 'yes' : 'no (PHP প্রথম কলে বানাবে)'));
+});
+
+process.on('SIGINT', () => { log('STOPPING'); process.exit(0); });

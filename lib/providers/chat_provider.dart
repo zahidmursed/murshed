@@ -1,0 +1,661 @@
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../db/chat_dao.dart';
+import '../models/chat_models.dart';
+import '../models/sync_models.dart';
+import '../services/chat_service.dart';
+import '../services/file_transfer.dart';
+import '../services/ws_message_source.dart';
+import '../services/sync_api.dart';
+import '../utils/alert_helper.dart';
+import '../utils/gallery_saver.dart';
+import '../utils/lan_tls.dart';
+
+/// চ্যাট-স্টেট (P১) — তালিকা, খোলা কথোপকথনের বার্তা, পাঠানো-অবস্থা।
+///
+/// `TeacherProvider`-এরই মতো `ChangeNotifier`; `SyncService`-এর মতো
+/// অফলাইন-ফার্স্ট — লগইন না থাকলে বা সার্ভার না দেখলেও স্ক্রিন খালি-না-হয়ে
+/// লোকাল কপি দেখায়।
+class ChatProvider extends ChangeNotifier {
+  final SharedPreferences prefs;
+  final ChatDao dao;
+
+  List<ChatConversation> _conversations = const [];
+  final Map<String, List<ChatMessage>> _threads = {};
+  String _meId = '';
+  bool _loadingList = false;
+  bool _busy = false;
+
+  /// সর্বশেষ ব্যর্থতা (সার্ভার/অনুমোদন) — UI-তে ছোট ইনলাইন-বার্তা।
+  String? lastError;
+
+  /// রিয়েলটাইম presence (ws সার্ভারের সকেট-টেবিল) — খালি হলে সার্ভার-এসে
+  /// আনুমানিক `conv.online`-ই ব্যবহার হয়।
+  Set<String> _onlineIds = const {};
+  bool _degraded = false;
+  final Map<String, DateTime> _typing = {};
+  String _transportLabel = '';
+
+  bool get degraded => _degraded;
+  String get transportLabel => _transportLabel;
+
+  /// এই ইউজার এখন LAN-এ অনলাইন? (প্রথমে ws, না থাকলে সার্ভার-আনুমানিক)
+  bool isOnline(String userId, {Set<String> fallbackFromConv = const {}}) =>
+      _onlineIds.isNotEmpty ? _onlineIds.contains(userId) : fallbackFromConv.contains(userId);
+
+  /// ব্যাকগ্রাউন্ড পুলার; P২-এ একই জায়গায় WebSocket বসবে।
+  MessageSource? _source;
+  PollingMessageSource? get polling => _source is PollingMessageSource
+      ? _source as PollingMessageSource
+      : null;
+
+  ChatProvider({required this.prefs, ChatDao? dao})
+      : dao = dao ?? ChatDao.instance {
+    // P৫ টগল প্রিফারেন্স থেকে ধরা (ডিফল্ট চালু — ব্যাখ্যা getter-এ)
+    _keepAlive = prefs.getBool(kKeepAlivePref) ?? true;
+  }
+
+  List<ChatConversation> get conversations => _conversations;
+  List<ChatContact> get contacts => _contacts;
+
+  /// অংশগ্রহণকারী (`users` অ্যাকাউন্ট) — ১-to-১/গ্রুপ খোলার পাতার জন্য।
+  List<ChatContact> _contacts = const [];
+  Future<List<ChatContact>> loadContacts() async {
+    if (!_settings.isLoggedIn) {
+      lastError = 'লগইন প্রয়োজন — সেটিংস → সার্ভার সিঙ্ক';
+      notifyListeners();
+      return const [];
+    }
+    try {
+      _contacts = await _service().listContacts();
+      lastError = null;
+    } on SyncApiException catch (e) {
+      lastError = e.message;
+    }
+    notifyListeners();
+    return _contacts;
+  }
+  String get meId => _meId;
+  bool get loadingList => _loadingList;
+  bool get busy => _busy;
+
+  /// সেশন চালু কি না (টোকেন+ইমেইল দুটোই থাকলে) — ব্যাকগ্রাউন্ড কিপ-অ্যালাইভ
+  /// এই মানের ওপরই সিদ্ধান্ত নেয় (লগ-আউটে service থামাতে)।
+  bool get loggedIn => _settings.isLoggedIn;
+
+  // ---- P৫: ব্যাকগ্রাউন্ড কল/বার্তা (নেটিভ foreground service-র টগল) ----------
+  //
+  /// "অ্যাপ পেছনে থাকলেও কল/বার্তা ধরবে" — প্রিফারে `callKeepAlive`।
+  ///
+  /// **ডিফল্ট চালু**: ফিল্ড-অভিযোগই ছিল "কল আসে না"; বিনিময়ে নোটিফিকেশন-
+  /// শেডে একটি শব্দহীন ongoing ব্যাজ থাকে, যেটি এখান থেকেই বন্ধ করা যায়।
+  bool get keepAliveInBackground => _keepAlive;
+  bool _keepAlive = true;
+
+  /// টগল পাল্টানো — লিসনার (CallHost) শুনিয়ে service চালু/থামায়।
+  Future<void> setKeepAliveInBackground(bool on) async {
+    if (_keepAlive == on) return;
+    _keepAlive = on;
+    await prefs.setBool(kKeepAlivePref, on);
+    notifyListeners();
+  }
+
+  static const String kKeepAlivePref = 'callKeepAlive';
+  int get totalUnread =>
+      _conversations.fold(0, (sum, c) => sum + (c.unread > 0 ? c.unread : 0));
+
+  SyncSettings get _settings => SyncSettings.load(prefs);
+
+  ChatService _service() => ChatService(settings: _settings, dao: dao)
+    ..reconfigure();
+
+  /// স্ক্রিন প্রথম খোলা হলে: লোকাল তালিকা সঙ্গে সঙ্গে, তারপর নেট থেকে হালনাগাদ।
+  Future<void> ensureLoaded({bool startPolling = true}) async {
+    _conversations = await dao.loadConversations();
+    _meId = await dao.meId();
+    _conversations = _sorted(_conversations);
+    notifyListeners();
+    await refresh();
+    if (startPolling && _source == null && _settings.isLoggedIn) {
+      await _startTransport();
+    }
+  }
+
+  /// **ws আগে, পোলিং ফলব্যাক** (PLAN §৪.৫): রিয়েলটাইম সার্ভার নেই/অগম্য হলে
+  /// অ্যাপ নীরবে ৪ সেকেন্ড-পোলিংয়ে ফিরে যায় — চ্যাট কখনো "মরে" না।
+  Future<void> _startTransport() async {
+    final s = _settings;
+    final url = WebSocketMessageSource.urlForServer(s.serverUrl,
+        secure: s.serverUrl.startsWith('https://'));
+    if (url.isEmpty || s.token.isEmpty) {
+      await _startPolling();
+      return;
+    }
+    final ws = WebSocketMessageSource(
+        url: url,
+        token: s.token,
+        // F1: wss হলে LAN CA-পিন করা context — self-signed সার্টিফিকেট
+        // Dart-র ডিফল্ট রুট-স্টোরে বিশ্বাসযোগ্য নয়
+        context: url.startsWith('wss://') ? LanTls.context : null);
+    ws.onTick(_tick);
+    ws.onTyping((conv, from) => noteTyping(conv, from));
+    ws.myUserId = _meId;
+    ws.onSignal(_dispatchSignal);
+    // "সে পড়েছে" নোটিশ → তালিকা টানি (peer_read আসে conversations_list-এ)
+    ws.onRead((_, __) {
+      if (!_loadingList) refresh();
+    });
+    ws.onPresence(applyRealtimePresence);
+    ws.onUnavailable(() {
+      // বারবার ব্যর্থ → পোলিং; UI-তে "ধীরগতি" দেখানো হয়
+      _degraded = true;
+      _source = null;
+      ws.stop();
+      _startPolling();
+      notifyListeners();
+    });
+    await ws.start();
+    _source = ws;
+    _transportLabel = ws.transportLabel;
+    notifyListeners();
+  }
+
+  Future<void> _startPolling() async {
+    final src = PollingMessageSource();
+    src.onTick(_tick);
+    await src.start();
+    _source = src;
+    _transportLabel = src.transportLabel;
+  }
+
+  /// রিয়েলটাইম সংযোগ বন্ধ থাকলে (যেমন অ্যাপ ফোরগ্রাউন্ডে ফিরে) আবার চেষ্টা।
+  Future<void> retryRealtime() async {
+    if (_source != null && _source!.connected) return;
+    final old = _source;
+    _source = null;
+    await old?.stop();   // পুরোনো পোলিং টাইমারও বন্ধ — নাহলে দুইটিই চলতে থাকে
+    _degraded = false;
+    if (_settings.isLoggedIn) await _startTransport();
+    notifyListeners();
+  }
+
+  /// প্রতিপক্ষ কেউ অনলাইন? — ws presence থাকলে সেটাই, না থাকলে সার্ভার-আনুমানিক
+  bool anyPeerOnline(ChatConversation c) {
+    final ids = c.peers.where((p) => !p.isMe).map((p) => p.id).toSet();
+    if (_onlineIds.isNotEmpty) return ids.any(_onlineIds.contains);
+    return c.online.any(ids.contains);
+  }
+
+  /// নির্দিষ্ট ইউজার অনলাইন? (ws প্রথমে, নইলে সেই conv-এর সার্ভার-আনুমানিক)
+  bool peerOnline(String userId, ChatConversation? c) {
+    if (_onlineIds.isNotEmpty) return _onlineIds.contains(userId);
+    return c?.online.contains(userId) ?? false;
+  }
+
+  final List<void Function(Map<dynamic, dynamic>)> _signalHandlers = [];
+
+  /// CallService এই হুকারে কল-সিগন্যাল পায় (UI-স্তরে provider-জোড়া বাঁধা)।
+  void addSignalHandler(void Function(Map<dynamic, dynamic>) h) {
+    if (!_signalHandlers.contains(h)) _signalHandlers.add(h);
+  }
+
+  void removeSignalHandler(void Function(Map<dynamic, dynamic>) h) =>
+      _signalHandlers.remove(h);
+
+  void _dispatchSignal(Map<dynamic, dynamic> m) {
+    for (final h in _signalHandlers.toList()) {
+      h(m);
+    }
+  }
+
+  /// টেস্ট-সীম: ws-এর `signal` ফ্রেমের জায়গা — `test/call_host_test.dart`
+  /// প্রমাণ করে যে CallScreen না-খোলা অবস্থাতেই রিং CallService-তে পৌঁছায়।
+  void emitSignalForTest(Map<dynamic, dynamic> m) => _dispatchSignal(m);
+
+  /// টেস্ট-সীম: `refresh()` সার্ভার-ডাক ছাড়াই নিজের পরিচয় বসানো
+  /// (CallHost সেটি CallService-তে ঢালায় কি না মাপার জন্য)।
+  void setMeIdForTest(String id) {
+    _meId = id;
+    notifyListeners();
+  }
+
+  /// বর্তমান ট্রান্সপোর্ট (কল সিগন্যালিং এখান দিয়েই যায়)
+  MessageSource? get source => _source;
+
+  void sendTyping(String convId) => _source?.send({'type': 'typing', 'conv': convId});
+
+  /// ws সার্ভারের presence-স্ন্যাপশট — UI-তে সবুজ চিহ্ন এখান থেকেই আসে।
+  void applyRealtimePresence(List<String> ids) {
+    _onlineIds = ids.toSet();
+    _degraded = false;
+    notifyListeners();
+  }
+
+  /// "কে লিখছেন" নোট (নিজের বার্তা উপেক্ষা)। [at] টেস্ট/ডिবাগের জন্য।
+  void noteTyping(String convId, String fromUserId, {DateTime? at}) {
+    if (convId.isEmpty || fromUserId.isEmpty || fromUserId == _meId) return;
+    _typing[convId] = at ?? DateTime.now();
+    _typingBy[convId] = fromUserId;
+    notifyListeners();
+  }
+
+  /// এই কথোপকথনে কেউ এখন লিখছেন? (৩ সেকেন্ডের বেশি পুরোনো সংকেত ধরা হয় না)
+  String? typingIn(String convId) {
+    final at = _typing[convId];
+    if (at == null) return null;
+    if (DateTime.now().difference(at) > const Duration(seconds: 3)) {
+      _typing.remove(convId);
+      return null;
+    }
+    return _typingBy[convId];
+  }
+
+  final Map<String, String> _typingBy = {};
+
+  Future<void> stopPolling() async {
+    await _source?.stop();
+    _source = null;
+  }
+
+  /// টাইমার/ ws-ইভেন্টের শেয়ার্ড কাজ: নতুন বার্তা + কিউ ফ্লাশ (নীরব)।
+  Future<void> _tick() async {
+    if (_busy) return;
+    _busy = true; // দুটি টিক একসাথে চললে কার্সার দৌড়ে যেত
+    try {
+      final incoming = await _service().sync();
+      if (incoming.isNotEmpty) {
+        _messageVersion++;
+        raiseAlerts(incoming);   // লাইভ অ্যালার্ট: ব্যানার + শব্দ/ভাইব্রেশন
+        final touched = incoming.map((m) => m.convId).toSet();
+        final open = openConvId;
+        // খোলা থ্রেডে বার্তা এলে সঙ্গে সঙ্গে দেখানো + পড়া হিসেবে চিহ্নিত
+        // (ফিল্ড-ফিডব্যাক: স্ক্রিন খোলা থাকলে নতুন বার্তা আসেনি বলে মনে হতো)
+        if (open != null && touched.contains(open)) {
+          final list = await dao.loadMessages(open);
+          _threads[open] = list;
+          var maxSeq = 0;
+          for (final m in list) {
+            if (m.serverSeq > maxSeq) maxSeq = m.serverSeq;
+          }
+          final c = conversationOf(open);
+          if (maxSeq > 0 && (c == null || c.readSeq < maxSeq)) {
+            await _service().markRead(open, maxSeq);
+          }
+        }
+      }
+      _conversations = _sorted(await dao.loadConversations());
+      for (final id in _threads.keys.toList()) {
+        if (id != openConvId) _threads[id] = await dao.loadMessages(id);
+      }
+      notifyListeners();
+    } on SyncApiException catch (e) {
+      lastError = e.message;
+      notifyListeners();
+    } catch (e) {
+      debugPrint('chat tick failed: $e');
+    } finally {
+      _busy = false;
+    }
+  }
+
+  /// কোন কথোপকথন স্ক্রিনে খোলা — খোলা থাকা অবস্থায় নতুন বার্তা live দেখানো
+  /// এবং unread বাড়াতে না থাকার জন্য। স্ক্রিন initState/dispose-এ সেট করে।
+  String? openConvId;
+  int _messageVersion = 0;
+
+  /// খোলা থ্রেডের বার্তা live দেখানোর কাউন্ট (স্ক্রিন এটি দেখে রিলোড করে)
+  int get messageVersion => _messageVersion;
+
+  // ------------------------------------------------------- লাইভ অ্যালার্ট
+  /// সবচেয়ে নতুন অ্যালার্ট (খালি = দেখানোর কিছু নেই)। ব্যানার এটিই পড়ে।
+  ChatAlert? get alert => _alert;
+
+  /// প্রতি নতুন অ্যালার্টে বাড়ে — ব্যানার একই বার্তা বারবার না দেখাতে এটি মিলিয়ে দেখে
+  int get alertVersion => _alertVersion;
+  ChatAlert? _alert;
+  int _alertVersion = 0;
+  DateTime? _mergeUntil;
+
+  void dismissAlert() {
+    _alert = null;
+    notifyListeners();
+  }
+
+  /// নতুন বার্তা এসেছে — এমনগুলো যা **নিজের পাঠানো নয়, মোছা/সিস্টেম নয়, আর
+  /// যে-কথোপকথন এখন খোলা** (সেটিতে ব্যানারের দরকার নেই — স্ক্রিনেই দেখা যায়)।
+  /// ২ সেকেন্ডের জানালার ভেতরের একই কথোপকথনের বার্তা একটি অ্যালার্টে মিশে যায়।
+  @visibleForTesting
+  void raiseAlerts(List<ChatMessage> incoming) {
+    final open = openConvId;
+    final fresh = incoming.where((m) =>
+        !m.deleted &&
+        !m.pending &&
+        m.kind != 'system' &&
+        !m.isMineBy(_meId) &&
+        m.convId.isNotEmpty &&
+        m.convId != open).toList();
+    if (fresh.isEmpty) return;
+    final last = fresh.last; // sync() seq-ক্রমে ফেরায়
+    final conv = conversationOf(last.convId);
+    final author = last.authorName.isNotEmpty
+        ? last.authorName
+        : authorName(last.convId, last.authorId);
+    final title = conv != null && conv.displayName.isNotEmpty
+        ? conv.displayName
+        : (author.isEmpty ? 'নতুন বার্তা' : author);
+    // ফাইল-বার্তায় `body` ক্যাপশন (খালি হতেই পারে) — নাহলে নামই দেখানো হয়
+    final text = last.body.trim();
+    final body = text.isNotEmpty
+        ? text
+        : (last.attachment != null
+            ? '📎 ${last.attachment!.name}'
+            : '(সংযুক্তি)');
+    final sameBurst = _alert != null &&
+        _mergeUntil != null &&
+        DateTime.now().isBefore(_mergeUntil!) &&
+        _alert!.convId == last.convId;
+    _mergeUntil = DateTime.now().add(const Duration(seconds: 2));
+    _alert = ChatAlert(
+      convId: last.convId,
+      title: title,
+      author: author,
+      body: body,
+      count: sameBurst ? _alert!.count + 1 : 1,
+      at: DateTime.now(),
+    );
+    _alertVersion++;
+    notifyListeners();
+    if (!sameBurst) {
+      // বার্স্টে একবারই শব্দ/ভাইব্রেশন — নাহলে প্রতি বার্তায় ঝাঁকুনি (ফিডব্যাক)
+      AlertHelper.notifyMessage(id: last.convId, title: title, body: _alert!.preview)
+          .then((shown) {
+        if (shown) return;
+        AlertHelper.vibrate();   // নোটিফিকেশন বন্ধ/অ-অনুমতি: অন্তত স্পন্দন
+      });
+    }
+  }
+
+  /// বার্তা-পাতা খোলার সঙ্গে সঙ্গে একবারই নোটিফিকেশন-অনুমতি চাওয়া (না চাওয়া
+  /// পর্যন্ত Android 13+-এ কোনো শব্দই হবে না)।
+  Future<void> ensureAlertPermission() async {
+    if (prefs.getBool('chatAlertAsked') == true) return;
+    if (await AlertHelper.notificationsAllowed()) return;
+    await prefs.setBool('chatAlertAsked', true);
+    await AlertHelper.requestNotifications();
+  }
+
+  /// অ্যালার্ট/নোটিফিকেশন থেকে ট্যাপ করলে: লোকাল তালিকায় না-থাকলে একবার
+  /// সার্ভার থেকে টেনে কথোপকথনটি বের করে আনে।
+  Future<ChatConversation?> ensureConversation(String convId) async {
+    final local = conversationOf(convId);
+    if (local != null) return local;
+    await refresh();
+    return conversationOf(convId);
+  }
+
+  void markOpen(String? convId) {
+    openConvId = convId;
+    if (convId != null) _threads.putIfAbsent(convId, () => const []);
+  }
+
+  Future<void> refresh() async {
+    if (!_settings.isLoggedIn) return;
+    // ফিল্ড-ফিডব্যাক (২০২৬-১১-০২): রিয়েলটাইম সার্ভার পরে চালু হলেও অ্যাপ
+    // চিরকাল পোলিংয়ে আটকে থাকত — এখন প্রতি রিফ্রেশেই সংযোগ আবার চেষ্টা হয়
+    if (_degraded) await retryRealtime();
+    _loadingList = true;
+    lastError = null;
+    notifyListeners();
+    final svc = _service();
+    try {
+      _conversations = _sorted(await svc.loadConversations());
+      _meId = svc.meId;
+      if (_meId.isEmpty) _meId = await dao.meId();
+      await svc.sync();
+      final convs2 = await dao.loadConversations();
+      if (convs2.isNotEmpty) _conversations = _sorted(convs2);
+      lastError = null;
+    } on SyncApiException catch (e) {
+      lastError = e.isAuth ? 'সেশন শেষ — আবার লগইন করুন' : e.message;
+    } finally {
+      _loadingList = false;
+      _busy = false;
+      notifyListeners();
+    }
+  }
+
+  Future<List<ChatMessage>> messagesOf(String convId) async {
+    final list = _threads[convId] ?? await dao.loadMessages(convId);
+    _threads[convId] = list;
+    return list;
+  }
+
+  /// লোকাল সার্চ (ধাপ ৩c) — বার্তার ভেতরে `LIKE`; সব ফোনে-copy করা ডেটাতেই,
+  /// তাই নেটওয়ার্ক ছাড়াও চলে। খালি কোয়েরিতে খালি ফেরত।
+  Future<List<ChatMessage>> search(String query) async =>
+      dao.searchMessages(query, limit: 50);
+
+  /// সার্চ-ফলাফলে দেখানোর কথোপকথনের নাম (থ্রেডে ঢোকার আগেই প্রস্তুত থাকে)
+  String titleOf(String convId) =>
+      conversationOf(convId)?.displayName ?? 'কথোপকথন';
+
+  ChatConversation? conversationOf(String convId) {
+    for (final c in _conversations) {
+      if (c.id == convId) return c;
+    }
+    return null;
+  }
+
+  /// বার্তা পাঠানো — লোকালে সঙ্গে সঙ্গে দেখা যায় (pending), ব্যর্থ হলে
+  /// সারিতে `send_error` থাকে তাই "আবার পাঠান" দেখানো যায়।
+  Future<void> send(String convId, String text) async {
+    if (text.trim().isEmpty) return;
+    final svc = _service();
+    _busy = true;
+    lastError = null;
+    try {
+      final draft = await svc.draft(convId, text);
+      // পাঠানোর আগেই তালিকায় বসাও — সার্ভার ব্যর্থ হলেও ব্যবহারকারী দেখবেন
+      _threads[convId] = [...?_threads[convId], draft];
+      notifyListeners();
+      final sent = await svc.deliver(draft);
+      if (sent == null) {
+        lastError = 'বার্তা পাঠানো যায়নি — ইন্টারনেট/সার্ভার দেখুন';
+      }
+    } on SyncApiException catch (e) {
+      lastError = e.message;
+    } finally {
+      _busy = false;
+      _threads[convId] = await dao.loadMessages(convId);
+      _conversations = _sorted(await dao.loadConversations());
+      notifyListeners();
+    }
+  }
+
+  /// ফাইল-বার্তা (P৭) — বেছে নেওয়া ফাইল লোকালে খসড়া হয়, তারপর টুকরো-টুকরো
+  /// আপলোদ + `file_send.php`। [onProgress]-এর মাধ্যমে প্রতি টুকরোর পর
+  /// `_uploads`-এ ০..১ বসে → থ্রেড-স্ক্রিন প্রগ্রেস-বার দেখায়।
+  Future<void> sendFile(String convId, String localPath,
+      {String? caption}) async {
+    final svc = _service();
+    ChatMessage? draft;
+    _busy = true;
+    lastError = null;
+    try {
+      draft = await svc.draftFile(convId, localPath, caption: caption);
+      _uploads[draft.clientId] = 0;
+      _threads[convId] = [...?_threads[convId], draft];
+      notifyListeners();
+      final sent = await svc.deliverFile(draft, onProgress: (m) {
+        _uploads[m.clientId] = m.attachment?.progress ?? 0;
+        notifyListeners();
+      });
+      if (sent == null) {
+        lastError = 'ফাইল পাঠানো যায়নি — ইন্টারনেট/সার্ভার দেখুন';
+      }
+    } on SyncApiException catch (e) {
+      lastError = e.message;
+    } finally {
+      if (draft != null) _uploads.remove(draft.clientId);
+      _busy = false;
+      _threads[convId] = await dao.loadMessages(convId);
+      _conversations = _sorted(await dao.loadConversations());
+      notifyListeners();
+    }
+  }
+
+  /// চলমান আপলোদের অগ্রগতি (clientId → ০..১; শেষ হলে ০)।
+  double uploadProgressOf(String clientId) => _uploads[clientId] ?? 0;
+  final Map<String, double> _uploads = {};
+
+  /// সংযুক্তি ফোনে নামিয়ে সিস্টেম ভিউয়ারে খোলে (গ্যালারি/PDF অ্যাপ)।
+  ///
+  /// আগে-নেওয়া ফাইল [ChatAttachment.localPath]-এ লেখা থাকলে ডাউনলোড নয়,
+  /// সরাসরি খোলে। ব্যর্থতার কারণ ইনলাইন-বার্তায় ([lastError]) দেখানো হয়।
+  Future<void> openAttachment(ChatMessage msg) async {
+    final att = msg.attachment;
+    if (att == null || att.id.isEmpty) return;
+    lastError = null;
+    try {
+      var path = att.localPath;
+      if (path.isEmpty || !await File(path).exists()) {
+        final dir = await _chatFilesDir();
+        _downloads[msg.clientId] = 0;
+        notifyListeners();
+        path = await _service().downloadFile(msg, dir, onProgress: (p) {
+          _downloads[msg.clientId] = p;
+          notifyListeners();
+        });
+        _threads[msg.convId] = await dao.loadMessages(msg.convId);
+      }
+      _downloads.remove(msg.clientId);
+      notifyListeners();
+      final ok = await GallerySaver.viewFile(path: path, mime: att.mime);
+      if (!ok) lastError = 'ফাইলটি খোলা যায়নি: $path';
+    } on SyncApiException catch (e) {
+      _downloads.remove(msg.clientId);
+      lastError = e.message;
+    } finally {
+      notifyListeners();
+    }
+  }
+
+  /// নামানো ফাইলের ফোল্ডার: `<app docs>/chat_files`
+  /// (লগআউটে `clearDownloadedFiles()` এখানকার কপিগুলো মোছে)।
+  Future<String> _chatFilesDir() async {
+    final base = await getExternalStorageDirectory() ??
+        await getApplicationDocumentsDirectory();
+    final dir = Directory('${base.path}/chat_files');
+    if (!await dir.exists()) await dir.create(recursive: true);
+    return dir.path;
+  }
+
+  /// লগআউটের সময় ডাউনলোড-করা ফাইলের **লোকাল কপি** মোছে — স্কুলের শেয়ার-
+  /// করা ট্যাবলেটে পরের ব্যবহারকারী আগের মানুষের ছবি/PDF পাচ্ছে না।
+  ///
+  /// ইচ্ছাকৃতভাবেই SQLite-র বার্তা/মেটাডেটা থাকে (অফলাইন পড়ার অঙ্গীকার ভাঙে
+  /// না), আর অ্যাকাউন্ট-বদলে ফের ঢুকে বাবল ট্যাপ করলে `openAttachment`-এর
+  /// `exists()` চেক থেকে ফাইল **আবার নেমে আসে** (সার্ভারে `ready`-অবস্থায় আছে)।
+  /// ফেরত: মোছা ফাইলের সংখ্যা (লজিক `FileTransfer.purgeFiles`-এ — টেস্টকৃত)।
+  Future<int> clearDownloadedFiles() async =>
+      await FileTransfer.purgeFiles(await _chatFilesDir());
+
+  /// ফাইল নামানোর অগ্রগতি (clientId → ০..১)।
+  double downloadProgressOf(String clientId) => _downloads[clientId] ?? 0;
+  final Map<String, double> _downloads = {};
+
+  /// ব্যর্থ বার্তা আবার পাঠানো — একই `client_msg_id`, তাই সার্ভার-ডুপ হয় না।
+  Future<void> retry(ChatMessage msg) async {
+    _busy = true;
+    lastError = null;
+    // স্বয়ংক্রিয় ব্যাকঅফ ভেঙে এখনই চেষ্টা (ব্যবহারকারী নিজে চেপেছেন)
+    await dao.retryNow(msg.clientId);
+    notifyListeners();
+    try {
+      final sent = await _service().deliver(msg);
+      if (sent == null) lastError = 'আবারও পাঠানো যায়নি';
+    } on SyncApiException catch (e) {
+      lastError = e.message;
+    } finally {
+      _busy = false;
+      _threads[msg.convId] = await dao.loadMessages(msg.convId);
+      notifyListeners();
+    }
+  }
+
+  Future<void> openConversation(String convId) async {
+    _threads[convId] = await dao.loadMessages(convId);
+    final c = conversationOf(convId);
+    if (c != null && c.lastSeq > c.readSeq) {
+      await _service().markRead(convId, c.lastSeq);
+      _conversations = _sorted(await dao.loadConversations());
+    }
+    notifyListeners();
+  }
+
+  /// ১-to-১ কথোপকথন খোলে (তালিকায় না থাকলেও) — শিক্ষক-তালিকা/রিপোর্ট থেকে।
+  Future<ChatConversation?> openDirect(String peerUserId) async {
+    final conv = await _service().openDirect(peerUserId);
+    if (conv != null) {
+      _conversations = _sorted(await dao.loadConversations());
+      notifyListeners();
+    }
+    return conv;
+  }
+
+  Future<ChatConversation?> createGroup(String title, List<String> memberIds) async {
+    lastError = null;
+    try {
+      final conv = await _service().createGroup(title, memberIds);
+      if (conv != null) {
+        _conversations = _sorted(await dao.loadConversations());
+        notifyListeners();
+      }
+      return conv;
+    } on SyncApiException catch (e) {
+      lastError = e.message;
+      notifyListeners();
+      return null;
+    }
+  }
+
+  Future<void> groupAction(String convId, String action, String userId) async {
+    try {
+      await _service().groupAction(convId, action, userId);
+      _conversations = _sorted(await dao.loadConversations());
+    } on SyncApiException catch (e) {
+      lastError = e.message;
+    }
+    notifyListeners();
+  }
+
+  /// প্রেরকের দেখানো নাম (বার্তায় নাম আসে না — কথোপকথনের সদস্য-তালিকা থেকে)।
+  String authorName(String convId, String authorId) {
+    if (authorId.isNotEmpty && authorId == _meId) return 'আপনি';
+    final c = conversationOf(convId);
+    for (final p in c?.peers ?? const <ChatPeer>[]) {
+      if (p.id == authorId) return p.name;
+    }
+    return authorId.isEmpty ? 'সিস্টেম' : 'অজ্ঞাত';
+  }
+
+  static List<ChatConversation> _sorted(List<ChatConversation> l) {
+    final copy = [...l];
+    copy.sort((a, b) {
+      final bySeq = b.lastSeq.compareTo(a.lastSeq);
+      if (bySeq != 0) return bySeq;
+      return (b.previewAt ?? '').compareTo(a.previewAt ?? '');
+    });
+    return copy;
+  }
+
+  @override
+  void dispose() {
+    _source?.stop();
+    super.dispose();
+  }
+}

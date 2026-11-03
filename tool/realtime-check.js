@@ -1,0 +1,521 @@
+#!/usr/bin/env node
+/**
+ * tool/realtime-check.js — P২ রিয়েলটাইম গেট (T-৩/T-৭ এর লাইভ রূপ)।
+ *
+ * প্রস্তুতি:
+ *   php tool/chat-test-users.php          # (A,B,C) — থাকলে আবার লাগে না
+ *   php tool/chat-test-users.php --dump-tokens
+ *   node tool/realtime-server/server.js --api-base http://127.0.0.1/Jamiatussunnah_apps &
+ *   node tool/realtime-check.js
+ *
+ * F1 — HTTPS/`wss://` টানেল মাপতে (Apache mod_proxy_wstunnel চালুর পর):
+ *   WS_URL=wss://127.0.0.1/Jamiatussunnah_apps/ws/ node tool/realtime-check.js
+ *   (CA পিন: tool/lan-tls/dakhila-lan-ca.crt · /health সরাসরি ৮০৯০-তেই যায়)
+ *
+ * মাপা হয়: health, ready/auth, presence যোগ-বিয়োগ, বার্তা-নোটিফিকেশনের
+ * ল্যাটেন্সি (৫ বার), typing রিলে, আর **NOT_MEMBER** (C অন্যের কথোপকথনে
+ * subscribe করতে পারবে না), কল-সিগন্যালের গন্তব্য-রাউটিং — **সাবস্ক্রাইবার-শূন্য
+ * নতুন কথোপকথনেও রিং পৌঁছায়** (R13) ও গন্তব্য অফলাইন হলে প্রেরক নোটিশ পায় (R15)।
+ */
+'use strict';
+const fs = require('fs');
+const path = require('path');
+const http = require('http');
+const crypto = require('crypto');
+const net = require('net');
+const tls = require('tls');
+
+const API = process.env.API_BASE || 'http://127.0.0.1/Jamiatussunnah_apps';
+const WS = process.env.WS_URL || 'ws://127.0.0.1:8090/';
+const tokens = JSON.parse(fs.readFileSync(path.join(__dirname, '.chat-tokens.json'), 'utf8'));
+const A = tokens['chat_a_test@invalid.local'];
+const B = tokens['chat_b_test@invalid.local'];
+const C = tokens['chat_c_test@invalid.local'];
+if (!A || !B || !C) { console.log('SETUP FAIL টোকেন ফাইলে A/B/C তিনজনই নেই'); process.exit(1); }
+
+let fails = 0;
+const gate = (id, what, ok, got) => {
+  console.log(id.padEnd(9) + (ok ? 'PASS ' : 'FAIL ') + what.padEnd(38) + '| ' + got);
+  if (!ok) fails++;
+};
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// --------------------------------------------------------- সরল WS ক্লায়েন্ট
+function connect(token, hd = {}) {
+  return new Promise((resolve, reject) => {
+    const u = new URL(WS);
+    const key = crypto.randomBytes(16).toString('base64');
+    const port = parseInt(u.port || (u.protocol === 'wss:' ? 443 : 80), 10);
+    // F1: `wss://` মানে Apache-র মধ্য দিয়ে টানেল (mod_proxy_wstunnel) — TLS
+    // ভেতরে, Node ব্যাকএন্ড ১২৭.0.0.1:8090। CA পিন করা হয় LAN সার্টিফিকেটের।
+    const secure = u.protocol === 'wss:';
+    let sock;
+    if (secure) {
+      const caFile = path.join(__dirname, 'lan-tls', 'dakhila-lan-ca.crt');
+      const isIp = /^\d+\.\d+\.\d+\.\d+$/.test(u.hostname);
+      if (!fs.existsSync(caFile)) {
+        return reject(new Error('CA নেই: ' + caFile + ' (tool/lan-tls দেখুন)'));
+      }
+      sock = tls.connect({
+        host: u.hostname, port,
+        servername: isIp ? undefined : u.hostname,
+        ca: fs.readFileSync(caFile),
+      });
+    } else {
+      sock = net.connect(port, u.hostname);
+    }
+    const handlers = [];
+    const inbox = [];           // wait() ডাকার আগে-আসা বার্তা এখানে জমে
+    let up = false, buf = Buffer.alloc(0);
+    sock.on('error', reject);
+    const open = () => {
+      // R১৯-এর জন্য ঐচ্ছিক হেডার (যেমন `Origin`) — ব্রাউজার যা পাঠায় তাই নকল করা
+      const extra = Object.entries(hd || {})
+        .map(([k, v]) => `${k}: ${v}\r\n`).join('');
+      sock.write(`GET ${u.pathname || '/'} HTTP/1.1\r\nHost: ${u.host}\r\n`
+        + 'Upgrade: websocket\r\nConnection: Upgrade\r\n'
+        + `Sec-WebSocket-Key: ${key}\r\nSec-WebSocket-Version: 13\r\n`
+        + `Authorization: Bearer ${token}\r\n` + extra + '\r\n');
+    };
+    sock.on(secure ? 'secureConnect' : 'connect', open);
+    sock.on('data', (chunk) => {
+      buf = Buffer.concat([buf, chunk]);
+      if (!up) {
+        const i = buf.indexOf('\r\n\r\n');
+        if (i < 0) return;
+        const head = buf.subarray(0, i).toString();
+        if (!/101/.test(head)) { reject(new Error('no 101: ' + head.split('\r\n')[0])); return; }
+        up = true; buf = buf.subarray(i + 4);
+      }
+      for (;;) {
+        if (buf.length < 2) return;
+        const len0 = buf[1] & 0x7f;
+        let off = 2, len = len0;
+        if (len0 === 126) { if (buf.length < 4) return; len = buf.readUInt16BE(2); off = 4; }
+        else if (len0 === 127) { if (buf.length < 10) return; len = Number(buf.readBigUInt64BE(2)); off = 10; }
+        if (buf.length < off + len) return;
+        const op = buf[0] & 0x0f;
+        const payload = buf.subarray(off, off + len);
+        buf = buf.subarray(off + len);
+        if (op === 8) { api.closed = true; return; }        // close
+        if (op === 9) {
+          // RFC 6455: সার্ভারের PING-এ **PONG ফেরত দিতেই হয়**। না দিলে সার্ভার
+          // দুই পিং-চক্রে (~১৫ সে., PING_MS=৫০০০/ALIVE_MS=১০০০০-এর পর) সকেটটি
+          // 'মৃত' ধরে presence থেকে নামিয়ে দেয় — ২০২৬-১১-০৩-এ R১৬ এতেই
+          // ভেঙেছিল (প্রোডাকশনে Dart `web_socket_channel` ও ব্রাউজার নিজেই পং
+          // দেয়, তাই ত্রুটিটি গেট-ক্লায়েন্টের নিজস্ব)।
+          try {
+            const pl = Buffer.from(payload);
+            const mk = crypto.randomBytes(4);
+            const hd = Buffer.alloc(2); hd[0] = 0x8a; hd[1] = 0x80 | pl.length;
+            const mm = Buffer.allocUnsafe(pl.length);
+            for (let i = 0; i < pl.length; i++) mm[i] = pl[i] ^ mk[i & 3];
+            sock.write(Buffer.concat([hd, mk, mm]));
+          } catch (_) { /* সকেট ইতিমধ্যে বন্ধ */ }
+          continue;
+        }
+        if (len && op === 1) {
+          let obj = null;
+          try { obj = JSON.parse(payload.toString('utf8')); } catch (_) { }
+          if (obj) { inbox.push(obj); handlers.forEach((h) => h(obj)); }
+        }
+      }
+    });
+    const api = {
+      sock,
+      on(fn) { handlers.push(fn); },
+      wait(type, ms = 3000) {
+        return new Promise((res, rej) => {
+          const hit = inbox.findIndex((m) => m.type === type);
+          if (hit >= 0) return res(inbox.splice(hit, 1)[0]);   // আগে-আসাটা ব্যবহার
+          const to = setTimeout(() => rej(new Error('timeout ' + type)), ms);
+          handlers.push(function h(m) {
+            const i = inbox.indexOf(m);
+            if (m.type === type) { if (i >= 0) inbox.splice(i, 1); clearTimeout(to); res(m); }
+          });
+        });
+      },
+      waitFor(pred, ms = 3000) {
+        return new Promise((res, rej) => {
+          const hit = inbox.findIndex(pred);
+          if (hit >= 0) return res(inbox.splice(hit, 1)[0]);
+          const to = setTimeout(() => rej(new Error('no-match')), ms);
+          handlers.push((m) => {
+            if (pred(m)) {
+              const i = inbox.indexOf(m);
+              if (i >= 0) inbox.splice(i, 1);
+              clearTimeout(to); res(m);
+            }
+          });
+        });
+      },
+      // সময়-মাপের গেটে (R১৬) **ব্যাকলগ চলে না**: আগে-আসা presence ফ্রেমে
+      // নতুন ইউজারটিই থাকে না, তাই `waitFor`instantly মিলিয়ে false-PASS দিত
+      // (মাপা: wss-রানে `ms=0`)। এটি শুধু *এর পরে* আসা ফ্রেম দেখে।
+      waitNew(pred, ms = 3000) {
+        return new Promise((res, rej) => {
+          const to = setTimeout(() => rej(new Error('no-new-match')), ms);
+          const h = (m) => {
+            if (!pred(m)) return;
+            clearTimeout(to);
+            const i = inbox.indexOf(m);
+            if (i >= 0) inbox.splice(i, 1);
+            const j = handlers.indexOf(h);
+            if (j >= 0) handlers.splice(j, 1);
+            res(m);
+          };
+          handlers.push(h);
+        });
+      },
+      send(obj) {
+        const payload = Buffer.from(JSON.stringify(obj));
+        const len = payload.length;
+        let header;
+        if (len < 126) { header = Buffer.alloc(2); header[1] = 0x80 | len; }
+        else if (len < 65536) { header = Buffer.alloc(4); header[1] = 0x80 | 126; header.writeUInt16BE(len, 2); }
+        else { header = Buffer.alloc(10); header[1] = 0x80 | 127; header.writeBigUInt64BE(BigInt(len), 2); }
+        header[0] = 0x81; // FIN + TEXT
+        const mask = crypto.randomBytes(4);
+        const masked = Buffer.allocUnsafe(len);
+        for (let i = 0; i < len; i++) masked[i] = payload[i] ^ mask[i & 3];
+        sock.write(Buffer.concat([header, mask, masked]));
+      },
+      close() {
+        try {
+          const mask = crypto.randomBytes(4);
+          const f = Buffer.alloc(6);
+          f[0] = 0x88; f[1] = 0x80; mask.copy(f, 2);
+          sock.write(f); sock.end();
+        } catch (_) { }
+        try { sock.destroy(); } catch (_) { }
+      },
+      // P২.৩ গেট (R১৬): close ফ্রেম না পাঠিয়ে RST — সার্ভারকে 'মৃত সকেট'
+      // কত তাড়াতাড়ি presence থেকে নামাতে হয় তা মাপার জন্য
+      hardClose() {
+        try { if (sock.resetAndDestroy) sock.resetAndDestroy(); else sock.destroy(); } catch (_) { }
+      },
+    };
+    // TLS হ্যান্ডশেক (wss) সাধারণ TCP-এর চেয়ে ধীর — ৪ সেকেন্ড
+    setTimeout(() => (up ? resolve(api) : reject(new Error('handshake-timeout'))), 4000);
+  });
+}
+
+function rest(pathname, body, token) {
+  return new Promise((resolve, reject) => {
+    const u = new URL(API + pathname);
+    const payload = JSON.stringify(body);
+    const req = http.request({
+      hostname: u.hostname, path: u.pathname + u.search, method: 'POST',
+      headers: {
+        'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload),
+        ...(token ? { Authorization: 'Bearer ' + token } : {}),
+      },
+    }, (res) => {
+      let d = ''; res.on('data', (c) => d += c);
+      res.on('end', () => { let j = null; try { j = JSON.parse(d); } catch (_) { } resolve({ status: res.statusCode, json: j }); });
+    });
+    req.on('error', reject); req.setTimeout(6000, () => req.destroy(new Error('timeout')));
+    req.write(payload); req.end();
+  });
+}
+function getJson(pathname) {
+  return new Promise((resolve, reject) => {
+    http.get(API.replace('http://', 'http://') + pathname, (res) => {
+      let d = ''; res.on('data', (c) => d += c);
+      res.on('end', () => { try { resolve(JSON.parse(d)); } catch (_) { resolve(null); } });
+    }).on('error', reject).setTimeout(4000, function () { this.destroy(); });
+  });
+}
+
+(async () => {
+  // R1 — /health (ws সার্ভারের নিজস্ব HTTP)
+  // nB: `wss://` মানে Apache টানেল — টানেলের ভেতর /health নেই (শুধু /ws),
+  // তাই স্বাস্থ্য-চেক সর্বদা Node-র সরাসরি ৮০৯০-তেই যায়।
+  const wsHost = (() => { try { return new URL(WS).hostname; } catch (_) { return '127.0.0.1'; } })();
+  const healthUrl = (WS.startsWith('wss:') || WS.startsWith('https:'))
+    ? ('http://' + wsHost + ':8090/health')
+    : (WS.replace(/^ws:/, 'http:').replace(/\/$/, '') + '/health');
+  console.log('transport = ' + WS + '   health = ' + healthUrl);
+  const h1 = await new Promise((res) => {
+    http.get(healthUrl, (r) => { let d = ''; r.on('data', (c) => d += c); r.on('end', () => { try { res(JSON.parse(d)); } catch (_) { res(null); } }); })
+      .on('error', () => res(null));
+  });
+  gate('R1', '/health JSON', !!h1 && h1.ok === true, JSON.stringify(h1));
+  if (!h1 || !h1.ok) { console.log('সার্ভার চালু নয় — node tool/realtime-server/server.js'); process.exit(1); }
+
+  // A ও B কানেক্ট (auth PHP-তেই)
+  const a = await connect(A.token);
+  const ra = await a.wait('ready');
+  gate('R2', 'A ready + conversations[]', ra.user_id === A.id && Array.isArray(ra.conversations),
+    'user=' + String(ra.user_id).slice(0, 8) + ' convs=' + ra.conversations.length);
+
+  const b = await connect(B.token);
+  const rb = await b.wait('ready');
+  gate('R3', 'B ready', rb.user_id === B.id, 'user=' + String(rb.user_id).slice(0, 8));
+
+  // presence: B কানেক্টের পর A-কে জানানো হয়। A-এর নিজের snapshot (B-এর
+  // আগে-আসা) প্রথমে আসতে পারে — তাই যে-স্ন্যাপশটে B আছে সেটিই অপেক্ষা করা হয়।
+  let presenceSeen = null;
+  for (let i = 0; i < 25 && !presenceSeen; i++) {
+    const p = await a.wait('presence', 1200).catch(() => null);
+    if (p && (p.online || []).some((x) => x.user_id === B.id)) presenceSeen = p;
+  }
+  gate('R4', 'presence-এ B দেখায়', !!presenceSeen,
+    presenceSeen ? 'online=' + presenceSeen.online.length : 'কখনো B এল না');
+
+  // ১-to-১ কথোপকথন REST-এ খোলা হয় (লেখা সব PHP-র)
+  const open = await rest('/api/conversations_open.php', { peer_user_id: B.id }, A.token);
+  const conv = open.json && open.json.conversation && open.json.conversation.id;
+  gate('R5', 'conversation খোলা (REST)', !!conv, 'conv=' + conv);
+  a.send({ type: 'subscribe', conv });
+  b.send({ type: 'subscribe', conv });
+  await a.wait('subscribed', 3000); await b.wait('subscribed', 3000);
+
+  // R6 — ল্যাটেনসি: ৫টি বার্তা পাঠিয়ে B-তে পৌঁছানোর সময় মাপা
+  const lat = [];
+  for (let i = 0; i < 5; i++) {
+    const t0 = Date.now();
+    const recv = b.wait('message:new', 5000);
+    await rest('/api/messages_send.php',
+      { conversation_id: conv, client_msg_id: crypto.randomUUID(), body: 'realtime-' + i }, A.token);
+    await recv;
+    lat.push(Date.now() - t0);
+  }
+  const sorted = [...lat].sort((x, y) => x - y);
+  const p95 = sorted[sorted.length - 1];
+  gate('R6', 'বার্তা-নোটিশ ≤৭০০মি.সে. (৫ বার)', p95 <= 700, 'ms=' + lat.join(','));
+
+  // R7 — typing রিলে
+  const typed = b.wait('typing', 3000);
+  a.send({ type: 'typing', conv });
+  const tmsg = await typed;
+  gate('R7', 'typing রিলে (A→B)', tmsg.from === A.id, 'from=' + String(tmsg.from).slice(0, 8));
+
+  // R8 — C অন্যের কথোপকথনে subscribe করতে পারবে না (অনুমোদন PHP-তে)
+  const c = await connect(C.token);
+  await c.wait('ready');
+  c.send({ type: 'subscribe', conv });
+  const denied = await c.wait('error', 3000);
+  gate('R8', 'C subscribe → NOT_MEMBER', denied.error === 'NOT_MEMBER', 'error=' + denied.error);
+
+  // R11/R12 — কল-সিগন্যাল রিলে (P৪): Node কিছু বোঝে না, শুধু পাশে পৌঁছে দেয়
+  const cid = crypto.randomUUID();
+  const sigP = (m) => m.type === 'signal' && m.event === 'ring' && m.call_id === cid;
+  const sigB = b.waitFor(sigP, 4000).catch(() => null);
+  a.send({ type: 'signal', conv, to: B.id, event: 'ring', call_id: cid });
+  const gotSig = await sigB;
+  gate('R11', 'signal রিলে A→B (conv-সদস্য)', !!gotSig && gotSig.to === B.id,
+    gotSig ? 'to=' + String(gotSig.to).slice(0, 8) + ' from=' + String(gotSig.from).slice(0, 8) : 'পায় না');
+
+  // R12 — C এই conv-এ সাবস্ক্রাইব করতে পারেনি (R8) → সিগন্যালও পাবে না
+  let cSaw = false;
+  c.on((m) => { if (sigP(m)) cSaw = true; });
+  a.send({ type: 'signal', conv, to: B.id, event: 'ring', call_id: crypto.randomUUID() });
+  await sleep(700);
+  gate('R12', 'নন-সদস্য (C) সিগন্যাল পায় না', !cSaw, 'cSaw=' + cSaw);
+
+  // R13 — **প্রোডাকশন-পথ**: কানেক্টের *পরে* খোলা কথোপকথনে কোনো subscribe
+  // হয়নি, তাই সাবস্ক্রাইবার শূন্য — পুরোনো রিলে রিং ফেলে দিত। Node এখন PHP-কে
+  // জিজ্ঞেস করে সদস্যপদ দেখে ও auto-join করে।
+  const open2 = await rest('/api/conversations_open.php', { peer_user_id: C.id }, A.token);
+  const conv2 = open2.json && open2.json.conversation && open2.json.conversation.id;
+  const cid2 = crypto.randomUUID();
+  const sigC = c.waitFor((m) => m.type === 'signal' && m.call_id === cid2, 4000).catch(() => null);
+  a.send({ type: 'signal', conv: conv2, to: C.id, event: 'ring', call_id: cid2 });
+  const gotC = await sigC;
+  gate('R13', 'নতুন conv-এ ring (সাবস্ক্রাইবার ০)', !!gotC && gotC.to === C.id,
+    'conv=' + String(conv2).slice(0, 8) + ' got=' + (gotC ? gotC.event : 'না'));
+
+  // R14 — নন-সদস্য **প্রেরক**: PHP-যাচাইয় ধরছে, NOT_MEMBER ফেরত (আগে নীরবে ড্রপ)
+  const nsP = c.waitFor(
+    (m) => m.type === 'error' && m.error === 'NOT_MEMBER' && m.conv === conv, 4000).catch(() => null);
+  c.send({ type: 'signal', conv, to: B.id, event: 'ring', call_id: crypto.randomUUID() });
+  const ns = await nsP;
+  gate('R14', 'নন-সদস্য signal → NOT_MEMBER', !!ns, ns ? 'error=' + ns.error : 'কোনো উত্তর নেই');
+
+  // R9 — B ডিসকানেক্ট হলে presence থেকে ওঠে
+  const pB = new Promise((res) => {
+    let n = 0;
+    const iv = setInterval(() => { }, 500);
+    a.on((m) => {
+      if (m.type === 'presence') {
+        n++;
+        if (!m.online.some((x) => x.user_id === B.id)) { clearInterval(iv); res(m); }
+        else if (n > 20) { clearInterval(iv); res(m); }
+      }
+    });
+    setTimeout(() => { clearInterval(iv); res({ timeout: true }); }, 12000);
+  });
+  b.close();
+  const after = await pB;
+  gate('R9', 'ডিসকানেক্টে presence কমে', !!after.online && !after.online.some((x) => x.user_id === B.id),
+    'online=' + (after.online ? after.online.length : 'timeout'));
+
+  // R15 — গন্তব্যের কোনো সকেট নেই (ফোন বন্ধ/অ্যাপ বন্ধ) → প্রেরক নোটিশ পায়।
+  // এটিই কল UI-তে "কল পৌঁছায়নি" বার্তার উৎস; আগে বার্তা নীরবে হারাত।
+  const cid3 = crypto.randomUUID();
+  const und = a.waitFor((m) => m.type === 'signal:undelivered' && m.call_id === cid3, 5000)
+    .catch(() => null);
+  a.send({ type: 'signal', conv, to: B.id, event: 'ring', call_id: cid3 });
+  const gotU = await und;
+  gate('R15', 'অফলাইন গন্তব্য → undelivered', !!gotU && gotU.to === B.id,
+    gotU ? 'to=' + String(gotU.to).slice(0, 8) : 'নোটিশ আসেনি');
+
+  // R16 — P২.৩: সকেট RST-এ মারা গেলে presence কত তাড়াতাড়ি আপডেট হয়?
+  // (পুরোনো নীতিতে ping ২০/alive ৬০ → সর্বোচ্চ ~৮০ সে. লেগেছিল)
+  const healthNow = () => new Promise((res) => {
+    http.get(healthUrl, (r) => { let d = ''; r.on('data', (c5) => d += c5); r.on('end', () => { try { res(JSON.parse(d)); } catch (_) { res(null); } }); })
+      .on('error', () => res(null));
+  });
+  const h0 = await healthNow();
+  // RST-এর *আগে* C presence-এ আছে কি না — না থাকলে সময়-মাপটা অর্থহীন,
+  // তাই সেটিও লাইনের সঙ্গে ছাপা হয়
+  const pre = await a.waitNew((m) => m.type === 'presence', 12000).catch(() => null);
+  const cWasOnline = !!pre && (pre.online || []).some((x) => x.user_id === C.id);
+  // **ট্রান্সপোর্ট-সাপেক্ষ সীমা (মাপা ২০২৬-১১-০৩):**
+  //  * সোজা ws — TCP RST সঙ্গে সঙ্গেই ধরা পড়ে: `ms=2` (ping/alive-এর দরকারই হয় না)
+  //  * wss = Apache `mod_proxy_wstunnel`-এর ভেতর দিয়ে: ক্লায়েন্ট RST পাঠায়,
+  //    Apache-র ডাউনস্ট্রিম সকেট মরা, তবু **ওপরের পাইপটি সে নিজের টাইমআউট
+  //    (ProxyTimeout/Timeout) না-পড়া পর্যন্ত খোলা ধরে** → Node-র পিং-লেখা সফল হয়,
+  //    পং ফেরত আসে না, অথচ /health-এ সকেট-সংখ্যা ~৯০ সে.-ও ২-ই থাকে।
+  // তাই টানেলে সীমা ১৫০ সে.; আসল প্রতিরোধ = রিং-এক/রি-রাউট + Apache টাইমআউট
+  // কমানো (রোডম্যাপের ফলো-আপ), আর ping/alive শুধু *সত্যিকারের* হাং-সকেট ধরে।
+  const viaTunnel = WS.startsWith('wss:');
+  const R16_LIMIT = viaTunnel ? 150000 : 55000;
+  const rstAt = Date.now();
+  let goneMs = -1;
+  const goneP = a.waitNew((m) => m.type === 'presence'
+    && !(m.online || []).some((x) => x.user_id === C.id), R16_LIMIT + 2000)
+    .then(() => { goneMs = Date.now() - rstAt; })
+    .catch(() => { goneMs = -1; });
+  c.hardClose();
+  await goneP;
+  let r16 = 'ms=' + goneMs + ' ধরার-আগে-C-অনলাইন=' + cWasOnline;
+  if (goneMs < 0 || goneMs > R16_LIMIT) {
+    // ব্যর্থতার *কারণ* দেখা দরকার: পিং/অ্যালাইভ টাইমারের আগেই কি সকেট সত্যিই পড়ে?
+    let dropMs = -1;
+    const polls = Math.max(1, Math.ceil((R16_LIMIT - 50000) / 2000));
+    for (let i = 0; i < polls && dropMs < 0; i++) {
+      await sleep(2000);
+      const h = await healthNow();
+      if (h && h0 && h.sockets < h0.sockets) dropMs = Date.now() - rstAt;
+    }
+    r16 += ' | /health sockets ' + (h0 && h0.sockets) + '→' +
+      (dropMs >= 0 ? dropMs + 'ms-এ পড়েছে' : (polls * 2) + 'সে.-ও পড়েনি') +
+      ' (ping=' + (h0 && h0.ping_ms) + ' alive=' + (h0 && h0.alive_ms) + ')';
+  }
+  gate('R16', 'RST → presence ≤' + (viaTunnel ? '১৫০সে. (টানেল)' : '৫৫সে.'),
+    goneMs >= 0 && goneMs <= R16_LIMIT, r16);
+
+  // R17 — presence-নীতি /health-এ দৃশ্যমান (অপারেশন চেক: টিউনিং কেমন বসেছে)
+  const hc = await new Promise((res) => {
+    http.get(healthUrl, (r) => { let d = ''; r.on('data', (c4) => d += c4); r.on('end', () => { try { res(JSON.parse(d)); } catch (_) { res(null); } }); })
+      .on('error', () => res(null));
+  });
+  gate('R17', '/health ping_ms+alive_ms ≤ ৫০সে.', !!hc && (hc.ping_ms + hc.alive_ms) <= 50000,
+    'ping=' + (hc && hc.ping_ms) + ' alive=' + (hc && hc.alive_ms));
+
+  // R18 — V3 #৫৯ (দ্বিতীয় অর্ধ): inbound ফ্লাড লিমিট — ৬০ সে.-তে ১২০+ ফ্রেম
+  // হলে এরর-ফ্রেম + সকেট বন্ধ (মানুষের ব্যবহার এই সীমার অনেক নিচে থাকে)
+  const fl = await connect(A.token);
+  await fl.wait('ready', 5000);
+  let flClosed = false;
+  fl.sock.on('close', () => { flClosed = true; });
+  fl.sock.on('end', () => { flClosed = true; });
+  const rlP = fl.waitFor((m) => m.type === 'error' && m.error === 'RATE_LIMITED', 8000)
+    .catch(() => null);
+  for (let i = 0; i < 200; i++) fl.send({ type: 'ping', t: i });
+  const rl = await rlP;
+  await sleep(400);                       // সার্ভারের ১৫০ মি.সে.-এর বন্ধ-টাইমার
+  gate('R18', 'inbound ফ্লাড → RATE_LIMITED + সকেট বন্ধ', !!rl && flClosed,
+    'limit=' + (rl ? rl.limit_per_min : 'নেই') + ' closed=' + flClosed);
+
+  // R19 — ব্রাউজারের `Origin` টানেল-সহ Node→ws_auth.php পর্যন্ত পৌঁছায়; খারাপ → ব্লক
+  let badErr = null;
+  try {
+    const bad = await connect(A.token, { Origin: 'https://evil.example.com' });
+    badErr = await bad.wait('error', 6000).catch(() => null);
+  } catch (e) { badErr = { error: 'handshake:' + e.message }; }
+  gate('R19', 'খারাপ Origin-সহ কানেক্ট → BAD_ORIGIN',
+    !!badErr && badErr.error === 'BAD_ORIGIN', 'error=' + (badErr && badErr.error));
+
+  // R20 — নিজের হোস্টের Origin-এ ব্রাউজার-কল (P৩b) ভাঙে না
+  const selfOrigin = new URL(WS.replace(/^wss:/, 'https:').replace(/^ws:/, 'http:')).origin;
+  let okReady = null;
+  try {
+    const okc = await connect(A.token, { Origin: selfOrigin });
+    okReady = await okc.wait('ready', 6000).catch(() => null);
+    okc.close();
+  } catch (e) { okReady = null; }
+  gate('R20', 'নিজের হোস্টের (' + selfOrigin + ') Origin → ready',
+    !!okReady && !!okReady.user_id,
+    'user=' + (okReady && okReady.user_id ? String(okReady.user_id).slice(0, 8) : 'no ready'));
+
+  // R21/R22 — R-৯-এর প্রোটোকল-অর্ধ: রিং-অ্যাক ও "নিশ্চিত হয়নি" নোটিশ
+  // (R৯-এ `b` বন্ধ হয়ে গেছে, তাই এখানে B-টোকেনেই নতুন সকেট খোলা হয়)
+  const d = await connect(B.token);
+  await d.wait('ready', 5000);
+  const ackCid = crypto.randomUUID();
+  const noAckCid = crypto.randomUUID();
+  const unconfP = a.waitFor((m) => m.type === 'signal:unconfirmed' && m.call_id === ackCid, 9000)
+    .catch(() => null);
+  const ackGoneP = a.waitFor((m) => m.type === 'signal' && m.event === 'ack' && m.call_id === ackCid, 6000)
+    .catch(() => null);
+  const ringForAck = d.waitFor((m) => m.type === 'signal' && m.event === 'ring' && m.call_id === ackCid, 5000)
+    .catch(() => null);
+  a.send({ type: 'signal', conv, to: B.id, event: 'ring', call_id: ackCid });
+  const gotRing = await ringForAck;
+  if (gotRing) {
+    d.send({ type: 'signal', conv, to: A.id, event: 'ack', call_id: ackCid });
+  }
+  const gotAck = await ackGoneP;
+  const falseUnconf = await unconfP;
+  gate('R21', 'ক্যালি অ্যাক করলে প্রেরক `ack` পায় আর "unconfirmed" আসে না',
+    !!gotRing && !!gotAck && !falseUnconf,
+    'ring=' + !!gotRing + ' ack=' + !!gotAck + ' unconfirmed=' + !!falseUnconf);
+
+  const un3 = a.waitFor((m) => m.type === 'signal:unconfirmed' && m.call_id === noAckCid, 9000)
+    .catch(() => null);
+  const t3 = Date.now();
+  a.send({ type: 'signal', conv, to: B.id, event: 'ring', call_id: noAckCid });
+  const gotU3 = await un3;
+  gate('R22', 'অ্যাক না-এলে ~৬সে.-এ প্রেরককে signal:unconfirmed (কালো-গর্ত ধরা)',
+    !!gotU3 && (Date.now() - t3) < 8500,
+    gotU3 ? 'ms=' + (Date.now() - t3) + ' to=' + String(gotU3.to).slice(0, 8) : 'নোটিশ আসেনি');
+  d.close();
+
+  // R23 — P৯ মেশ: **একই `call_id`-তে দুই পিয়ার** ডাকলে নজর পিয়ার-ধরে আলাদা
+  // (B অ্যাক করে না → তার জন্যই `unconfirmed`; C অ্যাক করায় তার জন্য আসে না।
+  //  `call_id`-একায় কী হলে এই দুটি নজর একে অপরকে মিউট করে দিত)
+  const peerB = await connect(B.token); await peerB.wait('ready', 5000);
+  const peerC = await connect(C.token); await peerC.wait('ready', 5000);
+  const grpCid = crypto.randomUUID();
+  const gUnB = a.waitFor((m) => m.type === 'signal:unconfirmed'
+    && m.call_id === grpCid && m.to === B.id, 9000).catch(() => null);
+  const gUnC = a.waitFor((m) => m.type === 'signal:unconfirmed'
+    && m.call_id === grpCid && m.to === C.id, 9000).catch(() => null);
+  const gRb = peerB.waitFor((m) => m.type === 'signal' && m.event === 'ring'
+    && m.call_id === grpCid, 5000).catch(() => null);
+  const gRc = peerC.waitFor((m) => m.type === 'signal' && m.event === 'ring'
+    && m.call_id === grpCid, 5000).catch(() => null);
+  a.send({ type: 'signal', conv, to: B.id, event: 'ring', call_id: grpCid });
+  a.send({ type: 'signal', conv: conv2, to: C.id, event: 'ring', call_id: grpCid });
+  const gGotB = await gRb;
+  const gGotC = await gRc;
+  if (gGotC) peerC.send({ type: 'signal', conv: conv2, to: A.id, event: 'ack', call_id: grpCid });
+  const gUB = await gUnB;
+  const gUC = await gUnC;
+  gate('R23', 'একই কলে ২ পিয়ার → নজর `call_id:to` ধরে (B-only unconfirmed)',
+    !!gGotB && !!gGotC && !!gUB && !gUC,
+    'rings=' + (!!gGotB && !!gGotC) + ' un_B=' + !!gUB + ' un_C=' + !!gUC);
+  peerB.close(); peerC.close();
+
+  const h2 = await new Promise((res) => {
+    http.get(healthUrl, (r) => { let d = ''; r.on('data', (c2) => d += c2); r.on('end', () => res(JSON.parse(d))); }).on('error', () => res(null));
+  });
+  gate('R10', '/health-এ tail_id এগিয়েছে', !!h2 && h2.tail_id > 0, 'tail_id=' + (h2 && h2.tail_id) + ' sockets=' + (h2 && h2.sockets));
+
+  a.close(); c.close();
+  console.log('\n' + (fails === 0 ? 'ALL_GATES_PASS' : 'GATE_FAILURES=' + fails));
+  setTimeout(() => process.exit(fails === 0 ? 0 : 1), 300);
+})().catch((e) => { console.log('CHECK_ERROR', e.message); process.exit(2); });
