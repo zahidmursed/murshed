@@ -1,0 +1,372 @@
+<?php
+/**
+ * api/_call_lib.php — অডিও কলের অবস্থা-যন্ত্র (P৪)।
+ *
+ * সিগন্যালিং (SDP/ICE) এখানে আসে না — সেটি WebSocket-এর ভেতরেই ক্ষণস্থায়ী;
+ * DB-তে থাকে শুধু "কে কাকে ডাকলো, কখন ধরলো, কতক্ষণ চললো, কেন শেষ"।
+ *
+ * **রূপান্তর-মানচিত্র** এখানেই এক সত্য-উৎস: ফোন/ব্রাউজার যে-ক্রমেই ইভেন্ট
+ * পাঠাক, অবস্থা কেবল ঘোষিত পথেই এগোয় (phone → declined after active ইত্যাদি
+ * অস্বীকৃত) — ফলে রেকর্ড বিশৃঙ্খল হয় না।
+ */
+declare(strict_types=1);
+
+require_once __DIR__ . '/_chat_lib.php';
+
+/** রিং কত সেকেন্ড পরে স্বয়ংক্রিয়ভাবে 'missed'। */
+const CALL_RING_TIMEOUT   = 45;
+/** একটি কল সর্বোচ্চ কত সেকেন্ড (ক্র্যাশ-করা 'active' আটকে যায় না)। */
+const CALL_MAX_SECONDS    = 3600;
+/**
+ * গ্রুপ কলে সর্বোচ্চ কতজন (P৯ mesh): ডাকিনীসহ **৪**।
+ * কেন ৪: mesh-এ প্রত্যেকের ≤৩টি ডাউনলিংক/আপলিংক স্ট্রিম — তার বেশি হলে
+ * সাধারণ স্কুল-ফোনে অডিও ল্যাগ/গরম হওয়ার ঝুঁকি (SFU = D-৫ সিদ্ধান্ত, এখন নেই)।
+ */
+const CALL_MAX_PEERS      = 4;
+
+/** প্রতি-অংশগ্রহণকারীর বৈধ রাজ্য-পথ (`call_participants.state`)। */
+const CALL_PEER_TRANSITIONS = [
+    'ringing'  => ['active', 'declined', 'missed', 'left'],
+    'active'   => ['left'],
+    'declined' => [], 'missed' => [], 'left' => [],
+];
+
+/** এই সেশন কি গ্রুপ কল? (১-to-১-এ `callee_user_id` সবসময় ভরা থাকে) */
+function call_is_group(?array $session): bool
+{
+    if ($session === null) { return false; }
+    $callee = (string)($session['callee_user_id'] ?? '');
+    return $callee === '';
+}
+
+/** কলের সব অংশগ্রহণকারী (creator প্রথমে)। */
+function call_participants(string $callId): array
+{
+    $st = db()->prepare(
+        'SELECT user_id, role, state, joined_at, left_at, end_reason
+           FROM call_participants WHERE call_id = ?
+          ORDER BY (role = \'creator\') DESC, joined_at IS NULL, user_id');
+    $st->bind_param('s', $callId);
+    $st->execute();
+    $rows = $st->get_result()->fetch_all(MYSQLI_ASSOC);
+    $st->close();
+    return $rows;
+}
+
+/** কলটিতে কারা আছেন (সদস্যপদ-যাচাইয়ে দরকার)। */
+function call_participant_ids(string $callId): array
+{
+    $out = [];
+    foreach (call_participants($callId) as $p) { $out[] = (string)$p['user_id']; }
+    return $out;
+}
+
+/** এই ইউজার এই কলের পক্ষ? (গ্রুপে participant-টেবিলই আসল তালিকা) */
+function call_is_member(array $session, string $userId): bool
+{
+    if ((string)$session['caller_user_id'] === $userId) { return true; }
+    if ((string)($session['callee_user_id'] ?? '') === $userId) { return true; }
+    $st = db()->prepare('SELECT 1 FROM call_participants WHERE call_id = ? AND user_id = ? LIMIT 1');
+    $cid = (string)$session['id'];
+    $st->bind_param('ss', $cid, $userId);
+    $st->execute();
+    $yes = $st->get_result()->fetch_row() !== null;
+    $st->close();
+    return $yes;
+}
+
+/**
+ * গ্রুপ কলের অংশগ্রহণকারী সারি বসানো।
+ *
+ * creator-এর সারি `active` — তিনি ডেকেই কলে আছেন; আমন্ত্রিতরা `ringing`-এ শুরু
+ * হয় (ধরা/অস্বীকৃতি/টাইমআউটে বদলায়)। সমগ্র সেশনের অবস্থা কিন্তু **আমন্ত্রিতদের**
+ * ওপর নির্ভর করে (§3), তাই `active` গুনতে creator বাদ দেওয়া হয়।
+ */
+function call_add_participants(string $callId, string $creator, array $invited): int
+{
+    $seen = [$creator => true];
+    $rows = [[$creator, 'creator']];
+    foreach ($invited as $uid) {
+        $uid = trim((string)$uid);
+        if ($uid === '' || isset($seen[$uid])) { continue; }
+        $seen[$uid] = true;
+        $rows[] = [$uid, 'invited'];
+    }
+    $st = db()->prepare(
+        'INSERT INTO call_participants (call_id, user_id, role, state, joined_at)
+         VALUES (?, ?, ?, IF(? = \'creator\', \'active\', \'ringing\'),
+                 IF(? = \'creator\', NOW(), NULL))');
+    $n = 0;
+    foreach ($rows as $r) {
+        $uid = $r[0]; $role = $r[1];
+        $st->bind_param('sssss', $callId, $uid, $role, $role, $role);
+        if ($st->execute()) { $n++; }
+    }
+    $st->close();
+    return $n;
+}
+
+/**
+ * গ্রুপ কলের সামগ্রিক অবস্থা নির্ণয় (§৩-এর নিয়ম, ইডেম্পোটেন্ট):
+ *
+ *   creator চলে গেলে         → `ended` (`hangup`)   — বাকি সব `left`
+ *   কারো একজন active          → `active` (প্রথমবার `connected_at`)
+ *   কেউ active/ringing নেই,
+ *     সবাই declined           → `declined`
+ *     সবাই missed             → `missed`
+ *     বাকি সব left/declined   → `ended` (`all_left`)
+ *   নাহলে                    → `ringing`-ই থাকে (অপেক্ষমাণ)
+ *
+ * চূড়ান্ত অবস্থা কখনো খোলা হয় না (অডিট-অখণ্ডতা)। ১-to-১ কলে এই ফাংশন
+ * কিছু করে না — সেগুলোর পুরোনো `call_state.php` পথই চলতে থাকে।
+ */
+function call_resolve_session(string $callId, string $byUserId): array
+{
+    $s = call_row($callId);
+    if ($s === null || !call_is_group($s)) { return $s ?: []; }
+    if (call_is_final((string)$s['state'])) { return $s; }
+
+    $parts = call_participants($callId);
+    $creator = null; $active = 0; $ringing = 0; $declined = 0; $missed = 0; $left = 0;
+    foreach ($parts as $p) {
+        if ((string)$p['role'] === 'creator') {
+            // ডাকিনী তো শুরু থেকেই কলে আছেন — সামগ্রিক অবস্থা **আমন্ত্রিতদের**
+            // ওপরই নির্ভর করে (নইলে create-এর সাথেই 'active' হয়ে যেত)
+            $creator = $p;
+            continue;
+        }
+        switch ((string)$p['state']) {
+            case 'active':   $active++;   break;
+            case 'ringing':  $ringing++;  break;
+            case 'declined': $declined++; break;
+            case 'missed':   $missed++;   break;
+            case 'left':     $left++;     break;
+        }
+    }
+
+    $target = null; $reason = null;
+    if ($creator !== null && (string)$creator['state'] === 'left') {
+        $target = 'ended'; $reason = 'hangup';
+    } elseif ($active > 0) {
+        $target = 'active';
+    } elseif ($ringing > 0) {
+        return $s;                                  // কেউ এখনো ডাক পাচ্ছে
+    } elseif ($declined > 0 && $missed === 0 && $left === 0) {
+        $target = 'declined';
+    } elseif ($missed > 0 && $declined === 0) {
+        $target = 'missed';  $reason = 'ring_timeout';
+    } elseif ($active === 0 && ($left > 0 || $declined > 0 || $missed > 0)) {
+        $target = 'ended';   $reason = 'all_left';
+    } else {
+        return $s;
+    }
+
+    $from = (string)$s['state'];
+    if ($target === $from) { return $s; }
+    if (!call_transition_ok($from, $target)) { return $s; }   // মানচিত্র-বহির্ভূত: ছোঁবে না
+
+    $up = db()->prepare(
+        'UPDATE call_sessions SET state = ?,
+                connected_at = COALESCE(connected_at, IF(? = \'active\', NOW(), NULL)),
+                ended_at = IF(? IN (\'ended\',\'declined\',\'missed\',\'failed\'), NOW(), ended_at),
+                duration_s = IF(? = \'ended\',
+                              COALESCE(TIMESTAMPDIFF(SECOND, connected_at, NOW()), 0), duration_s),
+                end_reason = COALESCE(NULLIF(?, \'\'), end_reason)
+          WHERE id = ? AND state = ?');
+    $fin = in_array($target, ['ended', 'declined', 'missed', 'failed'], true) ? $target : '';
+    $up->bind_param('sssssss', $target, $target, $target, $target, $reason, $callId, $from);
+    $up->execute();
+    $changed = $up->affected_rows;
+    $up->close();
+    if ($changed > 0) {
+        call_event($callId, $from, $target, $byUserId);
+        if ($target === 'ended' || $target === 'canceled' || $target === 'failed') {
+            call_peer_forget_all($callId, 'left');    // সবার রেকর্ড বন্ধ
+        }
+    }
+    return call_row($callId) ?: $s;
+}
+
+/** সব অসমাপ্ত participant সারিকে এক অবস্থায় নেওয়া (কল শেষ হলে)। */
+function call_peer_forget_all(string $callId, string $as): void
+{
+    $st = db()->prepare(
+        'UPDATE call_participants
+            SET state = ?, left_at = COALESCE(left_at, NOW())
+          WHERE call_id = ? AND state IN (\'ringing\',\'active\')');
+    $st->bind_param('ss', $as, $callId);
+    $st->execute();
+    $st->close();
+}
+
+/**
+ * প্রতি-অংশগ্রহণকারীর অবস্থা বদল (নিজের জন্যই কেবল — API-তেই তা যাচাই হয়)।
+ * ফেরত: [ok(bool), message(string), peer(array|null)]
+ */
+function call_peer_set(string $callId, string $userId, string $to, ?string $reason = null): array
+{
+    $st = db()->prepare('SELECT role, state FROM call_participants
+                          WHERE call_id = ? AND user_id = ? LIMIT 1');
+    $st->bind_param('ss', $callId, $userId);
+    $st->execute();
+    $peer = $st->get_result()->fetch_assoc();
+    $st->close();
+    if (!$peer) { return [false, 'NOT_PARTICIPANT', null]; }
+
+    $from = (string)$peer['state'];
+    if ($from === $to) { return [true, 'deduped', $peer]; }              // ডুপ-ইভেন্ট নির্বাপিত
+    if (!in_array($to, CALL_PEER_TRANSITIONS[$from] ?? [], true)) {
+        return [false, "BAD_TRANSITION($from→$to)", $peer];
+    }
+    $up = db()->prepare(
+        'UPDATE call_participants
+            SET state = ?,
+                joined_at = IF(? = \'active\', COALESCE(joined_at, NOW()), joined_at),
+                left_at   = IF(? IN (\'left\',\'declined\',\'missed\'), COALESCE(left_at, NOW()), left_at),
+                end_reason = COALESCE(NULLIF(?, \'\'), end_reason)
+          WHERE call_id = ? AND user_id = ? AND state = ?');
+    $up->bind_param('sssssss', $to, $to, $to, $reason, $callId, $userId, $from);
+    $up->execute();
+    $hit = $up->affected_rows;
+    $up->close();
+    if ($hit === 0) { return [true, 'deduped', null]; }   // কেউ আগেই বদলে দিয়েছে
+    return [true, 'ok', null];
+}
+
+
+const CALL_TRANSITIONS = [
+    'ringing'  => ['active', 'declined', 'missed', 'canceled', 'failed'],
+    'active'   => ['ended', 'failed'],
+    'declined' => [], 'missed' => [], 'canceled' => [], 'ended' => [], 'failed' => [],
+];
+
+/** চূড়ান্ত অবস্থা? (এর পরে আর কোনো রূপান্তর নেই) */
+function call_is_final(string $state): bool
+{
+    return empty(CALL_TRANSITIONS[$state]);
+}
+
+/** বৈধ রূপান্তর? */
+function call_transition_ok(string $from, string $to): bool
+{
+    return in_array($to, CALL_TRANSITIONS[$from] ?? [], true);
+}
+
+/**
+ * পুরোনো রিং/কল স্বয়ংক্রিয়ভাবে শেষ করা (প্যারা-মিরো-রক্ষা)।
+ *
+ * ফোন ক্র্যাশ/নেট ছিঁড়ে গেলে 'ringing' বা 'active' সারি চিরকাল খোলা থাকত —
+ * তাতে সেই ইউজার স্থায়ী 'BUSY' হত। প্রতি create/state-এ আগে এটা চালানো হয়।
+ *
+ * P৯-এর পর এটি **গ্রুপ কলও সামলায়**: অংশগ্রহণকারী-সারিও একই টাইমআউটে `missed`,
+ * তারপর সামগ্রিক অবস্থা `call_resolve_session()` দিয়ে আবার হিসাব হয় (ইডেম্পোটেন্ট)।
+ */
+function call_expire_stale(string $userId): void
+{
+    $inScope = '(caller_user_id = ? OR callee_user_id = ?
+                 OR id IN (SELECT call_id FROM call_participants WHERE user_id = ?))';
+
+    $st = db()->prepare(
+        "UPDATE call_sessions
+            SET state = 'missed', ended_at = NOW(), end_reason = 'ring_timeout'
+          WHERE state = 'ringing'
+            AND started_at < DATE_SUB(NOW(), INTERVAL ? SECOND)
+            AND $inScope");
+    $ttl = CALL_RING_TIMEOUT;
+    $st->bind_param('isss', $ttl, $userId, $userId, $userId);
+    $st->execute();
+    $st->close();
+
+    $st = db()->prepare(
+        "UPDATE call_sessions
+            SET state = 'failed', ended_at = NOW(), end_reason = 'max_duration',
+                duration_s = TIMESTAMPDIFF(SECOND, connected_at, NOW())
+          WHERE state = 'active'
+            AND connected_at < DATE_SUB(NOW(), INTERVAL ? SECOND)
+            AND $inScope");
+    $max = CALL_MAX_SECONDS;
+    $st->bind_param('isss', $max, $userId, $userId, $userId);
+    $st->execute();
+    $st->close();
+
+    // অংশগ্রহণকারী-সারি: রিং-টাইমআউট হওয়া মানুষদের `missed` (সেশন active থাকলেও)
+    $st = db()->prepare(
+        'UPDATE call_participants p JOIN call_sessions s ON s.id = p.call_id
+            SET p.state = \'missed\', p.left_at = COALESCE(p.left_at, NOW()),
+                p.end_reason = \'ring_timeout\'
+          WHERE p.state = \'ringing\'
+            AND s.started_at < DATE_SUB(NOW(), INTERVAL ? SECOND)
+            AND p.user_id = ?');
+    $st->bind_param('is', $ttl, $userId);
+    $st->execute();
+    $st->close();
+
+    // শেষ হওয়া সেশনের বাকি সারিগুলোও একই অবস্থায় (গ্রুপে দরকার: একজন সুইপ
+    // করলেই বাকি সবার আটকে-থাকা 'ringing'/'active' সারি বন্ধ হয়)
+    $st = db()->prepare(
+        'UPDATE call_participants p JOIN call_sessions s ON s.id = p.call_id
+            SET p.state = CASE
+                    WHEN p.state = \'active\' THEN \'left\'
+                    WHEN s.state IN (\'missed\',\'declined\') THEN s.state
+                    ELSE \'left\' END,
+                p.left_at = COALESCE(p.left_at, NOW()),
+                p.end_reason = COALESCE(p.end_reason, s.end_reason)
+          WHERE s.state IN (\'ended\',\'missed\',\'declined\',\'canceled\',\'failed\')
+            AND p.state IN (\'ringing\',\'active\')
+            AND (s.caller_user_id = ? OR s.callee_user_id = ?
+                 OR EXISTS (SELECT 1 FROM call_participants q
+                             WHERE q.call_id = s.id AND q.user_id = ?))');
+    $st->bind_param('sss', $userId, $userId, $userId);
+    $st->execute();
+    $st->close();
+
+    // গ্রুপ সেশনের সামগ্রিক অবস্থা আবার হিসাব (ইডেম্পোটেন্ট; ১-to-৬ স্পর্শ করে না)
+    $res = db()->prepare(
+        "SELECT id FROM call_sessions
+          WHERE state IN ('ringing','active')
+            AND (caller_user_id = ? OR callee_user_id = ?
+                 OR id IN (SELECT call_id FROM call_participants WHERE user_id = ?))");
+    $res->bind_param('sss', $userId, $userId, $userId);
+    $res->execute();
+    $ids = [];
+    foreach ($res->get_result() as $r) { $ids[] = (string)$r['id']; }
+    $res->close();
+    foreach ($ids as $cid) { call_resolve_session($cid, $userId); }
+}
+
+/** এই ইউজারের এখন খোলা (ringing/active) কল — থাকলে সারি, নইলে null।
+ *  গ্রুপ কলে `callee_user_id` খালি, তাই participant-সারিও হিসাবে আসে। */
+function call_open_session(string $userId): ?array
+{
+    $st = db()->prepare(
+        "SELECT * FROM call_sessions
+          WHERE state IN ('ringing','active')
+            AND (caller_user_id = ? OR callee_user_id = ?
+                 OR id IN (SELECT call_id FROM call_participants WHERE user_id = ?))
+          ORDER BY started_at DESC LIMIT 1");
+    $st->bind_param('sss', $userId, $userId, $userId);
+    $st->execute();
+    $row = $st->get_result()->fetch_assoc();
+    $st->close();
+    return $row ?: null;
+}
+
+function call_row(string $callId): ?array
+{
+    $st = db()->prepare('SELECT * FROM call_sessions WHERE id = ? LIMIT 1');
+    $st->bind_param('s', $callId);
+    $st->execute();
+    $row = $st->get_result()->fetch_assoc();
+    $st->close();
+    return $row ?: null;
+}
+
+/** অবস্থা-পরিবর্তনের ছাপ (`call_events`)। */
+function call_event(string $callId, string $from, string $to, string $byUserId): void
+{
+    $st = db()->prepare('INSERT INTO call_events (call_id, from_state, to_state, by_user_id, at)
+                         VALUES (?, ?, ?, ?, NOW())');
+    $st->bind_param('ssss', $callId, $from, $to, $byUserId);
+    $st->execute();
+    $st->close();
+}
