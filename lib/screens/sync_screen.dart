@@ -548,9 +548,9 @@ class _SyncScreenState extends State<SyncScreen> with WidgetsBindingObserver {
                 keyboardType: _showRegister
                     ? TextInputType.emailAddress
                     : TextInputType.text,
-                decoration: const InputDecoration(
+                decoration: InputDecoration(
                   labelText: _showRegister ? 'ইমেইল' : 'ইমেইল বা ইউজারনেম',
-                  border: OutlineInputBorder(),
+                  border: const OutlineInputBorder(),
                   isDense: true,
                 ),
               ),
