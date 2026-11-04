@@ -85,12 +85,20 @@ if ($oldLine -ne $newLine) {
     if ($lines[$i] -eq $oldLine) { $lines[$i] = $newLine; $hit++ }
   }
   if ($hit -ne 1) { Die "version লাইন $hit বার মিলেছে (১ বার হওয়া উচিত)" }
-  [IO.File]::WriteAllText($pubspec, ($lines -join $nl),
-    (New-Object Text.UTF8Encoding($false)))
-  # নিরাপত্তা-জাল: লেখার পর আবার পড়ে দেখি অন্য কোনো লাইন হারায়নি
-  $after = [IO.File]::ReadAllText($pubspec, [Text.Encoding]::UTF8) -split "`r?`n"
-  if ($after.Count -ne $lines.Count) { Die 'pubspec.yaml-এর লাইন-সংখ্যা বদলে গেছে' }
-  Say "✔ সংস্করণ হালনাগাদ: $oldLine  →  $newLine"
+  $newText = ($lines -join $nl)
+  if ($DryRun) {
+    # ⚠️ DryRun কখনো pubspec.yaml লিখবে না (মাপা ২০২৬-১১-০৪: আগের সংস্করণ
+    # লিখে ফেলত, ফলে -DryRun-এ +71 দগ্ধ হয়েছে, পরের আসল বিল্ড +72 হয়েছে —
+    # "শুধু হিসাব দেখাও" দাবি মিথ্যা ছিল)।
+    Say "• (DryRun) সংস্করণ বদলাত: $oldLine  →  $newLine"
+  } else {
+    [IO.File]::WriteAllText($pubspec, $newText,
+      (New-Object Text.UTF8Encoding($false)))
+    # নিরাপত্তা-জাল: লেখার পর আবার পড়ে দেখি অন্য কোনো লাইন হারায়নি
+    $after = [IO.File]::ReadAllText($pubspec, [Text.Encoding]::UTF8) -split "`r?`n"
+    if ($after.Count -ne $lines.Count) { Die 'pubspec.yaml-এর লাইন-সংখ্যা বদলে গেছে' }
+    Say "✔ সংস্করণ হালনাগাদ: $oldLine  →  $newLine"
+  }
 } else {
   Say "• সংস্করণ অপরিবর্তিত: $newLine"
 }
