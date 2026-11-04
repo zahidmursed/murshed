@@ -99,6 +99,8 @@ function connect(token, hd = {}) {
         buf = buf.subarray(off + len);
         if (op === 8) { api.closed = true; return; }        // close
         if (op === 9) {
+          // R২৪: `noWsPong` সত্যি হলে পং দেওয়া থামে — Doze-ফোনের অনুকরণ
+          if (api.noWsPong) continue;
           // RFC 6455: সার্ভারের PING-এ **PONG ফেরত দিতেই হয়**। না দিলে সার্ভার
           // দুই পিং-চক্রে (~১৫ সে., PING_MS=৫০০০/ALIVE_MS=১০০০০-এর পর) সকেটটি
           // 'মৃত' ধরে presence থেকে নামিয়ে দেয় — ২০২৬-১১-০৩-এ R১৬ এতেই
@@ -123,6 +125,7 @@ function connect(token, hd = {}) {
     });
     const api = {
       sock,
+      noWsPong: false,   // R২৪: গেট চাইলে নিজে থেকে ws-PONG বন্ধ করে
       on(fn) { handlers.push(fn); },
       wait(type, ms = 3000) {
         return new Promise((res, rej) => {
@@ -509,6 +512,35 @@ function getJson(pathname) {
     !!gGotB && !!gGotC && !!gUB && !gUC,
     'rings=' + (!!gGotB && !!gGotC) + ' un_B=' + !!gUB + ' un_C=' + !!gUC);
   peerB.close(); peerC.close();
+  // R24 — Doze-অনুকরণ: ws-স্তরের PONG থামালেও **অ্যাপ-স্তরের `ping`** কি সকেটটি
+  // বাঁচিয়ে রাখে? প্রোডাকশনে ঠিক এটাই ঘটছে — Dart ক্লায়েন্ট প্রতি ২০ সে.-এ,
+  // অ্যাডমিন-ব্রাউজার (`admin/assets/rtc.js`-এর `startPing()`) প্রতি ১৫ সে.-এ
+  // `{"type":"ping"}` পাঠায়; ফোন ব্যাকগ্রাউন্ডে জমে থাকলে ইভেন্ট-লুপ স্থগিত,
+  // তাই পং আসে না কিন্তু অ্যাপ-পিং আসে। পুরোনো নীতিতে (~১৫ সে.) সকেট
+  // `alive-timeout`-এ কেটে যেত (মাপা: ৪ মিনিটে ১৫ বার)। এখন ইনবাউন্ড ফ্রেমই
+  // লাইভনেস, সুতরাং এই গেট নিজেই দুই ক্লায়েন্টের হার্টবিট-চুক্তি প্রমাণ করে।
+  const beat = await connect(C.token);
+  await beat.wait('ready', 5000);
+  beat.noWsPong = true;                        // সার্ভারের PING-এ পং দেওয়া থামে
+  const beatStart = Date.now();
+  const beatIv = setInterval(() => beat.send({ type: 'ping', t: Date.now() }), 5000);
+  const aliveAt40 = await new Promise((res) => {
+    const done = (v) => { clearInterval(beatIv); res(v); };
+    const timer = setTimeout(() => done(false), 60000);
+    beat.on((m) => {
+      if (m && m.type === 'presence' && Date.now() - beatStart >= 40000 &&
+          (m.online || []).some((x) => x.user_id === C.id)) {
+        clearTimeout(timer); done(true);
+      }
+    });
+    beat.sock.on('close', () => { clearTimeout(timer); done(false); });
+  });
+  const beatSec = Math.round((Date.now() - beatStart) / 1000);
+  gate('R24', 'পং-বিহীন + অ্যাপ-পিং → ~৪০ সে. পরেও প্রেজেন্সে (Doze-অনুকরণ)',
+    aliveAt40, 'alive=' + aliveAt40 + ' elapsed=' + beatSec + 'সে.');
+  try { beat.close(); } catch (_) { /* ইতিমধ্যে বন্ধ */ }
+
+
 
   const h2 = await new Promise((res) => {
     http.get(healthUrl, (r) => { let d = ''; r.on('data', (c2) => d += c2); r.on('end', () => res(JSON.parse(d))); }).on('error', () => res(null));

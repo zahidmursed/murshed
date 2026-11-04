@@ -249,7 +249,7 @@ MIME ও sha256 হেডারে পাঠায়, যাতে ফোন �
 ```
 php tool/chat-test-users.php && php tool/chat-test-users.php extra
 php tool/chat-test-users.php --dump-tokens
-node tool/realtime-check.js                     # ২৩ লাইন R1–R23 (রিং-অ্যাক + মেশের কম্পোজিট নজর)
+node tool/realtime-check.js                     # ২৪ লাইন R1–R24 (রিং-অ্যাক + মেশ-নজর + হার্টবিট-চুক্তি)
 WS_URL=wss://127.0.0.1/Jamiatussunnah_apps/ws/ node tool/realtime-check.js
 php tool/ws-origin-check.php                    # O1–O13 + L1–L5 (Origin → ৪০৩ BAD_ORIGIN)
 php tool/chat-smoke.php && php tool/throttle-check.php
