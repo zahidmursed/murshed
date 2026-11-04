@@ -1,0 +1,10 @@
+# Windows-এ চলবে এমন স্ক্রিপ্ট CRLF-এই থাকবে (cmd ব্যাচ লেবেল/কোট-পার্স CRLF ধরে; PowerShell 5.1 BOM ছাড়া UTF-8 ভুল ডিকোড করে)
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.ps1 text eol=crlf
+
+# লাইন-এন্ডিং-নিরপেক্ষ ডেটা ফাইল
+*.sql text eol=lf
+*.php text eol=lf
+*.dart text eol=lf
+*.js text eol=lf
