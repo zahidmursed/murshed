@@ -14,6 +14,12 @@
     pwsh -File tool/build-apk.ps1 -Trial -TrialDays 30    # ৩০ দিনের ট্রায়াল APK
     pwsh -File tool/build-apk.ps1 -NoBump                 # নম্বর না বাড়িয়ে বিল্ড
     pwsh -File tool/build-apk.ps1 -DryRun                 # শুধু হিসাব দেখায়, বিল্ড নয়
+    pwsh -File tool/build-apk.ps1 -NoBump -CopyOnly       # existing APK শুধু প্রমোশন
+
+  ⚠️ রুটের build_*.bat ফাইলগুলো এখন **পাতলা ASCII লঞ্চার** (এই স্ক্রিপ্টকেই
+  ডাকে)। কারণ: বাংলা-লেখা .bat-এ `chcp 65001`-এর পর cmd ভুল বাইট-অফসেট থেকে
+  পড়া শুরু করে — মাপা ২০২৬-১১-০৩, বিল্ড সফল কিন্তু `:copy_apk` লেবেল-রুটিন
+  চলেনি, তাই `updates/`-এর ABI-ফাইল পুরোনো (+66) থেকে গেছে (গেট B15)।
 
   VS Code: Ctrl+Shift+B → "APK: বিল্ড (build+1)"
 #>
@@ -29,6 +35,8 @@ param(
   [ValidateSet(30, 60)] [int] $TrialDays = 30,
   # flutter clean/pub get বাদ দাও
   [switch] $SkipClean,
+  # বিল্ডই বাদ — build\app\outputs-এর existing APK শুধু updates/-এ বসায় (রিকভারি)
+  [switch] $CopyOnly,
   # updates/ ফোল্ডারে কপি করবে না
   [switch] $NoDeploy,
   # শুধু হিসাব + কমান্ড দেখায় (কিছু বিল্ড/কপি করে না)
@@ -113,18 +121,24 @@ $trialLabel = if ($Trial) { " · ট্রায়াল $TrialDays দিন" 
 
 Push-Location $Root
 try {
-  if (-not $SkipClean) {
+  if ($CopyOnly) {
+    # রিকভারি পথ: APK আগেই তৈরি (যেমন build আটকানো রান থেকে), শুধু প্রমোশন
     Say ''
-    Say '[১/৩] flutter clean + pub get ...'
-    & flutter clean
-    if ($LASTEXITCODE -ne 0) { Die 'flutter clean ব্যর্থ' }
-    & flutter pub get
-    if ($LASTEXITCODE -ne 0) { Die 'flutter pub get ব্যর্থ' }
+    Say '[১/৩–২/৩] বাদ (CopyOnly) — existing build\app\outputs\flutter-apk প্রমোশন'
+  } else {
+    if (-not $SkipClean) {
+      Say ''
+      Say '[১/৩] flutter clean + pub get ...'
+      & flutter clean
+      if ($LASTEXITCODE -ne 0) { Die 'flutter clean ব্যর্থ' }
+      & flutter pub get
+      if ($LASTEXITCODE -ne 0) { Die 'flutter pub get ব্যর্থ' }
+    }
+    Say ''
+    Say "[২/৩] বিল্ড: $versionName+$newBuild · $modeLabel$trialLabel"
+    & flutter @buildArgs
+    if ($LASTEXITCODE -ne 0) { Die 'flutter build apk ব্যর্থ' }
   }
-  Say ''
-  Say "[২/৩] বিল্ড: $versionName+$newBuild · $modeLabel$trialLabel"
-  & flutter @buildArgs
-  if ($LASTEXITCODE -ne 0) { Die 'flutter build apk ব্যর্থ' }
 } finally {
   Pop-Location
 }
@@ -156,10 +170,28 @@ if ($NoDeploy) {
     if (-not (Test-Path $parent)) { continue }
     $dir = Join-Path $Root $rel
     if (-not (Test-Path $dir)) { New-Item -ItemType Directory -Path $dir | Out-Null }
-    Copy-Item $src (Join-Path $dir 'jamiatussunnah-apps-latest.apk') -Force
+
+    # কপি + ** যাচাই**: সাইজ ও sha256 মিলিয়ে না দেখলে "কপি হয়েছে" দাবি অন্ধ
+    # (মাপা ২০২৬-১১-০৩: cmd-এর ব্যাচ-রিডার বাগে latest.apk কপি হয়েও
+    # ABI-ফাইল পুরোনো ছিল — কেউ টের পায়নি)
+    $pairs = @(,@($src, (Join-Path $dir 'jamiatussunnah-apps-latest.apk')))
     foreach ($pair in $abiFiles) {
-      Copy-Item $pair[1] (Join-Path $dir ('jamiatussunnah-apps-latest-' + $pair[0] + '.apk')) -Force
-      Say ('  + ABI variant: ' + $pair[0])
+      $pairs += ,@($pair[1], (Join-Path $dir ('jamiatussunnah-apps-latest-' + $pair[0] + '.apk')))
+    }
+    foreach ($p in $pairs) {
+      $fromFile = $p[0]; $toFile = $p[1]
+      Copy-Item $fromFile $toFile -Force
+      $a = Get-Item $fromFile; $b = Get-Item $toFile
+      if ($a.Length -ne $b.Length) {
+        Die ('কপি মিলেনি (সাইজ) — ' + (Split-Path -Leaf $toFile) +
+             ': ' + $a.Length + ' vs ' + $b.Length)
+      }
+      $ha = (Get-FileHash -Algorithm SHA256 -LiteralPath $fromFile).Hash
+      $hb = (Get-FileHash -Algorithm SHA256 -LiteralPath $toFile).Hash
+      if ($ha -ne $hb) {
+        Die ('কপি মিলেনি (sha256) — ' + (Split-Path -Leaf $toFile) + ' নষ্ট')
+      }
+      Say ('  + ' + (Split-Path -Leaf $toFile) + ' (' + $b.Length + ' বাইট, sha256 মিলেছে)')
     }
     if ($Universal) {
       # A universal build supersedes everything: stale per-ABI files would be

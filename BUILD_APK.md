@@ -27,7 +27,7 @@ split মোডে সঙ্গে সঙ্গে ভ্যারিয়ে�
 "APK: ইউনিভার্সাল (build+1)", "APK: ট্রায়াল ৩০/৬০ দিন", "APK: বিল্ড (নম্বর না বাড়িয়ে)",
 "বিল্ড: শুধু হিসাব দেখাও (DryRun)", "যাচাই: analyze / test / analyze+test"।
 
-## পদ্ধতি ২ — রুটের `.bat` বিল্ডার (ডাবল-ক্লিক)
+## পদ্ধতি ২ — রুটের `.bat` বিল্ডার (ডাবল-ক্লিক) = পাতলা ASCII লঞ্চার
 
 প্রজেক্টের মূল ফোল্ডারে থাকা `build_release_apk.bat` ফাইলটিতে **ডাবল-ক্লিক** করুন (অথবা Windows CMD/PowerShell-র নিজস্ব কনসোল থেকে):
 
@@ -35,15 +35,40 @@ split মোডে সঙ্গে সঙ্গে ভ্যারিয়ে�
 build_release_apk.bat
 ```
 
-⚠️ **Git Bash/MSYS থেকে `cmd //c build_release_apk.bat` চালাবেন না** (প্রমাণিত ২০২৬-১১-০৩): স্ক্রিপ্টের `chcp 65001`-এর পর সেখানকার cmd ব্যাচ-ফাইলটি ভুল বাইট-অফসেট থেকে পড়া শুরু করে → `'ho.'`, `'/Y'`, `'destination.'` এরর আসে এবং **শেষের কপি-ধাপ (`:copy_apk`) মোটেই চলে না** — বিল্ড সফল হয়, কিন্তু `updates/`-এর ABI-ভ্যারিয়েন্ট পুরোনো থাকে (গেট **B15** সেটিই ধরে)। এজেন্ট/স্ক্রিপ্ট দিয়ে চালাতে হলে এই পথ ব্যবহার করুন:
+এই চারটি `.bat` (`build_release_apk`, `build_universal_apk`, `build_trial_apk`,
+`build_trial_universal_apk`) এখন **শুধু লঞ্চার** — আসল কাজ এক জায়গায়,
+`tool/build-apk.ps1`-এ। কেন (প্রমাণিত ২০২৬-১১-০৩): বাংলা-লেখা `.bat`-এ
+`chcp 65001` চালানোর পর cmd কিছু কনসোলে ব্যাচ-ফাইল **ভুল বাইট-অফসেট** থেকে পড়া শুরু
+করে — লাইন ভেঙে `'ho.'`, `'/Y'`, `'destination.'` এরর আসে এবং **`:copy_apk`
+লেবেল-রুটিন একেবারেই চলে না**। ফলে বিল্ড সফল, `latest.apk` নতুন, কিন্তু ABI-নামের
+ফাইল পুরোনো থেকে যায় → ফোন পুরোনো বিল্ডই ডাউনলোড করে (গেট **B15** এটিই ধরে)।
+লাঞ্চরে আর লেবেল/বাংলা নেই (ASCII + CRLF), আর একই পুরোনো কনসোলে
+(`cmd //c build_release_apk.bat …`) ২০২৬-১১-০৪ ০৯:০৪-এ রান করে **শেষ পর্যন্ত** চলতে
+দেখা হয়েছে।
 
-```ps1
-powershell -NoProfile -ExecutionPolicy Bypass -File tool/build-apk.ps1
-```
+**`tool/build-apk.ps1`-এর কাজ:** pubspec build number +১ → `flutter clean` + `pub get`
+→ `flutter build apk --release --split-per-abi --build-number=… --build-name=…` →
+`updates/` ও `server/updates/` **দুই জায়গায় চারটি নাম** (`latest` = arm64,
+`-arm64-v8a`, `-armeabi-v7a`, `-x86_64`) → **প্রতিটি কপির সাইজ + sha256 মিলিয়ে দেখা**
+(না-মিললে `Die` — "সফল" বলে চুপ করে না) → পুরোনো `.apk_hash.json` মুছে দেওয়া →
+**`updates/.apk_provenance.json`** লেখা (`trial_days`, `build_number`, `script`,
+`abi_files_promoted`); গেট **B16** এটি পড়ে, তাই মেয়াদ-সহ ট্রায়াল আর "সাধারণ আপডেট"
+নামে লুকাতে পারে না।
 
-এটি কপি + হ্যাশ-ক্যাশ মোছার সঙ্গে সঙ্গে **`updates/.apk_provenance.json`**ও লেখে (`trial_days`, `build_number`), আর প্রতিবার প্রমোশনের পর যাচাই: `php tool/apk-abi-check.php` (**B1–B16**, `APK_ABI_GATES_PASS`)।
+| ফ্ল্যাগ | কী |
+|---|---|
+| `-NoBump` | নম্বর না বাড়িয়ে বিল্ড/প্রমোশন |
+| `-DryRun` | কিছু না লিখে পরিকল্পনা ছাপে (`-NoBump`-এর সঙ্গে নিরাপদ) |
+| `-CopyOnly` | **রিকভারি:** বিল্ড বাদ — `build/app/outputs/`-এর তৈরি APK শুধু প্রমোশন + sha256 যাচাই (গত রাতে দেখা ঠিক সেই অবস্থা) |
+| `-Universal` | এক ফাইলে সব ABI (পুরোনো ভ্যারিয়েন্ট ফাইলগুলো মুছে যায় — নাহলে ফোনে ভুল ফাইল যেত) |
+| `-Trial -TrialDays 30\|60` | মেয়াদ-সহ বিল্ড; প্রমাণপত্রে `trial_days>0`, B16 তখন `latest.apk` প্রত্যাখ্যান করে |
+| `NO_PAUSE=1` | শেষের `pause` বাদ (এজেন্ট-রান; লঞ্চার আর্গুমেন্ট পেলে নিজেই স্কিপ করে) |
 
-প্রথমবার release APK বিতরণের আগে `create_release_keystore.bat` একবার চালান। এটি আপনার password দিয়ে signing key তৈরি করবে। `android\app\upload-keystore.jks` এবং `android\key.properties` নিরাপদে backup রাখুন; এগুলো হারালে পরের APK পুরোনোটির update হিসেবে ইনস্টল হবে না।
+যেকোনো প্রমোশনের পর যাচাই: `php tool/apk-abi-check.php` (**B1–B16**,
+`APK_ABI_GATES_PASS`)। প্রথমবার রিলিজের আগে `create_release_keystore.bat` — এটিও এখন
+ASCII + CRLF (আগে বাংলা + **LF-only**, অর্থাৎ `goto :end` আটকানোর ঝুঁকি), keytool-এর পর
+**দুটো ফাইল সত্যিই লেখা হয়েছে কি না** দেখে এবং keystore-এর ফিঙ্গারপ্রিন্ট (SHA256/SHA1) ছাপে।
+`android\key\upload-keystore.jks` ও `android\key.properties` Git-এ নয়, নিরাপদ ব্যাকআপে রাখুন।
 
 স্ক্রিপ্টটি pubspec.yaml-এর build number (যেমন version: 2.1.1+22-এর +22) স্বয়ংক্রিয়ভাবে ১ বাড়িয়ে সেটি APK-তে ব্যবহার করে — কোনো সংখ্যা টাইপ করতে হয় না। তারপর dependency নেয়, পুরনো build পরিষ্কার করে, এবং বর্তমান কোড দিয়ে signed release APK তৈরি করে। নতুন APK পাওয়া যাবে build\app\outputs\flutter-apk ফোল্ডারে।
 
