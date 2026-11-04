@@ -11,6 +11,14 @@
     এখন কেবল প্রকৃত শেয়ার/ভিউ-করা ফোল্ডারগুলোই ঘোষিত:
       • Export/         → ZIP/PDF/CSV এক্সপোর্ট (ExportService.ensureExportDir)
       • DakhilaCamera/  → v2 ছাত্র-ডকুমেন্ট (viewFile) + branding লোগো
+      • chat_files/     → 📎 চ্যাট-সংযুক্তির নামানো কপি — `chat_provider._chatFilesDir()`
+        = getExternalStorageDirectory()/chat_files/<id>/<name>, যা সরাসরি
+        `GallerySaver.viewFile`-এ যায়। এই রুটটি ঘোষিত না থাকলে
+        FileProvider.getUriForFile() → IllegalArgumentException ("Failed to find
+        configured root that contains …"), Dart-পক্ষে VIEW_FAILED, UI-তে "ফাইলটি
+        খোলা যায়নি" — অর্থাৎ ডাউনলোড/SHA ঠিক থাকলেও ইমেজ/PDF/ডকুমেন্ট কোনোটিই
+        খুলত না (মাপা → মাপা, ২০২৬-১১-০৪)। নতুন ডির যোগ করলে সঙ্গে সঙ্গে
+        `php tool/fileprovider-paths-check.php` দৌড়ান।
     Trash/ ইচ্ছাকৃতভাবে বাদ — ওই ফাইল শুধু অ্যাপের ভিতরে ফেরানো হয়, শেয়ার হয় না।
     APK-আপডেট cache/-এর রুটে নামে (SyncService.downloadAppUpdate) ও অস্থায়ী
     স্ক্যান-ফাইলও cache/-এ থাকে — তাই cache-path দরকার (এটা Android-নিয়ন্ত্রিত
@@ -23,9 +31,11 @@
 <paths>
     <external-files-path name="external_export" path="Export/" />
     <external-files-path name="external_docs" path="DakhilaCamera/" />
+    <external-files-path name="external_chat_files" path="chat_files/" />
 
     <files-path name="internal_export" path="Export/" />
     <files-path name="internal_docs" path="DakhilaCamera/" />
+    <files-path name="internal_chat_files" path="chat_files/" />
 
     <cache-path name="cache" path="." />
 </paths>
