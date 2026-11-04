@@ -284,6 +284,25 @@ $gate('B15', 'call.php আসল রেন্ডার (প্রসেস-ব�
     ' stderr=' . mb_substr(preg_replace('/s+/u', ' ', $htmlErr), 0, 70) .
     ' group_row=' . ($showsGroup ? 'yes' : 'no'));
 
+// B16: বার্তা-লগ পাতাও একইভাবে রেন্ডার হয় (নতুন লাইভ লেয়ার যেন কিছু না ভাঙে)
+$msgPhp = __DIR__ . '/../admin/messages.php';
+$hb2 = sys_get_temp_dir() . '/bcall_render_msg.php';
+file_put_contents($hb2, $harness);
+$cmd2 = 'php ' . escapeshellarg($hb2) . ' ' . escapeshellarg($msgPhp) . ' ' . escapeshellarg($adminId) .
+         ' 2>' . escapeshellarg(sys_get_temp_dir() . '/bcall_render_msg.err');
+$msgHtml = (string)shell_exec($cmd2);
+$msgErr = trim((string)@file_get_contents(sys_get_temp_dir() . '/bcall_render_msg.err'));
+@unlink($hb2);
+@unlink(sys_get_temp_dir() . '/bcall_render_msg.err');
+$msgBad = [];
+if (preg_match('/(Fatal error|Parse error|Warning|Notice|Deprecated):.* on line d+/i', $msgHtml, $m1)) { $msgBad[] = $m1[1]; }
+if (preg_match('/(Fatal error|Parse error|Warning|Notice|Deprecated):.* on line d+/i', $msgErr, $m2)) { $msgBad[] = $m2[1]; }
+$gate('B16', 'messages.php আসল রেন্ডার: ০ PHP issue + লাইভ হুক আছে',
+    strlen($msgHtml) > 1500 && count($msgBad) === 0
+      && strpos($msgHtml, 'বার্তা লগ') !== false
+      && strpos($msgHtml, 'comm_ajax.php') !== false && strpos($msgHtml, 'comm.css') !== false,
+    'bytes=' . strlen($msgHtml) . ' issues=' . (count($msgBad) ? implode(',', $msgBad) : '0') .
+    ' stderr=' . mb_substr(preg_replace('/s+/u', ' ', $msgErr), 0, 60));
 // B14: সাময়িক ডেটা মোছা ও আসল হিসাব অক্ষুণ্ণতা
 // (সেশন-গণনা ধরে নেওয়া "-2" ভুল হতো: B4/B7-এর পাশাপাশি B10-এর গ্রুপ সেশনও
 // তৈরি হয় → যে-দুই ইউজারের সেশনই মোছে, সেগুলোই গুনে ধরা হয়)

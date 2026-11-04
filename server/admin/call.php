@@ -71,6 +71,17 @@ $preselectUser = trim((string)($_GET['user_id'] ?? ''));
 
 layout_header('লাইভ অডিও কল (ব্রাউজার ↔ অ্যাপ)', $user);
 ?>
+<link rel="stylesheet" href="assets/comm.css">
+<div class="comm-bar">
+  <span class="pill" data-pill="rt">রিয়েলটাইম: যাচাই হচ্ছে…</span>
+  <span class="pill" data-pill="calls">কল: —</span>
+  <span class="pill" data-pill="qual">কোয়ালিটি: —</span>
+  <span class="pill" data-pill="api">লাইভ</span>
+  <span class="spacer"></span>
+  <label class="comm-hint" title="নিষ্ক্রিয় করলে পেজ আর নিজ থেকে হালনাগাদ হবে না"><input type="checkbox" id="autoRefresh" checked> স্বয়ংক্রিয় হালনাগাদ</label>
+  <span class="comm-hint" data-pill="updated"></span>
+  <span class="comm-hint"><span class="kbd">Enter</span> ডাক দিন · <span class="kbd">Esc</span> শেষ</span>
+</div>
 
 <style>
 /* লাইভ কল উইন্ডো ও প্রেজেন্স স্টাইল */
@@ -183,7 +194,7 @@ layout_header('লাইভ অডিও কল (ব্রাউজার ↔ �
 <div class="call-container">
   <!-- বাম পাশ: লাইভ কল উইন্ডো -->
   <div>
-    <div class="call-card" id="callPanel">
+    <div class="call-card call-hero" id="callPanel" data-phase="idle">
       <div class="call-avatar" id="avatarInitial">📞</div>
       <div id="videoContainer" style="display:none; position:relative; width:100%; aspect-ratio:4/3; background:#111; border-radius:12px; overflow:hidden; margin:12px 0;">
         <video id="remoteVideo" autoplay playsinline style="width:100%; height:100%; object-fit:cover;"></video>
@@ -202,10 +213,14 @@ layout_header('লাইভ অডিও কল (ব্রাউজার ↔ �
       <div id="callNotice" style="display:none; font-size:13px; margin:6px 0;
            padding:8px 10px; border-radius:8px; background:#fff8e1; color:#8d6e00;"></div>
 
-      <div class="call-stats-strip" id="statsStrip">
-        <div><strong>সংযোগ মান:</strong> <span id="statQuality">--</span></div>
-        <div><strong>বিলম্ব (RTT):</strong> <span id="statRtt">--</span> ms &nbsp;|&nbsp; <strong>জিটার:</strong> <span id="statJitter">--</span> ms</div>
-        <div><strong>প্যাকেট লস:</strong> <span id="statLoss">--</span> &nbsp;|&nbsp; <strong>বিটরেট:</strong> <span id="statBitrate">--</span> kbps</div>
+      <!-- কোয়ালিটি মেটার: সংখ্যার পাশে বার (লাল/হলুদ/সবুজ + মান, তাই রঙ
+           না-দেখেও বোঝা যায়) — কম্পন/জিটার/হারানো LAN-এর আসল সমস্যা -->
+      <div class="qm" id="statsStrip">
+        <div class="q"><span>সংযোগ মান</span><span class="bar" id="barQual"><i></i></span><span class="val" id="statQuality">--</span></div>
+        <div class="q"><span>বিলম্ব RTT</span><span class="bar" id="barRtt"><i></i></span><span class="val" id="statRtt">--</span></div>
+        <div class="q"><span>জিটার</span><span class="bar" id="barJitter"><i></i></span><span class="val" id="statJitter">--</span></div>
+        <div class="q"><span>হারানো</span><span class="bar" id="barLoss"><i></i></span><span class="val" id="statLoss">--</span></div>
+        <div class="q"><span>বিটরেট</span><span class="bar" id="barBitrate"><i></i></span><span class="val" id="statBitrate">--</span></div>
       </div>
 
       <div class="call-actions">
@@ -219,7 +234,8 @@ layout_header('লাইভ অডিও কল (ব্রাউজার ↔ �
   <div>
     <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
       <h2 style="margin:0;">শিক্ষকদের তালিকা</h2>
-      <input type="text" id="teacherSearch" placeholder="শিক্ষক খুঁজুন..." style="max-width:240px;">
+      <input type="search" id="teacherSearch" data-role="search" maxlength="60"
+             placeholder="🔍 নাম বা ইমেইল" style="max-width:260px;">
     </div>
 
     <table>
@@ -233,12 +249,13 @@ layout_header('লাইভ অডিও কল (ব্রাউজার ↔ �
       </thead>
       <tbody id="teachersTbody">
         <?php foreach ($teachers as $t): ?>
-          <tr data-name="<?= h(mb_strtolower($t['full_name'])) ?>" data-email="<?= h(mb_strtolower($t['email'])) ?>">
+          <tr data-user="<?= h($t['id']) ?>"
+              data-name="<?= h(mb_strtolower($t['full_name'])) ?>" data-email="<?= h(mb_strtolower($t['email'])) ?>">
             <td><strong><?= h($t['full_name']) ?></strong></td>
             <td><?= h($t['email']) ?> <span class="badge b-mut"><?= h($t['role']) ?></span></td>
             <td>
               <span class="online-dot" id="dot-<?= h($t['id']) ?>"></span>
-              <span id="pres-<?= h($t['id']) ?>" style="font-size:12px; color:var(--mut);">অফলাইন</span>
+              <span id="pres-<?= h($t['id']) ?>" data-when style="font-size:12px; color:var(--mut);">অফলাইন</span>
             </td>
             <td>
               <div style="display:flex; gap:6px; flex-wrap:wrap;">
@@ -272,7 +289,7 @@ layout_header('লাইভ অডিও কল (ব্রাউজার ↔ �
           <th>কারণ</th>
         </tr>
       </thead>
-      <tbody>
+      <tbody data-live="calls">
         <?php if (empty($recentCalls)): ?>
           <tr><td colspan="6" style="text-align:center; color:var(--mut);">কোনো কলের রেকর্ড নেই</td></tr>
         <?php else: ?>
@@ -363,6 +380,13 @@ document.addEventListener('DOMContentLoaded', () => {
     currentUserName: ADMIN_NAME,
 
     onStateChange: (phase, info) => {
+      // CSS (comm.css) data-phase দেখে রঙ/পালস বদলায় — ব্যাজের লেখার সঙ্গে
+      // দ্বন্দ্ব না থাকে বলে phase-গুলোই ম্যাপ করা হলো
+      const heroEl = document.getElementById('callPanel');
+      if (heroEl) heroEl.setAttribute('data-phase',
+        (phase === 'outgoing_ringing' || phase === 'incoming_ringing') ? 'ringing'
+          : (phase === 'active' ? 'active' : (phase === 'connecting' ? 'connecting'
+              : (phase === 'ended' ? 'ended' : 'idle'))));
       phaseBadgeEl.className = 'call-phase-badge';
       switch (phase) {
         case 'idle':
@@ -439,6 +463,20 @@ document.addEventListener('DOMContentLoaded', () => {
       document.getElementById('statJitter').textContent = q.jitter;
       document.getElementById('statLoss').textContent = q.lost;
       document.getElementById('statBitrate').textContent = q.bitrate;
+      // সংখ্যা থেকে শতাংশ: কম-ভালো (RTT/জিটার/হারানো) বা বেশি-ভালো (বিটরেট)
+      const num = (v) => { const x = parseFloat(String(v).replace(/[^0-9.-]/g, '')); return isNaN(x) ? 0 : x; };
+      const meter = (id, pct, bad) => {
+        const b = document.getElementById(id);
+        if (!b) return;
+        b.firstElementChild.style.width = Math.max(0, Math.min(100, pct)) + '%';
+        b.className = 'bar' + (bad === true ? ' bad' : (bad === 'mid' ? ' mid' : ''));
+      };
+      const rtt = num(q.rtt), jit = num(q.jitter), lost = num(q.lost), kbps = num(q.bitrate);
+      meter('barRtt', 100 - Math.min(100, (rtt / 400) * 100), rtt > 250 ? true : (rtt > 120 ? 'mid' : false));
+      meter('barJitter', 100 - Math.min(100, (jit / 120) * 100), jit > 60 ? true : (jit > 30 ? 'mid' : false));
+      meter('barLoss', 100 - Math.min(100, (lost / 40) * 100), lost > 15 ? true : (lost > 5 ? 'mid' : false));
+      meter('barBitrate', Math.min(100, (kbps / 40) * 100), kbps > 0 && kbps < 16 ? 'mid' : false);
+      meter('barQual', q.quality && /ভাল|achch|excellent|ভালো/i.test(String(q.quality)) ? 92 : 55, false);
     },
 
     onIncomingCall: (call) => {
@@ -447,7 +485,10 @@ document.addEventListener('DOMContentLoaded', () => {
     },
 
     onError: (msg) => {
-      alert(msg);
+      // পুরোনো আচরণ alert() — পুরো ট্যাব আটকে দিত; এখন টোস্ট
+      if (window.commToast) window.commToast(msg, 'err'); else alert(msg);
+      const nl = document.getElementById('callNotice');
+      if (nl) { nl.textContent = msg; nl.style.display = 'block'; }
     },
 
     // R-৯: ক্যালি/প্রেরকের ডেলিভারি-অবস্থা ইনলাইন দেখায় (ফোনের UI-এর সমমান)
@@ -542,6 +583,9 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 });
 </script>
+
+<div id="commToasts"></div>
+<script src="assets/comm_live.js" data-api="comm_ajax.php"></script>
 
 <?php
 layout_footer();

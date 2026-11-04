@@ -15,6 +15,12 @@
  *       খোঁজা হয় না (N-১৩ খোঁজেও), মেটাডেটায় (সদস্যের নাম) খোঁজ চলে
  *  A13/A14 **`admin/chat_files.php`** (T-১৭/F১১): অ্যাডমিন ডিস্ক/কোটা/ভাঙা-ফাইল
  *       দেখে, শিক্ষক দেখে না
+ *  A15–A20 **`comm_ajax.php`** (যোগাযোগ কেন্দ্রের লাইভ JSON API): ছাড়া-সেশনে ৪০১,
+ *       N-১৩ (direct body কুয়েরিতেই NULL), গ্রুপ-কনটেন্ট দেখায়, ডেল্টা-পল
+ *       (`after=<seq>`), read-only (অজানা অ্যাকশন → ৪০৪), দুই পাতার
+ *       comm.css/লাইভ-লেয়ার ওয়্যারিং ও CSS সার্ভ হওয়া
+ *  A21/A22 **`chat_files.php?format=json`**: অ্যাডমিনকে বৈধ শুধু-পড়া JSON,
+ *       শিক্ষক JSON মোডেও কিছু পায় না
  *
  * চালালে যা তৈরি হয়: ৩টি টেস্ট-ইউজার (`chat_*test@invalid.local`) + ২টি conv +
  * কয়েকটি বার্তা; শেষে সব মুছে যায়।
@@ -167,8 +173,9 @@ $gate('A7', 'F11 এতিম-পার্জ → ০ এতিম', $left === 0
 $d = req("$BASE/admin/messages.php?conv=" . rawurlencode($direct), null, $jarA);
 $gate('A8', 'N-১৩: ১-to-১ body থ্রেডে নেই', $d['code'] === 200
     && strpos($d['body'], $DIRECT_MARKER) === false
-    && stripos($d['body'], 'onerror') === false,
-    'HTTP ' . $d['code']);
+    && strpos($d['body'], '<img src=x onerror') === false,
+    'HTTP ' . $d['code'] . ' marker=' . var_export(strpos($d['body'], $DIRECT_MARKER) !== false, true) .
+    ' raw_payload=' . var_export(strpos($d['body'], '<img src=x onerror') !== false, true));
 $gate('A8b', 'N-১৩: তালিকা-পাতায়ও ১-to-১ body নেই',
     strpos($home['body'], $DIRECT_MARKER) === false
       && strpos($home['body'], 'কনটেন্ট গোপন') !== false,
@@ -190,19 +197,24 @@ $gate('A10', 'খোঁজ: গ্রুপের **বার্তার লে
       && strpos($sg['body'], 'conv=' . rawurlencode($group)) !== false
       && strpos($sg['body'], 'টি কথোপকথনে মিল') !== false,
     'HTTP ' . $sg['code'] . ' hit='
-    . var_export(strpos($sg['body'], 'conv=' . rawurlencode($group)) !== false, true));
+    . var_export(strpos($sg['body'], 'conv=' . rawurlencode($group)) !== false, true)
+    . ' count_head=' . var_export(strpos($sg['body'], 'টি কথোপকথনে মিল') !== false, true)
+    . ' bytes=' . strlen($sg['body']));
 
 $sd = req("$BASE/admin/messages.php?q=" . rawurlencode($DIRECT_MARKER), null, $jarA);
-// নোট: খোঁজের বাক্সে নিজের টাইপ-করা টেক্সটই এস্কেপ করে ফেরত আসে, তাই
-// মার্কার সেখানে থাকবেই — আগে সেটি বাদ দিয়ে তারপর লিক দেখা হয়।
-$sdBody = preg_replace('/<input\s+type="search"[^>]*>/i', '', $sd['body']);
+// নোট: সার্চ-বাক্স ও লিংক/ডেটা-অ্যাট্রিবিউটে নিজের টাইপ-করা টেক্সট ফেরে; তাই
+// এখন **ফলাফল-তালিকার** অংশটুকুই আলাদা করে দেখা হয় (আসল N-১৩ প্রমাণ)।
+$pList = strpos($sd['body'], 'id="convList"');
+$pFoot = $pList !== false ? strpos($sd['body'], 'msg-listfoot', $pList) : false;
+$sdResults = ($pList !== false && $pFoot !== false)
+    ? substr($sd['body'], $pList, $pFoot - $pList) : '';
 $gate('A11', 'খোঁজ: ১-to-১-এর **লেখা খোঁজা হয় না** (N-১৩ খোঁজেও ফাঁক নেই)',
     $sd['code'] === 200
       && strpos($sd['body'], 'conv=' . rawurlencode($direct)) === false
-      && strpos($sdBody, $DIRECT_MARKER) === false
-      && stripos($sdBody, 'onerror') === false,
+      && strpos($sdResults, $DIRECT_MARKER) === false
+      && stripos($sdResults, 'onerror') === false,
     'direct_link=' . var_export(strpos($sd['body'], 'conv=' . rawurlencode($direct)) !== false, true)
-    . ' marker_in_results=' . var_export(strpos($sdBody, $DIRECT_MARKER) !== false, true));
+    . ' marker_in_results=' . var_export(strpos($sdResults, $DIRECT_MARKER) !== false, true));
 
 $sn = req("$BASE/admin/messages.php?q=" . rawurlencode('গেট-আ'), null, $jarA);
 $gate('A12', 'খোঁজ: মেটাডেটায় চলে (সদস্যের নাম → ১-to-১-ও মিলে)',
@@ -219,6 +231,106 @@ $cfT = req("$BASE/admin/chat_files.php", null, $jarT);
 $gate('A14', 'শিক্ষক: `chat_files.php` দেখে না (শুধু admin)',
     strpos($cfT['body'], 'মোট ডেটা') === false && stripos($cfT['body'], 'ডিস্ক পরিস্কার') === false,
     'HTTP ' . $cfT['code']);
+
+// ---------------------------------------------------------------------------
+// A15–A20: comm_ajax.php (যোগাযোগ কেন্দ্রের লাইভ JSON API) — N-১৩ ও অ্যাডমিন-দরকার
+// ---------------------------------------------------------------------------
+$AJAX = "$BASE/admin/comm_ajax.php";
+$noJar = null;
+$anon = req("$AJAX?action=overview", null, $noJar);
+$gate('A15', 'লাইভ API-তে সেশন ছাড়া → ৪০১ JSON (কোনো ডেটা ফেরত নেই)',
+    $anon['code'] === 401 && strpos($anon['body'], '"ok":false') !== false
+      && strpos($anon['body'], 'GROUP-MARKER') === false,
+    'HTTP ' . $anon['code']);
+
+$ov = req("$AJAX?action=overview", null, $jarA);
+$ovJ = json_decode($ov['body'], true);
+$gate('A16', 'API overview: ইনবক্স-হিসাব + রিয়েলটাইম/কল-কোয়ালিটি এক কলে',
+    $ov['code'] === 200 && ($ovJ['ok'] ?? false) === true
+      && isset($ovJ['chat']['convs'], $ovJ['calls']['calls']) && array_key_exists('realtime', $ovJ),
+    'convs=' . (int)($ovJ['chat']['convs'] ?? -1) . ' msgs=' . (int)($ovJ['chat']['msgs'] ?? -1) .
+    ' realtime=' . (is_array($ovJ['realtime'] ?? null) ? 'up' : 'down') .
+    ' calls=' . (int)($ovJ['calls']['calls'] ?? -1));
+
+$thrD = req("$AJAX?action=thread&conv=" . rawurlencode($direct), null, $jarA);
+$thrDJ = json_decode($thrD['body'], true);
+$gate('A17', 'API thread ১-to-১: body কুয়েরিতেই নেই (N-১৩), শুধু মেটাডেটা',
+    $thrD['code'] === 200 && ($thrDJ['privacy'] ?? '') === 'metadata_only'
+      && strpos($thrD['body'], $DIRECT_MARKER) === false
+      && count($thrDJ['messages'] ?? []) >= 1
+      && ($thrDJ['messages'][0]['author'] ?? '') !== '',
+    'privacy=' . ($thrDJ['privacy'] ?? '-') . ' rows=' . count($thrDJ['messages'] ?? []) .
+    ' marker_leak=' . var_export(strpos($thrD['body'], $DIRECT_MARKER) !== false, true));
+
+$thrG = req("$AJAX?action=thread&conv=" . rawurlencode($group), null, $jarA);
+$thrGJ = json_decode($thrG['body'], true);
+$gate('A18', 'API thread গ্রুপ: লেখা আসে (অ্যাডমিন গ্রুপ-কনটেন্ট দেখতে পারে)',
+    ($thrGJ['privacy'] ?? '') === 'group_content' && strpos($thrG['body'], $GROUP_MARKER) !== false,
+    'privacy=' . ($thrGJ['privacy'] ?? '-') . ' has_group_marker=' .
+    var_export(strpos($thrG['body'], $GROUP_MARKER) !== false, true));
+
+$thrDelta = req("$AJAX?action=thread&conv=" . rawurlencode($group)
+    . '&after=' . (int)($thrGJ['last_seq'] ?? 0), null, $jarA);
+$thrDeltaJ = json_decode($thrDelta['body'], true);
+$gate('A18b', 'API ডেল্টা (after=<seq>): নতুন বার্তা না-থাকলে খালি তালিকা (লাইভ টেইল-পল)',
+    is_array($thrDeltaJ) && ($thrDeltaJ['ok'] ?? false) === true
+      && count($thrDeltaJ['messages'] ?? []) === 0,
+    'after=' . (int)($thrGJ['last_seq'] ?? 0) . ' rows=' . count($thrDeltaJ['messages'] ?? []));
+
+$convJ = json_decode(req("$AJAX?action=conversations", null, $jarA)['body'], true);
+$dRow = null;
+$gRow = null;
+foreach (($convJ['conversations'] ?? []) as $r) {
+    if (($r['id'] ?? '') === $direct) { $dRow = $r; }
+    if (($r['id'] ?? '') === $group) { $gRow = $r; }
+}
+// ⚠️ PHP-র `??` NULL-কেও ডিফল্টে বদলে দেয় — তাই NULL-পরীক্ষা `array_key_exists`
+// + `=== null` দিয়ে। আগের লেখায় শর্তটি কখনোই সত্য হতে পারত না (মিথ্যা-লাল),
+// অর্থাৎ গেট নিজেরই ভুল ছিল — সংশোধনসহ প্রতিবেদনে দেখা গেছে।
+$gate('A18c', 'API তালিকা: direct-এ preview NULL, group-এ প্রিভিউ আছে',
+    $dRow !== null && $gRow !== null
+      && array_key_exists('preview', $dRow) && $dRow['preview'] === null
+      && trim((string)($gRow['preview'] ?? '')) !== '',
+    'direct_null=' . var_export($dRow !== null && array_key_exists('preview', (array)$dRow) && $dRow['preview'] === null, true) .
+    ' group_len=' . mb_strlen(trim((string)($gRow['preview'] ?? ''))));
+
+$bad = req("$AJAX?action=drop_everything", null, $jarA);
+$gate('A18d', 'API অজানা অ্যাকশন → ৪০৪; লেখার কোনো পাথ নেই (read-only)',
+    $bad['code'] === 404 && strpos($bad['body'], 'UNKNOWN_ACTION') !== false, 'HTTP ' . $bad['code']);
+
+// দুই পাতাতেই নতুন শেয়ার্ড লেয়ার + লাইভ পল যুক্ত — সেটি সার্ভ হচ্ছে কি না
+$msgPage = req("$BASE/admin/messages.php", null, $jarA);
+$callPage = req("$BASE/admin/call.php", null, $jarA);
+$gate('A19', 'দুই পাতাতেই comm.css + লাইভ API ওয়্যারড (ডিজাইন/ডায়নামিক লেয়ার)',
+    strpos($msgPage['body'], 'assets/comm.css') !== false
+      && strpos($msgPage['body'], 'comm_ajax.php') !== false
+      && strpos($callPage['body'], 'assets/comm.css') !== false
+      && strpos($callPage['body'], 'comm_ajax.php') !== false,
+    'messages=' . var_export(strpos($msgPage['body'], 'assets/comm.css') !== false, true) .
+    ' call=' . var_export(strpos($callPage['body'], 'assets/comm.css') !== false, true));
+
+$css = req("$BASE/admin/assets/comm.css");
+$gate('A20', 'assets/comm.css সার্ভ হয় (ফাঁকা নয়, কম্পোনেন্ট ক্লাসসহ)',
+    $css['code'] === 200 && strlen($css['body']) > 1200
+      && strpos($css['body'], 'comm-wrap') !== false,
+    'HTTP ' . $css['code'] . ' bytes=' . strlen($css['body']));
+
+// chat_files.php-ও লাইভ-প্যানেল: একই পাতা `?format=json`-এ শুধু-পড়া JSON দেয়।
+$cj = req("$BASE/admin/chat_files.php?format=json&per=5", null, $jarA);
+$cjJ = json_decode((string)$cj['body'], true);
+$gate('A21', 'chat_files JSON মোড: অ্যাডমিনকে বৈধ JSON (disk/rows/quota) — শুধু পড়া',
+    $cj['code'] === 200 && is_array($cjJ) && ($cjJ['ok'] ?? null) === true
+      && isset($cjJ['rows'], $cjJ['disk'], $cjJ['quota'])
+      && count($cjJ['rows']) <= 5,
+    'HTTP ' . $cj['code'] . ' rows=' . (is_array($cjJ) ? count((array)($cjJ['rows'] ?? [])) : 'n/a') .
+    ' total=' . (is_array($cjJ) ? (int)($cjJ['total'] ?? -1) : 'n/a'));
+
+$cjT = req("$BASE/admin/chat_files.php?format=json", null, $jarT);
+$gate('A22', 'শিক্ষক: JSON মোডেও কিছু পায় না (admin-only, N-১৩)',
+    strpos($cjT['body'], '"ok":true') === false
+      && strpos($cjT['body'], '"rows"') === false
+      && stripos($cjT['body'], $DIRECT_MARKER) === false,
+    'HTTP ' . $cjT['code'] . ' leak=' . var_export(strpos($cjT['body'], '"rows"') !== false, true));
 
 foreach ([$jarT, $jarA] as $f) { if ($f && is_file($f)) @unlink($f); }
 

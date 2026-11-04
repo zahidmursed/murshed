@@ -1,0 +1,130 @@
+/*
+ * admin/assets/comm.css — "যোগাযোগ কেন্দ্র" এর শেয়ার্ড লেয়ার (বার্তা লগ + লাইভ কল)
+ *
+ * কেন আলাদা ফাইল: আগের দুই পাতাতই ~৯৫ লাইনের পুনরাবৃত্ত inline <style> ছিল — একই
+ * কার্ড/ব্যাডজ/ডট দুই জায়গায় আলাদা করে রূপ নিত, ফলে UI ধীরে ধীরে বিচ্ছিন্ন
+ * দেখাত। এখানে শুধু *যোগাযোগ-এর* কম্পোনেন্ট (পিপল-লিস্ট, প্রেজেন্স ডট, মেটার,
+ * বাবল, টোস্ট, সেগমেন্ট কন্ট্রোল) — জেনেরিক টোকেন (`--teal`, `--card`, …)
+ * `style.css`-এরই ব্যবহার হয়, তাই প্যানেলের বাকি অংশের সঙ্গে দ্বন্দ্ব বাড়ে না।
+ *
+ * নীতি: (১) কোনো ফ্রেমওয়ার্ক/CDN নেই (LAN অফলাইনেও চলবে), (২) মোবাইলে
+ * এক-কলাম, (৩) `prefers-reduced-motion` মেনে চলে, (৪) রঙ অ-রঙেও বোঝা যায়
+ * (ডট + লেবেল + আইকন, শুধু লাল-সবুজ নয়)।
+ */
+
+.comm-wrap { display: grid; gap: 16px; align-items: start; }
+@media (min-width: 980px) {
+  .comm-wrap { grid-template-columns: 340px 1fr; }
+  .comm-wrap.comm-chat { grid-template-columns: 380px 1fr; }
+}
+.comm-side { position: sticky; top: 14px; display: grid; gap: 10px; }
+@media (max-width: 979px) { .comm-side { position: static; } }
+
+/* ---- হেডার পিল (সার্ভার অবস্থা / শেষ হালনাগাদ / টগল) --------------------- */
+.comm-bar {
+  display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+  padding: 10px 12px; background: var(--card); border: 1px solid var(--line);
+  border-radius: 12px; margin-bottom: 14px;
+}
+.comm-bar .spacer { flex: 1 1 auto; }
+.pill {
+  display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px;
+  border-radius: 999px; font-size: 12.5px; font-weight: 700;
+  background: #eef4f2; color: var(--mut); border: 1px solid var(--line);
+}
+.pill.ok { background: #e7f5ec; color: var(--ok); border-color: #bfe3cd; }
+.pill.warn { background: #fff5e2; color: var(--warn); border-color: #f0dcb0; }
+.pill.err { background: #fdeceb; color: var(--err); border-color: #f3c9c5; }
+.pill .spin { width: 10px; height: 10px; border-radius: 50%;
+  border: 2px solid currentColor; border-top-color: transparent; animation: comm-spin .8s linear infinite; }
+@keyframes comm-spin { to { transform: rotate(360deg); } }
+
+/* ---- স্ন্যাকবার / সেগমেন্ট / চিপ ------------------------------------------ */
+.comm-search { display: flex; gap: 8px; }
+.comm-search input[type=search] { flex: 1 1 auto; min-width: 0; }
+.seg { display: inline-flex; background: #eef4f2; border: 1px solid var(--line);
+  border-radius: 10px; padding: 3px; gap: 2px; }
+.seg button { border: 0; background: transparent; color: var(--mut); font: inherit;
+  font-size: 12.5px; font-weight: 700; padding: 5px 10px; border-radius: 8px; cursor: pointer; }
+.seg button[aria-pressed=true] { background: var(--card); color: var(--teal-2);
+  box-shadow: 0 1px 3px rgba(0,0,0,.08); }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip { font-size: 12px; padding: 3px 9px; border-radius: 999px; cursor: pointer;
+  background: #f0f4f3; color: var(--mut); border: 1px solid var(--line); }
+.chip[aria-pressed=true] { background: var(--teal); color: #fff; border-color: var(--teal-2); }
+
+/* ---- মানুষ / কথোপকথনের তালিকা ----------------------------------------- */
+.comm-list { max-height: 62vh; overflow: auto; display: grid; gap: 6px;
+  padding: 4px; background: var(--card); border: 1px solid var(--line); border-radius: 12px; }
+@media (max-width: 979px) { .comm-list { max-height: 320px; } }
+.row-i { display: grid; grid-template-columns: 38px 1fr auto; gap: 10px; align-items: center;
+  padding: 8px 10px; border-radius: 10px; border: 1px solid transparent; cursor: pointer;
+  background: transparent; text-align: left; font: inherit; color: inherit; width: 100%; }
+.row-i:hover { background: #f4f8f7; border-color: var(--line); }
+.row-i[aria-current=true] { background: #e9f3f1; border-color: #bcdcd6; }
+.row-i .av { width: 38px; height: 38px; border-radius: 12px; display: grid; place-items: center;
+  font-weight: 800; color: #fff; background: linear-gradient(135deg, var(--teal), var(--teal-2)); }
+.row-i .av.grp { border-radius: 12px 12px 12px 4px; }
+.row-i .nm { font-weight: 700; font-size: 14px; line-height: 1.25; display: flex; gap: 6px; align-items: center; }
+.row-i .sub { color: var(--mut); font-size: 12px; line-height: 1.3;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 33ch; }
+.row-i .meta { text-align: right; font-size: 11.5px; color: var(--mut); white-space: nowrap; }
+.dot { width: 9px; height: 9px; border-radius: 50%; background: #c9d3d0; display: inline-block; }
+.dot.on { background: var(--ok); box-shadow: 0 0 0 3px rgba(27,127,75,.16); animation: comm-pulse 2.4s ease-in-out infinite; }
+.dot.busy { background: var(--warn); }
+@keyframes comm-pulse { 0%,100% { box-shadow: 0 0 0 3px rgba(27,127,75,.14);} 50% { box-shadow: 0 0 0 6px rgba(27,127,75,.05);} }
+
+/* ---- কল কনসোল ----------------------------------------------------------- */
+.call-hero { text-align: center; padding: 18px 14px; }
+.call-hero .ring { width: 96px; height: 96px; margin: 0 auto 10px; border-radius: 50%;
+  display: grid; place-items: center; font-size: 34px; background: #eef4f2; border: 3px solid var(--line); }
+.call-hero[data-phase=ringing] .ring, .call-hero[data-phase=inviting] .ring {
+  background: #fff5e2; border-color: #f0c46a; animation: comm-pulse 1.6s ease-in-out infinite; }
+.call-hero[data-phase=active] .ring, .call-hero[data-phase=connecting] .ring {
+  background: #e7f5ec; border-color: #8fd0aa; }
+.call-hero[data-phase=ended] .ring { background: #fdeceb; border-color: #eab5b0; }
+.call-timer { font-size: 34px; font-weight: 800; font-family: ui-monospace, monospace;
+  letter-spacing: 1px; font-variant-numeric: tabular-nums; }
+.qm { display: grid; gap: 8px; margin-top: 10px; }
+.qm .q { display: grid; grid-template-columns: 74px 1fr 62px; gap: 8px; align-items: center; font-size: 12px; color: var(--mut); }
+.qm .bar { height: 7px; border-radius: 99px; background: #eaf0ee; overflow: hidden; }
+.qm .bar > i { display: block; height: 100%; width: 0; border-radius: 99px;
+  background: linear-gradient(90deg, var(--ok), #7fc49b); transition: width .5s ease; }
+.qm .bar.mid > i { background: linear-gradient(90deg, var(--warn), #e3b566); }
+.qm .bar.bad > i { background: linear-gradient(90deg, var(--err), #dd8b84); }
+.qm .val { text-align: right; color: var(--ink); font-variant-numeric: tabular-nums; }
+
+/* বাবল (কেবল গ্রুপের কনটেন্ট — N-১৩) -------------------------------------- */
+.bubbles { display: grid; gap: 8px; padding: 6px 2px; }
+.bubble { max-width: 78ch; padding: 8px 11px; border-radius: 12px 12px 12px 4px;
+  background: #f2f7f5; border: 1px solid var(--line); font-size: 14px; }
+.bubble .who { font-size: 12px; font-weight: 700; color: var(--teal-2); }
+.bubble .at { font-size: 11.5px; color: var(--mut); float: right; margin-left: 10px; }
+.bubble.sys { background: #fff8e6; border-color: #f0dfae; font-style: italic; }
+.bubble.del { background: transparent; border-style: dashed; color: var(--mut); }
+.bubble .att { display: inline-flex; gap: 6px; align-items: center; margin-top: 4px;
+  padding: 3px 8px; border-radius: 8px; background: var(--card); border: 1px solid var(--line); font-size: 12.5px; }
+
+/* টোস্ট (alert-এর বদলে) -------------------------------------------------- */
+#commToasts { position: fixed; right: 14px; bottom: 14px; display: grid; gap: 8px; z-index: 60; max-width: 92vw; }
+.toast { background: #10201f; color: #fff; padding: 9px 13px; border-radius: 10px;
+  font-size: 13.5px; box-shadow: 0 8px 26px rgba(0,0,0,.24); animation: comm-in .25s ease; }
+.toast.warn { background: #7a4a00; }
+.toast.err { background: #7d1f19; }
+.toast.ok { background: #14572f; }
+@keyframes comm-in { from { transform: translateY(8px); opacity: 0; } }
+
+.muted-note { display: flex; gap: 8px; align-items: center; padding: 9px 11px;
+  border-left: 3px solid var(--warn); background: #fff8e6; border-radius: 8px; font-size: 13px; }
+.kbd { font: 12px ui-monospace, monospace; background: #eef4f2; border: 1px solid var(--line);
+  border-bottom-width: 2px; border-radius: 6px; padding: 1px 5px; }
+.comm-hint { color: var(--mut); font-size: 12px; }
+.skel { height: 12px; border-radius: 6px; background: linear-gradient(90deg,#eef2f1,#f7faf9,#eef2f1);
+  background-size: 200% 100%; animation: comm-shim 1.2s linear infinite; }
+@keyframes comm-shim { to { background-position: -200% 0; } }
+details.tools { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 4px 12px 10px; }
+details.tools > summary { cursor: pointer; font-weight: 700; font-size: 13.5px; color: var(--mut); padding: 7px 0; }
+@media (prefers-reduced-motion: reduce) {
+  .dot.on, .call-hero[data-phase=ringing] .ring, .toast, .skel, .pill .spin { animation: none; }
+  .qm .bar > i { transition: none; }
+}
