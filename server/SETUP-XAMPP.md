@@ -259,6 +259,7 @@ php tool/mesh-migrate.php --verify              # MESH_SCHEMA_OK (callee NULL + 
 php tool/drop-legacy-group-tables.php           # ড্রাই-রান: বাতিল group_calls টেবিল দুটো খালি ও অব্যবহৃত
 php tool/file-check.php                         # A1–A26c (অর্বান/ইউজার-পার্জ/ভাঙা-ফাইল)
 php tool/apk-abi-check.php                      # B1–B16 (ছোট ABI + OTA সামঞ্জস্য: latest==ABI build, ট্রায়াল নয়)
+node tool/apk-cert-check.js <apk> [<apk> ...]        # JDK ছাড়াই সাইনিং সার্টিফিকেটের SHA-256 (পুরোনো APK-এর সঙ্গে মিললেই ফোনে আপডেট বসবে)
 php tool/background-ring-check.php              # R1–R7 (ringing→active→ended/missed)
 php tool/admin-inbox-check.php                  # A1–A14 (খোঁজ + chat_files.php)
 php tool/browser-call-check.php                 # B1–B10 (ব্রাউজার ↔ অ্যাপ কল ব্যাকএন্ড)
