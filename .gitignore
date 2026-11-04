@@ -114,3 +114,4 @@ tool/.launch-admin.ps1
 tool/.r16-*
 
 tool/Terminal
+tool/.commit-msg-*.txt
