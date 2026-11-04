@@ -49,6 +49,11 @@ const SWEEP_MS = parseInt(opt('--sweep-ms', '120000'), 10);
 // ফোন কম্পটিভ: অফলাইন প্রেরককে `signal:undelivered`-ও তত দ্রুত ফেরত যায়।
 const PING_MS = parseInt(opt('--ping-ms', '5000'), 10);
 const ALIVE_MS = parseInt(opt('--alive-ms', '10000'), 10);
+const ALIVE_MISS = Math.max(1, parseInt(opt('--alive-miss', '2'), 10));
+// কতপরপর মিস-হওয়া পং সহ্য করা হয় তার পরে সকেট নামানো হবে (মাপা
+// ২০২৬-১১-০৪: wss-টানেলে চলমান ফোনের সকেট '~১৫ সে.-পরপর alive-timeout-এ
+// কাটা যাচ্ছিল (১৫ বার / ৪ মিনিট), ফোন বারবার রি-কানেক্ট করত)। একটি দেরি-
+// পং (Doze/TLS backpressure) যেন জীবিত সকেট না মারে, তাই সহনশীলতা ২।
 const AUTH_MS = parseInt(opt('--auth-ms', '5000'), 10);
 // V3 #৫৯ (পরের অর্ধ): inbound frame-এর স্লাইডিং-উইন্ডো লিমিট — ফ্লাড/লুপ
 // আটকায়, মানুষকে ছুঁয়েও না। মানুষের স্বাভাবিক চাপ (বার্তা + typing ২সে.
@@ -392,7 +397,7 @@ const server = http.createServer((req, res) => {
       tail_id: tailCursor,
       tail_fails: tailFails,
       has_key: !!secret,
-      ping_ms: PING_MS, alive_ms: ALIVE_MS,   // P২.৩: প্রেসেন্স-নীতি দৃশ্যমান
+      ping_ms: PING_MS, alive_ms: ALIVE_MS, alive_miss: ALIVE_MISS,   // প্রেসেন্স-নীতি দৃশ্যমান
       sweep_ok: sweepOk, sweep_fails: sweepFails, sweep_last: sweepLast,
       faults,                              // uncaught/unhandled — মারা যায়নি, লগ হয়েছে
       api_base: API_BASE,
@@ -421,28 +426,28 @@ server.on('upgrade', (req, socket) => {
   socket._buf = EMPTY_FRAME;
   socket._frag = [];
   const st = { user_id: null, role: null, convs: new Set(), members: new Map(),
-               alive: true, since: Date.now(), isAlive: true, tokenHint: token,
+               alive: true, since: Date.now(), isAlive: true, misses: 0, tokenHint: token,
                origin: origin, recent: [] };
   sockets.set(socket, st);
-  socket.on('close', () => dropSocket(socket));
-  socket.on('error', () => dropSocket(socket));
+  socket.on('close', () => dropSocket(socket, 'close'));
+  socket.on('error', () => dropSocket(socket, 'error'));
   socket.on('data', (chunk) => onData(socket, chunk));
 
   if (!token) {
     send(socket, { type: 'error', error: 'NO_TOKEN' });
-    dropSocket(socket);
+    dropSocket(socket, 'no-token');
     return;
   }
   // অনুমোদন PHP-তেই (auth_tokens এক সত্য-উৎস); নির্দিষ্ট সময়ের বেশি হলে বন্ধ
   const timeout = setTimeout(() => {
-    if (!st.user_id) { send(socket, { type: 'error', error: 'AUTH_TIMEOUT' }); dropSocket(socket); }
+    if (!st.user_id) { send(socket, { type: 'error', error: 'AUTH_TIMEOUT' }); dropSocket(socket, 'auth-timeout'); }
   }, AUTH_MS);
   phpCall('/api/ws_auth.php', { method: 'POST', token, body: { origin: st.origin || '' } })
     .then((r) => {
       clearTimeout(timeout);
       if (!r.json || r.json.ok !== true || !r.json.user_id) {
         send(socket, { type: 'error', error: (r.json && r.json.error) || 'BAD_TOKEN' });
-        dropSocket(socket);
+        dropSocket(socket, 'auth-rejected');
         return;
       }
       st.user_id = r.json.user_id;
@@ -464,14 +469,19 @@ server.on('upgrade', (req, socket) => {
       clearTimeout(timeout);
       send(socket, { type: 'error', error: 'AUTH_UNAVAILABLE' });
       log('AUTH_ERR', e.message);
-      dropSocket(socket);
+      dropSocket(socket, 'auth-unavailable');
     });
 });
 
-function dropSocket(socket) {
+function dropSocket(socket, reason) {
   const st = sockets.get(socket);
   sockets.delete(socket);
   socket._open = false;
+  // ⚠️ মাপা প্রয়োজন (২০২৬-১১-০৪): R১৬/wss-টানেলে কখন সকেট ছাড়া হয়েছে তা
+  // লগ না-থাকলে গেটের "presence কেন নামেনি" ব্যর্থতা ডিবাগ করা যায় না।
+  // প্রতিটি ড্রপ এখন এক লাইনে: কে, কেন, কয়টি সকেট বাকি।
+  log('DROP', st && st.user_id ? String(st.user_id).slice(0, 8) : '(unauth)',
+    'reason=' + (reason || 'explicit'), 'sockets=' + sockets.size);
   // প্রেরকের সকেট মরলে তার নজরও বাতিল (মৃত সকেটে লিখব না)
   for (const [cid, w] of pendingRings) {
     if (w.sock === socket) clearRingKey(cid);
@@ -489,15 +499,15 @@ function onData(socket, chunk) {
   const st = sockets.get(socket);
   if (!st) return;
   socket._buf = Buffer.concat([socket._buf, chunk]);
-  if (socket._buf.length > 2 * 1024 * 1024) { dropSocket(socket); return; }
+  if (socket._buf.length > 2 * 1024 * 1024) { dropSocket(socket, 'buffer-oversize'); return; }
   for (;;) {
     const f = decodeFrame(socket._buf);
     if (!f) return;
-    if (f.error) { dropSocket(socket); return; }
+    if (f.error) { dropSocket(socket, 'bad-frame'); return; }
     socket._buf = socket._buf.subarray(f.consumed);
     if (f.opcode === OP.CLOSE) {
       try { socket.write(encodeFrame(OP.CLOSE, EMPTY_FRAME)); } catch (_) { }
-      dropSocket(socket); return;
+      dropSocket(socket, 'client-close'); return;
     }
     if (f.opcode === OP.PING) { socket.write(encodeFrame(OP.PONG, f.payload)); continue; }
     if (f.opcode === OP.PONG) { st.isAlive = true; continue; }
@@ -534,7 +544,7 @@ function onMessage(socket, st, text) {
     st.throttled = true;
     send(socket, { type: 'error', error: 'RATE_LIMITED', limit_per_min: MSGS_PER_MIN });
     log('RATE_LIMITED', String(st.user_id || '?').slice(0, 8), 'per_min=' + MSGS_PER_MIN);
-    setTimeout(() => dropSocket(socket), 150);   // এরর-ফ্রেমটি আগে পৌঁছাক
+    setTimeout(() => dropSocket(socket, 'rate-limit'), 150);   // এরর-ফ্রেমটি আগে পৌঁছাক
     return;
   }
 
@@ -603,9 +613,14 @@ function onMessage(socket, st, text) {
 setInterval(() => { tailOnce().catch(() => { }); }, TAIL_MS);
 setInterval(() => {
   for (const [sock, st] of sockets) {
-    if (!st.isAlive) { dropSocket(sock); continue; }
+    if (!st.isAlive) {
+      st.misses = (st.misses || 0) + 1;
+      if (st.misses >= ALIVE_MISS) { dropSocket(sock, 'alive-timeout'); continue; }
+    } else {
+      st.misses = 0;
+    }
     st.isAlive = false;
-    try { sock.write(encodeFrame(OP.PING, EMPTY_FRAME)); } catch (_) { dropSocket(sock); }
+    try { sock.write(encodeFrame(OP.PING, EMPTY_FRAME)); } catch (_) { dropSocket(sock, 'ping-write-failed'); }
   }
 }, PING_MS);
 setInterval(publishPresence, ALIVE_MS);

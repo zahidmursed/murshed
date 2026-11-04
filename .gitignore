@@ -107,4 +107,10 @@ tool/.fw-result.txt
 tool/.r[0-9].out
 tool/.restart.out
 tool/.proxy-timeout-backups/
+# realtime সুপারভাইজরের সিগন্যাল + এক-বার-ব্যবহারের অ্যাডমিন রানার (টোকেন/পাথ ধরে)
+tool/.realtime.stop
+tool/.run-pending-admin.ps1
+tool/.launch-admin.ps1
+tool/.r16-*
+
 tool/Terminal

@@ -15,7 +15,8 @@ param(
   [string] $Root = (Split-Path -Parent $PSScriptRoot),
   [string] $ApiBase = 'http://127.0.0.1/Jamiatussunnah_apps',
   [int] $DelaySec = 3,
-  [int] $MaxDelaySec = 60
+  [int] $MaxDelaySec = 60,
+  [switch] $Force
 )
 $ErrorActionPreference = 'SilentlyContinue'
 
@@ -27,6 +28,24 @@ $prevErr = Join-Path $Root 'tool\.realtime.prev.err.log'
 
 function Stamp([string]$m) {
   Add-Content -Path $log -Value ((Get-Date).ToString('s') + ' SUPERVISOR ' + $m)
+}
+
+# ---- single-instance guard --------------------------------------------------
+# Why: the scheduled task starts this loop at logon, while tool/restart-realtime.ps1
+# may already have one running. Two supervisors mean two node children fighting
+# over the same port (EADDRINUSE crash loop) and both moving the SAME
+# .realtime.log to .prev.log - the outage would then be unreadable. The loser
+# leaves immediately. -Force overrides (used only when the old owner was killed
+# on purpose, which restart-realtime.ps1 does before starting this loop).
+$mtx = New-Object System.Threading.Mutex($false, 'Local\Jamiatussunnah-Realtime-Loop')
+$held = $mtx.WaitOne(0)
+$listeners = @(Get-NetTCPConnection -LocalPort 8090 -State Listen)
+if (-not $Force -and ((-not $held) -or $listeners.Count -gt 0)) {
+  $why = if (-not $held) { 'another supervisor holds the mutex' }
+         else { 'port 8090 already has a listener (pid ' + ($listeners[0].OwningProcess) + ')' }
+  Write-Host ("Realtime supervisor already running - " + $why + "; this instance exits.")
+  Stamp ("second instance skipped: " + $why)
+  exit 0
 }
 
 $delay = $DelaySec
