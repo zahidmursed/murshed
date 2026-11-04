@@ -41,7 +41,7 @@ const gate = (id, what, ok, got) => {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // --------------------------------------------------------- সরল WS ক্লায়েন্ট
-function connect(token, hd = {}) {
+function connect(token, hd = {}, opts = {}) {
   return new Promise((resolve, reject) => {
     const u = new URL(WS);
     const key = crypto.randomBytes(16).toString('base64');
@@ -72,10 +72,13 @@ function connect(token, hd = {}) {
       // R১৯-এর জন্য ঐচ্ছিক হেডার (যেমন `Origin`) — ব্রাউজার যা পাঠায় তাই নকল করা
       const extra = Object.entries(hd || {})
         .map(([k, v]) => `${k}: ${v}\r\n`).join('');
+      // R২৬: `opts.inBand` দিলে হেডারে টোকেন **যায় না** (ব্রাউজার পারে না) —
+      // গেট নিজেই প্রথম বার্তায় `{type:'auth', token}` পাঠাবে।
+      const authLine = opts.inBand ? '' : `Authorization: Bearer ${token}\r\n`;
       sock.write(`GET ${u.pathname || '/'} HTTP/1.1\r\nHost: ${u.host}\r\n`
         + 'Upgrade: websocket\r\nConnection: Upgrade\r\n'
         + `Sec-WebSocket-Key: ${key}\r\nSec-WebSocket-Version: 13\r\n`
-        + `Authorization: Bearer ${token}\r\n` + extra + '\r\n');
+        + authLine + extra + '\r\n');
     };
     sock.on(secure ? 'secureConnect' : 'connect', open);
     sock.on('data', (chunk) => {
@@ -541,6 +544,72 @@ function getJson(pathname) {
   try { beat.close(); } catch (_) { /* ইতিমধ্যে বন্ধ */ }
 
 
+
+  // R25 — R-৯-এর তৃতীয় অর্ধ: **রিং-এর আগে প্রোব**। ঢিলে লাইভনেস-বাজেট
+  // (R২৪) Doze-চার্ন থামায়, কিন্তু সেই ফাঁকে মরা সকেটে রিং ফেললে প্রেরক কেবল
+  // ৬ সে. পর "নিশ্চিত হয়নি" পায় (R২২) — ব্রাউজার/ফোন দুটোই অপেক্ষা করে।
+  // এখন: ক্যালির সকেটে সাড়া না-মিললে (noWsPong-ক্লায়েন্ট = টানেলের কালো-গর্তের
+  // অনুকরণ) সকেট `pre-ring-dead`-এ নামে আর প্রেরক **তাড়াত** `undelivered` পায়।
+  const dead = await connect(B.token);
+  await dead.wait('ready', 5000);
+  dead.noWsPong = true;                 // সাড়া দেয় না, অথচ TCP খোলা (কালো-গর্ত)
+  const r25cid = crypto.randomUUID();
+  const t25 = Date.now();
+  const undelP = a.waitFor((m) => m.type === 'signal:undelivered' && m.call_id === r25cid, 9000)
+    .catch(() => null);
+  const unconfP25 = a.waitFor((m) => m.type === 'signal:unconfirmed' && m.call_id === r25cid, 9000)
+    .catch(() => null);
+  a.send({ type: 'signal', conv, to: B.id, event: 'ring', call_id: r25cid });
+  const und25 = await undelP;
+  const ms25 = und25 ? Date.now() - t25 : -1;   // এখানেই মাপা হয় (unconfirmed-ের ৯সে. অপেক্ষায় নয়)
+  const un25 = await unconfP25;
+  gate('R25', 'মরা সকেটে রিং → ~২ সে.-এর মধ্যে signal:undelivered (প্রোব কাজ করছে)',
+    !!und25 && ms25 < 4000,
+    und25 ? 'ms=' + ms25 + ' (নজরের ৬সে. আগেই)' : 'undelivered আসেনি; unconfirmed=' + !!un25);
+  const hP25 = await new Promise((res) => {
+    http.get(healthUrl, (r) => { let d = ''; r.on('data', (c2) => d += c2); r.on('end', () => res(JSON.parse(d))); }).on('error', () => res(null));
+  });
+  gate('R25b', '/health-এ প্রোব-নীতি দৃশ্যমান (রিয়েলটাইম-নীতি পরিবর্তন-প্রতিরোধী)',
+    !!hP25 && hP25.probe_ring === true && hP25.probe_ms > 0,
+    hP25 ? 'probe_ring=' + hP25.probe_ring + ' probe_ms=' + hP25.probe_ms : 'health নেই');
+  try { dead.close(); } catch (_) { /* ইতিমধ্যে বন্ধ */ }
+
+  // R26 — **ব্রাউজার-স্টাইল auth** (অ্যাডমিন প্যানেলের আসল পথ): ব্রাউজার
+  // `new WebSocket()`-এ হেডার পাঠাতে পারে না, `rtc.js` প্রথম বার্তায়
+  // `{type:'auth', token}` পাঠায়। আগে সার্ভার আপগ্রেড-মুহূর্তে টোকেন না-পেয়ে
+  // `no-token`-এ সকেট মেরে দিত → প্যানেল প্রতি ~৪ সে. রি-কানেক্ট লুপে চলত আর
+  // কলের সিগন্যাল বের হতো না (মাপা: নেটস্টেটে ফোনের সকেট ESTABLISHED, লগে
+  // `DROP (unauth) reason=no-token`)। এখন প্রথম-বাস্তবায়িত ইন-ব্যান্ড auth চলে।
+  const inBand = await connect(B.token, {}, { inBand: true });
+  const t26 = Date.now();
+  inBand.send({ type: 'auth', token: B.token });
+  const ready26 = await inBand.wait('ready', 4000).catch(() => null);
+  gate('R26', 'হেডারবিহীন সংযোগ + ইন-ব্যান্ড auth → `ready` (ব্রাউজার/প্যানেল পথ)',
+    !!ready26 && ready26.user_id === B.id,
+    ready26 ? 'ms=' + (Date.now() - t26) + ' convs=' + (ready26.conversations || []).length
+            : 'ready আসেনি (প্যানেলের লাইভ কল ভাঙা)');
+  inBand.close();
+
+  // R27 — অননুমোদিত সকেট যেন **টিকে না থাকে**: ইন-ব্যান্ড auth না-পাঠালে
+  // AUTH_MS (৫ সে.)-এর মধ্যে `AUTH_TIMEOUT` + সকেট-বন্ধ পেতে হবে (ডেডলাইন
+  // সরিয়ে ফেললে এটি ফেল করত — তাই এটি প্রোব-পথের লিক-গার্ড)।
+  const lazy = await connect('', {}, { inBand: true });
+  const t27 = Date.now();
+  // সার্ভার ড্রপ করে `destroy()`-এ (WS close-ফ্রেম নয়) → TCP `close`/`end`-ই দেখতে হয়
+  // (R১৮-এর মতো)। `api.closed` শুধু close-ফ্রেমে বসে, তাই সেটি এখানে ফল-নেগেটিভ।
+  const closedP27 = new Promise((res) => {
+    const done = () => res(true);
+    lazy.sock.on('close', done);
+    lazy.sock.on('end', done);
+    lazy.sock.on('error', done);
+    setTimeout(() => res(false), 9000);
+  });
+  const to27 = await lazy.wait('error', 9000).catch(() => null);
+  const closed27 = await closedP27;
+  gate('R27', 'ইন-ব্যান্ড auth না-পাঠালে ~৫ সে.-এ AUTH_TIMEOUT + সকেট বন্ধ (লিক নেই)',
+    !!to27 && to27.error === 'AUTH_TIMEOUT' && closed27,
+    (to27 ? to27.error : 'এরর আসেনি') + ' closed=' + closed27 + ' ms=' + (Date.now() - t27));
+  try { lazy.close(); } catch (_) { /* ইতিমধ্যে বন্ধ */ }
 
   const h2 = await new Promise((res) => {
     http.get(healthUrl, (r) => { let d = ''; r.on('data', (c2) => d += c2); r.on('end', () => res(JSON.parse(d))); }).on('error', () => res(null));

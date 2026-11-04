@@ -120,3 +120,7 @@ tool/.build-73.log
 tool/.restart-73.out
 tool/.probe-*.patch
 tool/.neg-probe.*
+tool/.inband*.out
+tool/.run-inband*.sh
+tool/.restart-inband.out
+tool/.neg-probe-gates.out

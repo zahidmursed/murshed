@@ -57,10 +57,16 @@ const ALIVE_MS = parseInt(opt('--alive-ms', '10000'), 10);
 // ধরে: TCP close/error সঙ্গে সঙ্গেই dropSocket চালায় (গেট R১৬ সোজা ws-তে
 // মাপা ms≈২-৯)। Doze-ফোন ধরে রাখার শেষ সমাধান `CallGuardService` (P৫)।
 const ALIVE_MISS = Math.max(1, parseInt(opt('--alive-miss', '4'), 10));
-// কতপরপর মিস-হওয়া পং সহ্য করা হয় তার পরে সকেট নামানো হবে (মাপা
-// ২০২৬-১১-০৪: wss-টানেলে চলমান ফোনের সকেট '~১৫ সে.-পরপর alive-timeout-এ
-// কাটা যাচ্ছিল (১৫ বার / ৪ মিনিট), ফোন বারবার রি-কানেক্ট করত)। একটি দেরি-
-// পং (Doze/TLS backpressure) যেন জীবিত সকেট না মারে, তাই সহনশীলতা ২।
+// R-৯-এর তৃতীয় অর্ধ (২০২৬-১১-০৪): ঢিলে লাইভনেস-বাজেট Doze-চার্ন থামায়, কিন্তু
+// সেই সুযোগে **মরা সকেটে রিং ফেলতে পারে** (Apache টানেলে `ProxyTimeout`
+// অকার্যকর — মাপা, টাস্ক R-৯)। প্রতিকার চার্ন-নীতি শক্ত করা নয়, **রিং-এর আগে
+// ছোট বাউন্ডেড প্রোব**: রিং-মুহূর্তে পিং পাঠিয়ে `PROBE_MS`-এর মধ্যে সাড়া না-মিললে
+// সেই সকেটে রিং দেওয়া হয় না, সকেট `pre-ring-dead`-এ নামানো হয়, আর প্রেরক
+// `signal:undelivered` পায়। খরচ বাধ্যতামূলক নয়: সুস্থ ফোনে PING→PONG LAN-এ
+// ১–৩ মি.সে. (dart:io ও ব্রাউজার নিজেই পং দেয়), তাই প্রতি-রিং-এ-একটি ছোট প্রোব।
+// গেট R২৫ (প্রোব কাজ করছে) + R২৫b (নীতি /health-এ দৃশ্যমান)।
+const PROBE_RING = opt('--probe-ring', '1') !== '0';
+const PROBE_MS = parseInt(opt('--probe-ms', '1200'), 10);
 const AUTH_MS = parseInt(opt('--auth-ms', '5000'), 10);
 // V3 #৫৯ (পরের অর্ধ): inbound frame-এর স্লাইডিং-উইন্ডো লিমিট — ফ্লাড/লুপ
 // আটকায়, মানুষকে ছুঁয়েও না। মানুষের স্বাভাবিক চাপ (বার্তা + typing ২সে.
@@ -163,6 +169,30 @@ function encodeFrame(opcode, payload) {
 
 const OP = { TEXT: 1, CLOSE: 8, PING: 9, PONG: 10 };
 
+/** পং-ওয়েটার খালাস — একটি পং একই সকেটের সব প্রোবের জন্য যথেষ্ট। */
+function drainPongs(st) {
+  const w = st.pongWaiters;
+  if (!w || !w.length) return;
+  st.pongWaiters = [];
+  for (const fn of w) { try { fn(); } catch (_) { } }
+}
+
+/**
+ * রিং-এর আগে ওপাশের সকেট সাড়া দেয় কি না — বাউন্ডেড প্রোব (R-৯, গেট R২৫)।
+ * `true` = রিং দেওয়া যাবে; `false` = কালো-গর্ত, রিং ফেলতে হবে না।
+ */
+function probePeer(socket, st) {
+  return new Promise((resolve) => {
+    if (!PROBE_RING) return resolve(true);
+    let done = false;
+    const finish = (v) => { if (done) return; done = true; clearTimeout(timer); resolve(v); };
+    st.pongWaiters = st.pongWaiters || [];
+    st.pongWaiters.push(() => finish(true));
+    try { socket.write(encodeFrame(OP.PING, EMPTY_FRAME)); } catch (_) { return finish(false); }
+    const timer = setTimeout(() => finish(false), PROBE_MS);
+  });
+}
+
 function send(sock, obj) {
   if (!sock.writable || !sock._open) return;
   try { sock.write(encodeFrame(OP.TEXT, Buffer.from(JSON.stringify(obj)))); }
@@ -234,14 +264,21 @@ function verifyConv(sock, st, conv) {
  * প্রেরককে `signal:undelivered` দিয়ে জানিয়ে দেওয়া হয় — নীরবে হারায় না
  * (ফিল্ড-ফিডব্যাক: "কল দিলে অন্য মোবাইলে কোনো একশন হয় না")।
  */
-function relaySignal(sock, st, conv, to, out, members) {
+async function relaySignal(sock, st, conv, to, out, members) {
   let n = 0;
   if (to) {
     if (!members.has(to)) return send(sock, { type: 'error', error: 'NOT_MEMBER', conv, to });
+    const isRing = out.event === 'ring';
     for (const s of (byUser.get(to) || [])) {
       if (s === sock) continue;
       const rs = sockets.get(s);
       if (!rs) continue;
+      if (isRing && !(await probePeer(s, rs))) {
+        // কালো-গর্ত (R-৯): সকেট তালিকায় আছে, সাড়া দেয় না → রিং এখানে ফেললে
+        // প্রেরক “কল হচ্ছে না” বলে অভিযোগ করবে। নামিয়ে দিয়ে প্রেরককে জানানো হয়।
+        dropSocket(s, 'pre-ring-dead');
+        continue;
+      }
       joinConv(s, conv);      // ধরার পর যেন offer/answer/ICE-ও পায়
       send(s, out);
       n++;
@@ -405,6 +442,7 @@ const server = http.createServer((req, res) => {
       tail_fails: tailFails,
       has_key: !!secret,
       ping_ms: PING_MS, alive_ms: ALIVE_MS, alive_miss: ALIVE_MISS,   // প্রেসেন্স-নীতি দৃশ্যমান
+      probe_ring: PROBE_RING, probe_ms: PROBE_MS,   // R-৯ রিং-প্রোব (গেট R২৫/R২৫b)
       sweep_ok: sweepOk, sweep_fails: sweepFails, sweep_last: sweepLast,
       faults,                              // uncaught/unhandled — মারা যায়নি, লগ হয়েছে
       api_base: API_BASE,
@@ -425,7 +463,18 @@ server.on('upgrade', (req, socket) => {
     + 'Upgrade: websocket\r\nConnection: Upgrade\r\n'
     + `Sec-WebSocket-Accept: ${accept}\r\n\r\n`);
 
-  const token = (req.headers.authorization || '').replace(/^Bearer\s+/i, '');
+  // ── টোকেন: header → URL query param (fallback) ────────────────────────────
+  // Flutter `dart:io` WebSocket.connect() কিছু Android version-এ `Authorization`
+  // header পাঠায় না (HttpClient upgrade request-এ header strip হয়)। তাই
+  // `ws://host:8090/?token=xxx` URL query param-কেও fallback হিসেবে গ্রহণ করা হয়।
+  // মান একই token — নিরাপত্তা পরিবর্তন হয়নি (LAN-only, HTTP not HTTPS)।
+  let token = (req.headers.authorization || '').replace(/^Bearer\s+/i, '').trim();
+  if (!token) {
+    try {
+      const reqUrl = new URL(req.url || '/', 'http://localhost');
+      token = (reqUrl.searchParams.get('token') || '').trim();
+    } catch (_) { /* URL parse fail — token খালিই থাকবে */ }
+  }
   // ব্রাউজার কানেক্টে `Origin` থাকে (Flutter পাঠায় না) — অনুমোদনের সিদ্ধান্ত
   // PHP-তেই, তাই এটি শুধু *বহন* করে দেওয়া হয় (V3 #৫৯)
   const origin = String(req.headers.origin || '');
@@ -434,21 +483,30 @@ server.on('upgrade', (req, socket) => {
   socket._frag = [];
   const st = { user_id: null, role: null, convs: new Set(), members: new Map(),
                alive: true, since: Date.now(), isAlive: true, misses: 0, tokenHint: token,
+               lastInbound: Date.now(), pongWaiters: [],
                origin: origin, recent: [] };
   sockets.set(socket, st);
   socket.on('close', () => dropSocket(socket, 'close'));
   socket.on('error', () => dropSocket(socket, 'error'));
   socket.on('data', (chunk) => onData(socket, chunk));
 
-  if (!token) {
-    send(socket, { type: 'error', error: 'NO_TOKEN' });
-    dropSocket(socket, 'no-token');
-    return;
-  }
-  // অনুমোদন PHP-তেই (auth_tokens এক সত্য-উৎস); নির্দিষ্ট সময়ের বেশি হলে বন্ধ
+  // অনুমোদন PHP-তেই (auth_tokens এক সত্য-উৎস); নির্দিষ্ট সময়ের বেশি হলে বন্ধ।
+  // এই ডেডলাইন দুই পথেই প্রযোজ্য: হেডার/কোয়েরি-টোকেন (ফোন) এবং ইন-ব্যান্ড
+  // `{type:'auth'}` (ব্রাউজার)। auth সফলে হলে `st.user_id` বসে → টাইমার নিষ্ক্রিয়।
   const timeout = setTimeout(() => {
     if (!st.user_id) { send(socket, { type: 'error', error: 'AUTH_TIMEOUT' }); dropSocket(socket, 'auth-timeout'); }
   }, AUTH_MS);
+
+  if (!token) {
+    // ব্রাউজার `new WebSocket()`-এ হেডার পাঠাতে **পারে না**; `rtc.js` প্রথম
+    // বার্তায় `{type:'auth', token}` পাঠায়। আগে এখানেই `no-token`-এ ড্রপ হত,
+    // তাই সেই বার্তা পৌঁছানোর আগেই সকেট মরত → অ্যাডমিন প্যানেল প্রতি ~৪ সে.-এ
+    // রি-কানেক্ট লুপে চলত (মাপা: লগে `DROP (unauth) reason=no-token` ৪ সে.
+    // পরপর, আর netstat-এ ফোনের সকেট ESTABLISHED অথচ প্যানেল নীরব)।
+    // এখন: AUTH_MS (৫ সে.) মধ্যে ইন-ব্যান্ড auth না-এলে `auth-timeout`-এ বন্ধ —
+    // অননুমোদিত সকেট টিকে থাকে না। গেট R২৬।
+    log('WAIT_AUTH', '(unauth)', 'ms=' + AUTH_MS, 'sockets=' + sockets.size);
+  } else {
   phpCall('/api/ws_auth.php', { method: 'POST', token, body: { origin: st.origin || '' } })
     .then((r) => {
       clearTimeout(timeout);
@@ -478,6 +536,7 @@ server.on('upgrade', (req, socket) => {
       log('AUTH_ERR', e.message);
       dropSocket(socket, 'auth-unavailable');
     });
+  }
 });
 
 function dropSocket(socket, reason) {
@@ -517,7 +576,7 @@ function onData(socket, chunk) {
       dropSocket(socket, 'client-close'); return;
     }
     if (f.opcode === OP.PING) { socket.write(encodeFrame(OP.PONG, f.payload)); continue; }
-    if (f.opcode === OP.PONG) { st.isAlive = true; continue; }
+    if (f.opcode === OP.PONG) { st.isAlive = true; st.lastInbound = Date.now(); drainPongs(st); continue; }
     if (f.opcode === OP.TEXT) {
       let text = f.payload.toString('utf8');
       if (!f.fin) { socket._frag.push(text); continue; }
@@ -543,6 +602,7 @@ function onMessage(socket, st, text) {
   let m;
   try { m = JSON.parse(text); } catch (_) { return send(socket, { type: 'error', error: 'BAD_JSON' }); }
   st.isAlive = true;
+  st.lastInbound = Date.now();
 
   // ফ্লাড-লিমিট (V3 #৫৯): ৬০ সে. স্লাইডিং উইন্ডোয় `MSGS_PER_MIN`-এর বেশি
   // inbound ফ্রেম = প্রোগ্রাম-স্তরে অস্বাভাবিক → বাংলা-বার্তাসহ সকেট বন্ধ।
@@ -556,6 +616,44 @@ function onMessage(socket, st, text) {
   }
 
   const type = m.type;
+
+  // ── Post-connect auth: ব্রাউজার/পুরনো APK যদি header-এ token না পাঠায় ──
+  // Flutter `dart:io` কিছু Android build-এ upgrade header strip করে।
+  // তাই connect-এর পর `{type:'auth', token:'...'}` পাঠিয়েও auth করা যাবে।
+  // শুধুমাত্র এখনো unauthenticated socket-এর জন্য।
+  if (type === 'auth') {
+    if (st.user_id) return;  // ইতিমধ্যে authenticated — উপেক্ষা
+    const msgToken = String(m.token || '').trim();
+    if (!msgToken) return send(socket, { type: 'error', error: 'NO_TOKEN' });
+    st.tokenHint = msgToken;
+    phpCall('/api/ws_auth.php', { method: 'POST', token: msgToken, body: { origin: st.origin || '' } })
+      .then((r) => {
+        if (!r.json || r.json.ok !== true || !r.json.user_id) {
+          send(socket, { type: 'error', error: (r.json && r.json.error) || 'BAD_TOKEN' });
+          dropSocket(socket, 'auth-rejected-msg');
+          return;
+        }
+        st.user_id = r.json.user_id;
+        st.role    = r.json.role || 'teacher';
+        for (const c of (r.json.conversations || [])) st.convs.add(c);
+        if (!byUser.has(st.user_id)) byUser.set(st.user_id, new Set());
+        byUser.get(st.user_id).add(socket);
+        socket._open = true;
+        touch(st);
+        send(socket, {
+          type: 'ready', user_id: st.user_id, role: st.role,
+          conversations: [...st.convs], server_time: Date.now(),
+        });
+        publishPresence();
+        log('AUTH_OK_MSG', st.user_id.slice(0, 8), 'convs=' + st.convs.size, 'sockets=' + sockets.size);
+      })
+      .catch((e) => {
+        send(socket, { type: 'error', error: 'AUTH_UNAVAILABLE' });
+        log('AUTH_ERR_MSG', e.message);
+        dropSocket(socket, 'auth-unavailable-msg');
+      });
+    return;
+  }
 
   if (type === 'subscribe') {
     const conv = String(m.conv || '');
@@ -607,7 +705,8 @@ function onMessage(socket, st, text) {
     verifyConv(socket, st, conv)
       .then((members) => {
         if (!members) return send(socket, { type: 'error', error: 'NOT_MEMBER', conv });
-        relaySignal(socket, st, conv, to, out, members);
+        relaySignal(socket, st, conv, to, out, members)
+          .catch(() => send(socket, { type: 'error', error: 'RELAY_FAILED', conv }));
       })
       .catch(() => send(socket, { type: 'error', error: 'AUTH_UNAVAILABLE', conv }));
     return;
