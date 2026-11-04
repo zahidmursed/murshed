@@ -246,14 +246,24 @@ MIME ও sha256 হেডারে পাঠায়, যাতে ফোন �
 
 **গেট (প্রতি পরিবর্তনের পর এই ক্রমে):**
 
+এক কমান্ডে মূল চেইন (লেখার গেট → realtime → B → ME → A → K → chat-smoke → ক্লিনআপ):
+
+```
+bash tool/gate-chain.sh
+```
+
+ক্রমের কারণ: প্রতিটি স্যুট শেষে নিজের টেস্ট-ইউজার মোছে (CASCADE), তাই `chat-smoke`-এর
+আগে ইউজার আলাদে বানাতে হয়; `--dump-tokens` ছাড়া `tool/.chat-tokens.json`-এ
+**পূর্ব-রানের মরা টোকেন** থাকে — গেট R0 এখন সেটি স্পষ্ট বার্তাসহ ধরে।
+
 ```
 php tool/chat-test-users.php && php tool/chat-test-users.php extra
 php tool/chat-test-users.php --dump-tokens
-node tool/realtime-check.js                     # ২৪ লাইন R1–R24 (রিং-অ্যাক + মেশ-নজর + হার্টবিট-চুক্তি)
+node tool/realtime-check.js                     # R0–R28b (টোকেন-তাজা + রিং-অ্যাক + মেশ-নজর + হার্টবিট + এডিট/মোছা নোটিশ)
 WS_URL=wss://127.0.0.1/Jamiatussunnah_apps/ws/ node tool/realtime-check.js
 php tool/ws-origin-check.php                    # O1–O13 + L1–L5 (Origin → ৪০৩ BAD_ORIGIN)
 php tool/chat-smoke.php && php tool/throttle-check.php
-php tool/call-check.php                         # ১৯ লাইন (K17 = কল-কোয়ালিটি স্টোরেজ)
+php tool/call-check.php                         # K0–K17 (K17 = কল-কোয়ালিটি স্টোরেজ)
 php tool/group-call-check.php                   # G1–G17 (গ্রুপ mesh ≤৪: CALL_FULL/decline/timeout/all_left)
 php tool/mesh-migrate.php --verify              # MESH_SCHEMA_OK (callee NULL + call_participants)
 php tool/drop-legacy-group-tables.php           # ড্রাই-রান: বাতিল group_calls টেবিল দুটো খালি ও অব্যবহৃত
@@ -263,9 +273,11 @@ node tool/apk-cert-check.js <apk> [<apk> ...]        # JDK ছাড়াই �
 php tool/file-view-check.php                      # V0–V6 (আসল png/jpg/pdf/docx/xlsx/txt → init→get, মাইম/Range/403)
 php tool/fileprovider-paths-check.php            # F1–F6 (FileProvider-রুট কভারেজ; --selftest = গেট ফেল-করে প্রমাণ)
 php tool/background-ring-check.php              # R1–R7 (ringing→active→ended/missed)
-php tool/admin-inbox-check.php                  # A1–A22 (খোঁজ + chat_files + লাইভ JSON API)
+php tool/admin-inbox-check.php                  # A1–A25 (খোঁজ + chat_files + লাইভ JSON API + «সংশোধিত»)
 php tool/teachers-panel-check.php               # TP1–TP8 (শিক্ষক-তালিকা: ফিল্টার/ফ্র্যাগমেন্ট/CSV/ইনজেকশন)
-php tool/browser-call-check.php                 # B1–B16 (ব্রাউজার ↔ অ্যাপ কল + পাতা-রেন্ডার)
+php tool/message-controls-migrate.php --verify  # MESSAGE_CONTROLS_SCHEMA_OK (events/hides/call_signals)
+php tool/message-controls-check.php             # ME1–ME14 (এডিট · রি-কল · নিজের-ফোনে লুকানো · আউটবক্স)
+php tool/browser-call-check.php                 # B1–B18 (ব্রাউজার ↔ অ্যাপ কল + পাতা-রেন্ডার + অ্যাডমিন ফোর্স-এন্ড)
 php tool/apk-fileprovider-check.php             # P0–P4 (আসল APK-তে FileProvider-রুট; --selftest = ফেল-প্রমাণ)
 php tool/video-call-check.php                   # V1–V8 (ভিডিও মোড)
 php tool/registration-check.php                 # G0–G10 (নিবন্ধন + ইমেইল/ইউজারনেম লগইন, লাইভ মিররসহ)
@@ -275,6 +287,12 @@ php tool/presence-touch-check.php && php tool/password-live-check.php
 php tool/token-revoke-check.php
 php tool/chat-test-users.php --cleanup          # সবসময় শেষে
 ```
+
+⚠️ `tool/bangla-text-check.php`-র ডিফল্ট মোড এখন **অট্র্যাকড নতুন ফাইলও** দেখে
+(`git status --porcelain`) — আগে `git diff --name-only HEAD`-ই চলত, ফলে
+নতুন `messages_edit.php`-এর মতো ফাইলে দেৱনাগরী/চক্রপাণি অক্ষর ঢুকলেও ধরা
+পড়েনি (মাপা)। `lib/utils/translit/`-এ সেই লিপি ইচ্ছাকৃত ডোমেইন-উদাহরণ, তাই
+সেখানে LIPPI নিয়মটি প্রযোজ্য নয়।
 
 ## ট্রাবলশুটিং (যা যা লাইভে ধরা পড়েছে)
 
