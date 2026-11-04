@@ -249,6 +249,19 @@ function getJson(pathname) {
   gate('R1', '/health JSON', !!h1 && h1.ok === true, JSON.stringify(h1));
   if (!h1 || !h1.ok) { console.log('সার্ভার চালু নয় — node tool/realtime-server/server.js'); process.exit(1); }
 
+  // R0 — **টোকেন-ফাইল তাজা?** `tool/.chat-tokens.json`-এ আগের রানের পুরোনো
+  // টোকেন থাকতে পারে (ইউজার CASCADE-এ মুছে গেলেও ফাইলটি থাকে)। তাহলে ঠিক
+  // `connect()`-এর `wait('ready')` টাইমআউট হত আর পুরো স্যুট `CHECK_ERROR timeout
+  // ready`-এ ভাসত — কারণ বুঝা যেত না কোথায় গোলোযোগ (মাপা ২০২৬-১১-০৪)।
+  // তাই WS-এর আগেই একটি REST কল দিয়ে টোকেন যাচাই, আর পরিষ্কার বার্তা।
+  const t0 = await rest('/api/conversations_list.php', {}, A.token);
+  gate('R0', 'টোকেন ফাইল তাজা (REST 200)', t0.status === 200,
+    'HTTP ' + t0.status + ' — ' + (t0.status === 401
+      ? 'পুরোনো টোকেন: php tool/chat-test-users.php && php tool/chat-test-users.php extra'
+        + ' && php tool/chat-test-users.php --dump-tokens'
+      : JSON.stringify(t0.json).slice(0, 60)));
+  if (t0.status !== 200) { process.exit(1); }
+
   // A ও B কানেক্ট (auth PHP-তেই)
   const a = await connect(A.token);
   const ra = await a.wait('ready');
@@ -610,6 +623,46 @@ function getJson(pathname) {
     !!to27 && to27.error === 'AUTH_TIMEOUT' && closed27,
     (to27 ? to27.error : 'এরর আসেনি') + ' closed=' + closed27 + ' ms=' + (Date.now() - t27));
   try { lazy.close(); } catch (_) { /* ইতিমধ্যে বন্ধ */ }
+
+  // R28 — বার্তা-কন্ট্রোল লাইভে পৌঁছায়: সংশোধন/রি-কল → `message:edited` /
+  // `message:deleted` নোটিশ (conv+seq বাদে কিছুই না), আর **নোটিশে কনটেন্ট নেই**
+  // (N-৪/N-১৩: লেখা সবসময় `messages_pull.php`-এর সদস্যপদ-যাচাই পেরিয়ে আসে)।
+  const r28cid = crypto.randomUUID();
+  const sent28 = await rest('/api/messages_send.php',
+    { conversation_id: conv, client_msg_id: r28cid, body: 'R২৮-এর আগের লেখা' }, A.token);
+  const seq28 = sent28.json && sent28.json.seq;
+  const r28b = await connect(B.token); await r28b.wait('ready', 5000);
+  const newP28 = r28b.waitFor((m) => m.type === 'message:new' && m.seq === seq28 && m.conv === conv, 5000)
+    .catch(() => null);
+  await sleep(200);
+  const editedP = r28b.waitFor((m) => m.type === 'message:edited' && m.seq === seq28 && m.conv === conv, 4000)
+    .catch(() => null);
+  const delP = r28b.waitFor((m) => m.type === 'message:deleted' && m.seq === seq28 && m.conv === conv, 6000)
+    .catch(() => null);
+  await rest('/api/messages_edit.php',
+    { conversation_id: conv, seq: seq28, body: 'R২৮-এর পরের লেখা' }, A.token);
+  const gotEd = await editedP;
+  await rest('/api/messages_delete.php', { conversation_id: conv, seq: seq28 }, A.token);
+  const gotDel = await delP;
+  await newP28;
+  const leak = !!((gotEd && (gotEd.body || gotEd.text)) || (gotDel && (gotDel.body || gotDel.text)));
+  gate('R28', 'সংশোধন/রি-কল →.ws-নোটিশ আসে, নোটিশে কনটেন্ট নেই',
+    !!seq28 && !!gotEd && !!gotDel && !leak,
+    'seq=' + seq28 + ' edited=' + !!gotEd + ' deleted=' + !!gotDel + ' content_leak=' + leak);
+  r28b.close();
+
+  // R28b — **রিপ্লে-না-হওয়া গার্ড** (২০২৬-১১-০৪-এ ধরা লাইভ বাগ): Node কার্সর
+  // `since_id` পাঠাত, PHP পড়ত `since_seq` → কার্সর অপ্রয়োগ, প্রতি ৪০০ মি.সে.-এ
+  // প্রথম ২০০টি ইভেন্টই ফেরত → একই বার্তার নোটিশ অনবরত, ফোন অনবরত পুল।
+  // মাপা (ফিক্সের আগে): `since_id=999999` → 200 ইভেন্ট; (পরে) → `[]`।
+  const idleC = await connect(C.token); await idleC.wait('ready', 5000);
+  let idleN = 0;
+  const countIdle = (m) => { if (m && typeof m.type === 'string' && m.type.indexOf('message:') === 0) idleN++; };
+  idleC.on(countIdle);
+  await sleep(3000);
+  gate('R28b', 'নীরব ৩ সে.-এ কোনো পুরোনো বার্তার রিপ্লে-নোটিশ নেই (কার্সর প্রয়োগ হচ্ছে)',
+    idleN === 0, 'নোটিশ=' + idleN);
+  idleC.close();
 
   const h2 = await new Promise((res) => {
     http.get(healthUrl, (r) => { let d = ''; r.on('data', (c2) => d += c2); r.on('end', () => res(JSON.parse(d))); }).on('error', () => res(null));

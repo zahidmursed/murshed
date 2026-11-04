@@ -204,6 +204,8 @@ const sockets = new Map();       // sock → {token,user_id,role,convs:Set,alive
 const pendingRings = new Map();  // "call_id:to" → {sock, to, conv, callId, timer}
 const byUser = new Map();       // user_id → Set<sock>
 let tailCursor = 0;              // messages.id কার্সর (গ্লোবাল)
+let evtCursor = 0;               // message_events.id কার্সর (সংশোধন/রি-কল)
+let sigCursor = 0;               // call_signals.id কার্সর (অ্যাডমিনের জোর-শেষ)
 let tailFails = 0;
 const startedAt = Date.now();
 
@@ -370,7 +372,10 @@ async function tailOnce() {
   let res;
   try {
     res = await phpCall('/api/realtime_tail.php', {
-      query: { since_id: String(tailCursor), key: secret },
+      // ⚠️ প্যারাম-এর নাম `since_seq` (PHP এটিই পড়ে) — আগে `since_id` যাওয়ায়
+      // কার্সর প্রয়োগ হতো না, প্রতি টেইলেই প্রথম ২০০ ইভেন্ট রিপ্লে হতো (মাপা)।
+      query: { since_seq: String(tailCursor), since_evt: String(evtCursor),
+        since_sig: String(sigCursor), key: secret },
     });
   } catch (e) {
     noteTailFailure('network: ' + e.message);
@@ -390,6 +395,39 @@ async function tailOnce() {
     });
   }
   if (evs.length >= 200) setImmediate(tailOnce); // বড় ব্যাচে দেরি করবে না
+
+  // সংশোধন/রি-কল → `message:edited` / `message:deleted` (conv+seq বাদে কিছুই না)।
+  // ইন-প্লেস UPDATE-তে নতুন messages.id বাড়ে না, তাই এদের আলাদা কার্সর লাগে —
+  // না হলে ওপাশের ফোন পরিবর্তনটা পরবর্তী পূর্ণ-সিঙ্ক/অ্যাপ-রিলোড পর্যন্ত না-জানতেই
+  // থাকত (মোছা বার্তা ফোনে থেকে যাওয়া)। ক্লায়েন্ট নোটিশ পেলে লক্ষ্য-পুল
+  // (`messages_pull.php?conversation_id=…&seqs=…`) নেয় — কনটেন্ট তখনও PHP-র
+  // সদস্যপদ-যাচাই পেরিয়ে আসে (N-৪/N-১৩ অটুট)।
+  const chs = res.json.changes || [];
+  for (const ch of chs) {
+    evtCursor = Math.max(evtCursor, ch.id);
+    broadcastToConv(ch.conv, {
+      type: ch.type === 'deleted' ? 'message:deleted' : 'message:edited',
+      conv: ch.conv, seq: ch.seq, event_id: ch.id,
+    });
+  }
+  if (chs.length >= 200) setImmediate(tailOnce);
+
+  // সার্ভার-পাঠানো কল-সিগন্যাল (অ্যাডমিনের «জোর করে শেষ»): গন্তব্যের সব
+  // সকেটে `signal` হিসেবে ছাড়া হয় — ফোন/ব্রাউজার নিজের `hangup` শাখাতেই
+  // স্ক্রিন ভেঙে ফেলে, নতুন প্রোটোকল শিখতে হয় না। `verifyConv`-এর সদস্যপদ
+  // চেক এখানে লাগে না: সারিটি PHP-ই তৈরি করেছে (যে কেবল admin পারে)।
+  const sigs = res.json.signals || [];
+  for (const s of sigs) {
+    sigCursor = Math.max(sigCursor, s.id);
+    const list = byUser.get(s.to) || new Set();
+    for (const sk of list) {
+      send(sk, {
+        type: 'signal', conv: s.conv, from: s.from, to: null,
+        call_id: s.call, event: s.event, payload: { by: 'admin' },
+      });
+    }
+  }
+  if (sigs.length >= 200) setImmediate(tailOnce);
 }
 
 function noteTailFailure(why) {
@@ -439,10 +477,12 @@ const server = http.createServer((req, res) => {
       sockets: sockets.size,
       users: byUser.size,
       tail_id: tailCursor,
+      evt_id: evtCursor,                       // সংশোধন/রি-কল কার্সর (গেট R২৮)
       tail_fails: tailFails,
       has_key: !!secret,
       ping_ms: PING_MS, alive_ms: ALIVE_MS, alive_miss: ALIVE_MISS,   // প্রেসেন্স-নীতি দৃশ্যমান
       probe_ring: PROBE_RING, probe_ms: PROBE_MS,   // R-৯ রিং-প্রোব (গেট R২৫/R২৫b)
+      sig_id: sigCursor,                         // সার্ভার-পাঠানো কল-সিগন্যাল কার্সর
       sweep_ok: sweepOk, sweep_fails: sweepFails, sweep_last: sweepLast,
       faults,                              // uncaught/unhandled — মারা যায়নি, লগ হয়েছে
       api_base: API_BASE,
