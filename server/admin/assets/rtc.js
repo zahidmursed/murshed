@@ -26,6 +26,8 @@ class BrowserCallManager {
     this.onStateChange = cfg.onStateChange || (() => {});
     this.onQuality = cfg.onQuality || (() => {});
     this.onError = cfg.onError || (() => {});
+    // R-৯: রিং পৌঁছেছে/নিশ্চিত হয়নি — ব্লকিং alert নয়, ইনলাইন নোটিশ
+    this.onNotice = cfg.onNotice || (() => {});
     this.onIncomingCall = cfg.onIncomingCall || (() => {});
     this.onPresenceUpdate = cfg.onPresenceUpdate || (() => {});
 
@@ -168,6 +170,14 @@ class BrowserCallManager {
       return;
     }
 
+    // R-৯: ৬ সে.-এ অ্যাক না-এলে সার্ভার জানায় — কল থামে না, শুধু সতর্কবার্তা
+    if (m.type === 'signal:unconfirmed') {
+      if (this.phase === 'outgoing_ringing' && (!this.callId || m.call_id === this.callId)) {
+        this.onNotice('রিং পৌঁছানোর নিশ্চিততা নেই — ওপাশের ফোন ব্যস্ত/জমে থাকা হতে পারে');
+      }
+      return;
+    }
+
     if (m.type === 'signal:undelivered') {
       if (this.phase === 'outgoing_ringing' && (!this.callId || m.call_id === this.callId)) {
         this.onError('ওপাশের ফোনে কল পৌঁছায়নি — ফোনটি অফলাইনে থাকতে পারে');
@@ -186,6 +196,14 @@ class BrowserCallManager {
 
     switch (event) {
       case 'ring':
+        // P৯ মেশ: গ্রুপ কল এই প্যানেলে সমর্থিত নয় (১-to-১ RTP স্ট্রিম) —
+        // গ্রহণ করলে পুরো সেশন ভেঙে যেত, তাই স্পষ্টভাবে অস্বীকার
+        if (m.group || (Array.isArray(m.callee_user_ids) && m.callee_user_ids.length)) {
+          this.sendWs({ type: 'signal', conv: m.conv, to: m.from,
+                        call_id: callId, event: 'busy' });
+          this.onNotice('গ্রুপ কল শুধু অ্যাপ থেকেই চালানো যায় (ব্রাউজার: ১-to-১)');
+          return;
+        }
         if (this.phase !== 'idle') {
           // ব্যস্ত আছি
           this.sendWs({
@@ -202,6 +220,12 @@ class BrowserCallManager {
         this.callMode = m.mode || 'audio'; // P৬: ভিডিও কল কি না জানা দরকার
         this.setPhase('incoming_ringing');
         this.startRingTone(false);
+        // R-৯: রিং পেতেই অ্যাক — প্রেরক (আগে অ্যাডমিন-ট্যাব, এখন ফোন) না-পেলে
+        // ৬ সে.-এ `signal:unconfirmed` পায়; এটি ডেলিভারির প্রমাণ
+        this.sendWs({
+          type: 'signal', conv: m.conv, to: m.from,
+          call_id: callId, event: 'ack',
+        });
         this.onIncomingCall({
           callId: this.callId,
           convId: this.convId,
@@ -209,6 +233,13 @@ class BrowserCallManager {
           callerName: this.peerName,
           mode: this.callMode // P৬: UI-তে ভিডিও আইকন দেখানোর জন্য
         });
+        break;
+
+      case 'ack':
+        // ওপাশের অ্যাপ/ট্যাব ডাকটি পেয়েছে — ডেলিভারির প্রমাণ (R-৯)
+        if (this.phase === 'outgoing_ringing' && (!this.callId || m.call_id === callId)) {
+          this.onNotice('ওপাশের ফোনে রিং পৌঁছেছে ✓');
+        }
         break;
 
       case 'busy':

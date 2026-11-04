@@ -51,13 +51,20 @@ $tRes->execute();
 $teachers = $tRes->get_result()->fetch_all(MYSQLI_ASSOC);
 $tRes->close();
 
-// সাম্প্রতিক ১০টি কলের ইতিহাস
-$histRes = db()->query('SELECT c.id, c.mode, c.state, c.duration_s, c.end_reason, c.started_at,
-                               u1.full_name AS caller_name, u2.full_name AS callee_name
+// সাম্প্রতিক ১২টি কলের ইতিহাস (গ্রুপসহ — mesh-এর পর `callee_user_id` NULL হতে
+// পারে, তাই u2 LEFT JOIN; সদস্যের নাম আসে `call_participants` থেকে)
+$histRes = db()->query("SELECT c.id, c.mode, c.state, c.duration_s, c.end_reason, c.started_at,
+                               c.callee_user_id,
+                               u1.full_name AS caller_name, u2.full_name AS callee_name,
+                               (SELECT COUNT(*) FROM call_participants p
+                                 WHERE p.call_id = c.id AND p.state <> 'declined') AS peer_count,
+                               (SELECT GROUP_CONCAT(u3.full_name ORDER BY p2.joined_at SEPARATOR ', ')
+                                  FROM call_participants p2 JOIN users u3 ON u3.id = p2.user_id
+                                 WHERE p2.call_id = c.id AND p2.state <> 'declined') AS peer_names
                           FROM call_sessions c
                           JOIN users u1 ON u1.id = c.caller_user_id
-                          JOIN users u2 ON u2.id = c.callee_user_id
-                         ORDER BY c.started_at DESC LIMIT 10');
+                          LEFT JOIN users u2 ON u2.id = c.callee_user_id
+                         ORDER BY c.started_at DESC LIMIT 12");
 $recentCalls = $histRes ? $histRes->fetch_all(MYSQLI_ASSOC) : [];
 
 $preselectUser = trim((string)($_GET['user_id'] ?? ''));
@@ -191,6 +198,10 @@ layout_header('লাইভ অডিও কল (ব্রাউজার ↔ �
 
       <div class="call-timer" id="callTimer">০০:০০</div>
 
+      <?php /* R-৯: ইনলাইন নোটিশ — ব্লকিং alert নয় */ ?>
+      <div id="callNotice" style="display:none; font-size:13px; margin:6px 0;
+           padding:8px 10px; border-radius:8px; background:#fff8e1; color:#8d6e00;"></div>
+
       <div class="call-stats-strip" id="statsStrip">
         <div><strong>সংযোগ মান:</strong> <span id="statQuality">--</span></div>
         <div><strong>বিলম্ব (RTT):</strong> <span id="statRtt">--</span> ms &nbsp;|&nbsp; <strong>জিটার:</strong> <span id="statJitter">--</span> ms</div>
@@ -269,7 +280,14 @@ layout_header('লাইভ অডিও কল (ব্রাউজার ↔ �
             <tr>
               <td><?= h(substr($c['started_at'], 11, 8)) ?> <small style="color:var(--mut);"><?= h(substr($c['started_at'], 0, 10)) ?></small></td>
               <td><?= h($c['caller_name']) ?></td>
-              <td><?= h($c['callee_name']) ?></td>
+              <td>
+                <?php if ($c['callee_user_id'] === null): ?>
+                  <span class="badge b-wait">গ্রুপ <?= (int)$c['peer_count'] ?> জন</span><br>
+                  <small style="color:var(--mut);"><?= h(mb_substr((string)$c['peer_names'], 0, 60)) ?></small>
+                <?php else: ?>
+                  <?= h($c['callee_name']) ?>
+                <?php endif; ?>
+              </td>
               <td><strong><?= (int)$c['duration_s'] ?>s</strong></td>
               <td>
                 <span class="badge <?= $c['state'] === 'ended' ? 'b-ok' : ($c['state'] === 'active' ? 'b-wait' : 'b-no') ?>">
@@ -308,6 +326,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const incomingCallerEl = document.getElementById('incomingCallerName');
   const btnAccept = document.getElementById('btnAccept');
   const btnDecline = document.getElementById('btnDecline');
+  const noticeEl = document.getElementById('callNotice');
 
   let callTimerInterval = null;
   let callSeconds = 0;
@@ -429,6 +448,13 @@ document.addEventListener('DOMContentLoaded', () => {
 
     onError: (msg) => {
       alert(msg);
+    },
+
+    // R-৯: ক্যালি/প্রেরকের ডেলিভারি-অবস্থা ইনলাইন দেখায় (ফোনের UI-এর সমমান)
+    onNotice: (msg) => {
+      if (!noticeEl) return;
+      noticeEl.textContent = msg || '';
+      noticeEl.style.display = msg ? 'block' : 'none';
     },
 
     onPresenceUpdate: (onlineSet) => {

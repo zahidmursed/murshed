@@ -16,7 +16,16 @@
  *  B7  শিক্ষক থেকে ব্রাউজারে ইনকামিং কল তৈরি ও রিসিভ (দ্বিমুখী কল)
  *  B8  admin/call.php ও server/admin/call.php সিনট্যাক্স ও ফাইল সাম্য
  *  B9  admin/assets/rtc.js-এ BrowserCallManager ও সিগন্যালিং প্রোটোকল
- *  B10 সাময়িক ডেটা CASCADE-তে মোছা, আসল হিসাব অক্ষত
+ *  B10 মেশ-গ্রুপ সেশন অ্যাডমিন ইতিহাস-কুয়েরিতে দেখায় (peer_names/peer_count)
+ *  B11 rtc.js: রিং-অ্যাক পাঠায় + `ack`/`signal:unconfirmed` শোনে (R-৯)
+ *  B12 rtc.js: গ্রুপ-রিং প্রত্যাখ্যান করে (১-to-১ প্যানেল, সেশন ভাঙে না)
+ *  B13 call.php: ইনলাইন নোটিশ এলিমেন্ট + onNotice ওয়্যারড (alert নয়)
+ *  B14 সাময়িক ডেটা CASCADE-তে মোছা, আসল হিসাব অক্ষত
+ *  B15 কল.php-র আসল রেন্ডার (লাগইন-সিমুলেশন): warning শূন্য + গ্রুপ ব্যাজ
+ *
+ * ⚠️ B10 **পাতার আসল SQL-ই** `server/admin/call.php` থেকে বেছে নিয়ে চালায় —
+ * কপিকৃত কুয়েরি পরীক্ষা করলে গেট নিজের ভুলে সবুজ থাকতে পারে (এই প্যাটার্ন
+ * আগে বারবার ধরা পড়েছে)।
  */
 declare(strict_types=1);
 
@@ -179,15 +188,124 @@ $gate('B9', 'admin/assets/rtc.js ইঞ্জিন ও WebRTC মেথড',
     $hasManager && $hasPlaceCall && $hasAcceptCall && $hasStats && $hasTone,
     'class=' . ($hasManager ? 'yes' : 'no') . ' placeCall=' . ($hasPlaceCall ? 'yes' : 'no') . ' stats=' . ($hasStats ? 'yes' : 'no'));
 
-// B10: সাময়িক ডেটা মোছা ও আসল হিসাব অক্ষুণ্ণতা
+// B10: মেশ-গ্রুপ সেশন (callee_user_id NULL) অ্যাডমিন ইতিহাসে আসে কি না
+$grpConv = uuid4();
+$gc = db()->prepare("INSERT INTO conversations (id, kind, user_a, user_b, created_by, title, last_msg_seq)
+                     VALUES (?, 'group', NULL, NULL, ?, 'পরীক্ষা গ্রুপ', 0)");
+$gc->bind_param('ss', $grpConv, $adminId); $gc->execute(); $gc->close();
+foreach ([$adminId, $teacherId] as $m) {
+    $cm = db()->prepare("INSERT INTO conversation_members (conversation_id, user_id, member_role, joined_at)
+                        VALUES (?, ?, 'member', NOW())");
+    $cm->bind_param('ss', $grpConv, $m); $cm->execute(); $cm->close();
+}
+$grpCreate = api('call_create.php', ['conversation_id' => $grpConv, 'mode' => 'audio',
+    'callee_user_ids' => [$teacherId]], $adminToken);
+$grpId = (string)($grpCreate['json']['call_id'] ?? ($grpCreate['json']['id'] ?? ''));
+$grpRow = db()->query("SELECT callee_user_id FROM call_sessions WHERE id = '" . db()->real_escape_string($grpId) . "'")->fetch_assoc();
+$grpIsGroup = $grpId !== '' && is_array($grpRow) && $grpRow['callee_user_id'] === null;
+// পাতার আসল কুয়েরিটি একই ফাইল থেকে তুলে নিয়ে চালাই (কপি নয়)
+$pageSrc = (string)file_get_contents(__DIR__ . '/../server/admin/call.php');
+$histSql = '';
+if (preg_match('/\$histRes = db\(\)->query\("(.*?)"\);/s', $pageSrc, $mm)) { $histSql = $mm[1]; }
+$histRows = $histSql === '' ? [] : db()->query($histSql)->fetch_all(MYSQLI_ASSOC);
+$found = null;
+foreach ($histRows as $r) { if (($r['id'] ?? '') === $grpId) { $found = $r; break; } }
+$gate('B10', 'গ্রুপ সেশন অ্যাডমিন ইতিহাস-কুয়েরিতে (পাতার আসল SQL)',
+    $grpIsGroup && $histSql !== '' && $found !== null && (int)($found['peer_count'] ?? 0) >= 1
+        && trim((string)($found['peer_names'] ?? '')) !== '',
+    'create=' . $grpCreate['code'] . ' null_callee=' . ($grpIsGroup ? 'yes' : 'no') .
+    ' rows=' . count($histRows) . ' matched=' . ($found !== null ? 'yes' : 'no') .
+    ' peers=' . (int)($found['peer_count'] ?? 0) . ' names=' . mb_substr((string)($found['peer_names'] ?? '-'), 0, 34));
+// গ্রুপ সেশন বন্ধ করা (সারি থাকে, ইতিহাসে দেখানোর জন্য; B14-এ CASCADE-তে যাবে)
+if ($grpId !== '') {
+    api('call_state.php', ['call_id' => $grpId, 'state' => 'ended', 'end_reason' => 'hangup'], $adminToken);
+}
+
+// B11–B12: rtc.js-তে R-৯ অ্যাক-প্রোটোকল ও গ্রুপ-রিং প্রত্যাখ্যান
+$hasAckSend = strpos($jsContent, "event: 'ack'") !== false;
+$hasAckCase = strpos($jsContent, "case 'ack':") !== false;
+$hasUnconfirmed = strpos($jsContent, 'signal:unconfirmed') !== false;
+$gate('B11', 'rtc.js: রিং-অ্যাক পাঠায় + `ack`/`signal:unconfirmed` হ্যান্ডলার',
+    $hasAckSend && $hasAckCase && $hasUnconfirmed,
+    'ack_send=' . ($hasAckSend ? 'yes' : 'no') . ' ack_case=' . ($hasAckCase ? 'yes' : 'no') .
+    ' unconfirmed=' . ($hasUnconfirmed ? 'yes' : 'no'));
+$hasGroupRefuse = strpos($jsContent, 'm.group') !== false;
+$gate('B12', 'rtc.js: গ্রুপ-রিং অস্বীকার করে (ব্রাউজার প্যানেল ১-to-১)', $hasGroupRefuse,
+    'group_guard=' . ($hasGroupRefuse ? 'yes' : 'no'));
+
+// B13: কল.php-তে ইনলাইন নোটিশ (ফোনের UI-এর সমমান; alert নয়)
+$hasNoticeDom = strpos($pageSrc, 'id="callNotice"') !== false;
+$hasNoticeHook = strpos($pageSrc, 'onNotice:') !== false;
+$gate('B13', 'call.php: callNotice এলিমেন্ট + onNotice ওয়্যারড',
+    $hasNoticeDom && $hasNoticeHook, 'dom=' . ($hasNoticeDom ? 'yes' : 'no') .
+    ' hook=' . ($hasNoticeHook ? 'yes' : 'no'));
+
+// B15: পাতা সত্যিই রেন্ডার হয় কি না — আলাদা প্রসেসে (এই গেট `server/api/config.php`
+// লোড করে, আর `admin/call.php` → `api/config.php` লোড করে: একই প্রসেসে
+// `json_out()` ডিক্লেয়ার দ্বৈত হয় = Fatal error, দেখা গেছিল)। প্রসেস-বিচ্ছিন্ন করলে
+// ঠিক ওয়েব-সার্ভের মতোই রেন্ডার দেখা যায়, কোনো সিমুলাসন-ক্লাশ ছাড়াই।
+$harness = <<<'PHP'
+<?php
+// টেম্পোরারি রেন্ডার-হারনেস: অ্যাডমিন সেশন বসিয়ে admin/call.php CLI-এ রেন্ডার
+$page = $argv[1] ?? '';
+$uid  = $argv[2] ?? '';
+if (!is_file($page)) { fwrite(STDERR, "harness: page not found
+"); exit(2); }
+if (session_status() !== PHP_SESSION_ACTIVE) { session_start(); }
+$_SESSION['uid'] = $uid;
+$_SERVER['REQUEST_METHOD'] = 'GET';
+$_SERVER['REMOTE_ADDR'] = '127.0.0.1';
+chdir(dirname($page));
+ob_start();
+include $page;
+$out = (string)ob_get_clean();
+fwrite(STDOUT, $out);
+PHP;
+$hb = sys_get_temp_dir() . '/bcall_render.php';
+file_put_contents($hb, $harness);
+// B10-এর গ্রুপ সেশনটি এখনো live → ইতিহাসে "গ্রুপ N জন" আসার কথা
+$cmd = 'php ' . escapeshellarg($hb) . ' ' . escapeshellarg($callPhp1) . ' '
+     . escapeshellarg($adminId) . ' 2>' . escapeshellarg(sys_get_temp_dir() . '/bcall_render.err');
+$html = (string)shell_exec($cmd);
+$htmlErr = trim((string)@file_get_contents(sys_get_temp_dir() . '/bcall_render.err'));
+@unlink($hb);
+@unlink(sys_get_temp_dir() . '/bcall_render.err');
+// PHP-এর আসল error/notice-এর/forms: "... : ... in <file> on line <n>" — সাধারণ
+// substring ব্যবহার করলে পাতার নিজের JS-এর `onNotice:` লাইন "Notice:" মিলে
+// ফল-পজিটিভ দেয় (দেখা গেছিল → সংশোধিত)
+$foundBad = [];
+if (preg_match('/(Fatal error|Parse error|Warning|Notice|Deprecated):.*? on line d+/i', $html, $mm)) { $foundBad[] = 'html:' . $mm[1]; }
+if (preg_match('/(Fatal error|Parse error|Warning|Notice|Deprecated):.*? on line d+/i', $htmlErr, $me)) { $foundBad[] = 'stderr:' . $me[1]; }
+if (trim($htmlErr) !== '' && count($foundBad) === 0) { $foundBad[] = 'stderr_text'; }
+$showsGroup = strpos($html, 'গ্রুপ') !== false && strpos($html, 'টেস্ট ফোন শিক্ষক') !== false;
+$gate('B15', 'call.php আসল রেন্ডার (প্রসেস-বিচ্ছিন্ন): ০ warning + গ্রুপ ব্যাজ',
+    strlen($html) > 1500 && count($foundBad) === 0 && $showsGroup,
+    'bytes=' . strlen($html) . ' issues=' . (count($foundBad) ? implode(',', $foundBad) : '0') .
+    ' stderr=' . mb_substr(preg_replace('/s+/u', ' ', $htmlErr), 0, 70) .
+    ' group_row=' . ($showsGroup ? 'yes' : 'no'));
+
+// B14: সাময়িক ডেটা মোছা ও আসল হিসাব অক্ষুণ্ণতা
+// (সেশন-গণনা ধরে নেওয়া "-2" ভুল হতো: B4/B7-এর পাশাপাশি B10-এর গ্রুপ সেশনও
+// তৈরি হয় → যে-দুই ইউজারের সেশনই মোছে, সেগুলোই গুনে ধরা হয়)
+$tmpIds = "'" . db()->real_escape_string($adminId) . "','" . db()->real_escape_string($teacherId) . "'";
+$tmpCalls = (int)db()->query("SELECT COUNT(*) c FROM call_sessions
+                              WHERE caller_user_id IN ($tmpIds) OR callee_user_id IN ($tmpIds)")->fetch_assoc()['c'];
+$tmpConvs = (int)db()->query("SELECT COUNT(DISTINCT conversation_id) c FROM call_sessions
+                              WHERE caller_user_id IN ($tmpIds)")->fetch_assoc()['c'];
 $snapUsers = (int)db()->query('SELECT COUNT(*) c FROM users')->fetch_assoc()['c'] - 2;
-$snapCalls = (int)db()->query('SELECT COUNT(*) c FROM call_sessions')->fetch_assoc()['c'] - 2;
+$snapCalls = (int)db()->query('SELECT COUNT(*) c FROM call_sessions')->fetch_assoc()['c'] - $tmpCalls;
 db()->query("DELETE FROM users WHERE $like"); // CASCADE
+// গ্রুপ কথোপকথনের user_a/user_b NULL-এ যায় (ON DELETE SET NULL) → সদস্য-নেই
+// সারি থেকে গেলে `conversations` টেবিলে বর্জ্য জমে (আগেও এমন বর্জ্য দেখা গেছে)
+db()->query('DELETE c FROM conversations c
+             LEFT JOIN conversation_members m ON m.conversation_id = c.id
+            WHERE m.conversation_id IS NULL');
 $nowUsers = (int)db()->query('SELECT COUNT(*) c FROM users')->fetch_assoc()['c'];
 $nowCalls = (int)db()->query('SELECT COUNT(*) c FROM call_sessions')->fetch_assoc()['c'];
-$gate('B10', 'সাময়িক টেস্ট ডেটা মোছা ও আসল হিসাব অক্ষত',
+$gate('B14', 'সাময়িক টেস্ট ডেটা মোছা ও আসল হিসাব অক্ষত',
     $nowUsers === $snapUsers && $nowCalls === $snapCalls,
-    'users=' . $snapUsers . '→' . $nowUsers . ' calls=' . $snapCalls . '→' . $nowCalls);
+    'users=' . $snapUsers . '→' . $nowUsers . ' calls=' . $snapCalls . '→' . $nowCalls .
+    ' (temporary_calls=' . $tmpCalls . ' in ' . $tmpConvs . ' conv)');
 
 echo PHP_EOL . ($fails === 0 ? 'BROWSER_CALL_GATES_PASS' : 'BROWSER_CALL_GATE_FAILURES=' . $fails) . PHP_EOL;
 exit($fails === 0 ? 0 : 1);
