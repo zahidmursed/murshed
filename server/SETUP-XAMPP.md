@@ -230,7 +230,8 @@ MIME ও sha256 হেডারে পাঠায়, যাতে ফোন �
 | `tool/enable-proxy-timeout.bat` | ws টানেলে `ProxyTimeout 20` বসায় → **মরা ফোনের সকেট ২০ সে.-এ ছেড়ে আসে** (মাপা: ডিফল্টে ~৩০০ সে. ধরে রাখত → প্রেজেন্স ভুল + রিং কালো-ছিদ্রে হতে পারত, ঝুঁকি R-৯) | এখনই একবার। `httpd -t` ফেল করলে ব্যাকআপ নিজেই রিস্টোর হয়, Apache রিস্টার্ট হয় না; `-Undo` দিয়ে ফেরানো যায় |
 | `tool/install-lan-ca.bat` | PC-র `LocalMachine\Root`-এ **শুধু পাবলিক LAN CA সার্টিফিকেট** বসায় (কী নয়) → ক্রোমে `https://192.168.100.119/Jamiatussunnah_apps/admin/call.php` বিনা-সতর্কতায় খোলে (P৩b-র `getUserMedia`-র জন্য দরকার) | অ্যাডমিন-ব্রাউজার কল ব্যবহারের আগে। স্ট্যাটাস দেখুন: `powershell -NoProfile -ExecutionPolicy Bypass -File tool\install-lan-ca.ps1 -Verify` (মাপা: এখনও **অ-ট্রাস্টেড**) |
 | `tool/install-realtime-service.bat` | LAN সাবনেটের জন্য `:8090` ফায়ারওয়েল + `Jamiatussunnah-Realtime` টাস্ক (লগইনে স্বয়ংক্রিয়ভাবে চলে) → **PC রিবুট হলেও realtime সার্ভার বাঁচে** (V৩-এর T-১১) | একবার। `-Uninstall` দিয়ে টাস্ক+রুল সরানো যায় |
-| `tool/restart-realtime.ps1` | `server.js` বদলালে detached প্রসেস রিস্টার্ট (`-ExecutionPolicy Bypass` লাগবে — নাহলে Windows স্ক্রিপ্ট লোডই হয় না) | প্রতি `tool/realtime-server/server.js` এডিটের পর |
+| `tool/restart-realtime.ps1` | `server.js` বদলালে রিস্টার্ট — এখন এটি `tool/realtime-loop.ps1` (সুপারভাইজর) ডিটাচ করে চালু করে; থামাতে `tool/.realtime.stop` ফাইল (রিস্টার্ট নিজেই সেটি বসায় ও সরায়)। `-ExecutionPolicy Bypass` লাগবে | প্রতি `tool/realtime-server/server.js` এডিটের পর |
+| `tool/realtime-loop.ps1` | **সুপারভাইজর:** node মরে গেলে ৩ সে. পর আবার তোলে (ক্র্যাশ-লুপ হলে ৬→৬০ সে. পর্যন্ত ব্যাকঅফ), আগের সাইকেলের লগ `tool/.realtime.prev.log`-এ রাখে। **কেন:** মাপা ২০২৬-১১-০৪ সকাল — রাতের বেলা detached প্রসেস নীরবে মরেছিল (শেষ লাইন `TAIL_FAIL http 500 DB_ERROR`, স্ট্যাক-ট্রেস নেই), সকাল পর্যন্ত অ্যাডমিন পাতা "রিয়েলটাইম সার্ভার বন্ধ" দেখায়, ফোনে পুশ/রিং কিছুই যায়নি | স্বয়ংক্রিয়ভাবে `restart-realtime.ps1`-এর মাধ্যমে; স্থায়ী (রিবুট-পরবর্তী) চাইলে `install-realtime-service.bat` |
 
 **ফাইল/ডিস্ক পরিষ্কারকরণ এখন স্বয়ংক্রিয় + অ্যাডমিনে দৃশ্যমান:** নতুন পাতা
 **`admin/chat_files.php`** (নেভে “চ্যাট ফাইল”) মোট ডেটা, স্টেট-গণনা (`uploading/ready/failed/deleted`),
@@ -261,6 +262,8 @@ php tool/background-ring-check.php              # R1–R7 (ringing→active→en
 php tool/admin-inbox-check.php                  # A1–A14 (খোঁজ + chat_files.php)
 php tool/browser-call-check.php                 # B1–B10 (ব্রাউজার ↔ অ্যাপ কল ব্যাকএন্ড)
 php tool/video-call-check.php                   # V1–V8 (ভিডিও মোড)
+php tool/registration-check.php                 # G0–G10 (নিবন্ধন + ইমেইল/ইউজারনেম লগইন, লাইভ মিররসহ)
+php tool/realtime-sweep-check.php               # S1–S4 (আটকে-থাকা ringing → missed; গ্রুপসহ)
 php tool/presence-touch-check.php && php tool/password-live-check.php
 php tool/token-revoke-check.php
 php tool/chat-test-users.php --cleanup          # সবসময় শেষে
