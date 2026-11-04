@@ -102,16 +102,29 @@ $bk = Join-Path $bkDir ('httpd-ssl.conf.' + (Get-Date -Format 'yyyyMMdd-HHmmss')
 Copy-Item $conf $bk -Force
 Note ("backup: " + $bk)
 
-Set-Content -Path $conf -Value $new -Encoding UTF8
+# The live file is pure ASCII with no BOM; Set-Content -Encoding UTF8 on
+# PowerShell 5.1 writes a UTF-8 BOM (EF BB BF) in front of httpd-ssl.conf, so
+# write ASCII explicitly and keep the config byte-format identical.
+[IO.File]::WriteAllText($conf, $new, [Text.Encoding]::ASCII)
 Note ("written: ProxyTimeout " + $Seconds)
 
 # ---- syntax gate: restart only if httpd -t passes -----------------------------
+# httpd.exe prints "Syntax OK" on STDERR. With $ErrorActionPreference='Stop'
+# PowerShell promotes native stderr to a TERMINATING NativeCommandError, so the
+# check used to fail even on a healthy config (measured 2026-11-04: exit code
+# stayed -1, the backup was restored and Apache was NOT restarted - the safety
+# net fired on a false positive). Relax the preference for this one call and
+# read $LASTEXITCODE immediately after the native command.
 $checkRc = -1
 $check = @()
+$eap = $ErrorActionPreference
+$ErrorActionPreference = 'Continue'
 try {
-  $check = @(& (Join-Path $apache 'bin\httpd.exe') -t 2>&1 | ForEach-Object { "$_" })
+  $raw = @((& (Join-Path $apache 'bin\httpd.exe') -t 2>&1))
   $checkRc = $LASTEXITCODE
+  $check = @($raw | ForEach-Object { "$_" })
 } catch { $check = @($_.Exception.Message) }
+$ErrorActionPreference = $eap
 foreach ($c in $check) { Note ('httpd -t: ' + $c) }
 Note ('httpd -t exit code = ' + $checkRc)
 
