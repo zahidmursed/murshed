@@ -83,13 +83,20 @@ if ($convs) {
     $s2->close();
 
     // ৩) শেষ বার্তার প্রিভিউ (প্রতি conv-এর last_msg_seq-এর সারি)
+    //    "শুধু আমার ফোনে লুকানো" (`message_hides`) বার্তার লেখা তালিকার
+    //    প্রিভিউতেও যেন না ওঠে — নাহলে থ্রেডে লুকানো বার্তা লিস্টে দেখাত।
     $s3 = db()->prepare(
         "SELECT m.conversation_id, m.body, m.kind, m.author_user_id, m.created_at,
                 m.deleted_at
            FROM messages m
            JOIN conversations c ON c.id = m.conversation_id AND m.seq = c.last_msg_seq
-          WHERE m.conversation_id IN ($in)");
-    $s3->bind_param($tt, ...$ids);
+          WHERE m.conversation_id IN ($in)
+            AND NOT EXISTS (SELECT 1 FROM message_hides h
+                             WHERE h.message_id = m.id AND h.user_id = ?)");
+    $ids3 = $ids;
+    $ids3[] = $uid;
+    $tt3 = $tt . str_repeat('s', 1);
+    $s3->bind_param($tt3, ...$ids3);
     $s3->execute();
     foreach ($s3->get_result() as $r) {
         $cid = $r['conversation_id'];

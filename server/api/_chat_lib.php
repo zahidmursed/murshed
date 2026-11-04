@@ -25,6 +25,17 @@ const CHAT_MAX_BODY = 4000;
 const CHAT_PRESENCE_MINUTES = 5;
 
 /**
+ * বার্তা-কন্ট্রলের জানালা (ধাপ ১) — **সার্ভার-ঘড়িতে**, ফোনের ঘড়ি ভুল হলেও চলে না।
+ *  * এডিট: ৫ মিনিট — মাদ্রাসার ব্যবহারে "ভুল লিখেছি ঠিক করি" এর জন্য যথেষ্ট,
+ *    আর পুরোনো বার্তা চুপচাপ বদলানো অডিট-দৃষ্টিতে বিপদ।
+ *  * রি-কল: ২ মিনিট — "চলে গেছে, ফিরিয়ে নাও" এর স্বাভাবিক জানালা।
+ * অ্যাডমিন/ম্যানেজমেন্ট-কন্ট্রোল আলাদা: প্যানেল থেকে বার্তা মোছা **নীতিগতভাবে
+ * বন্ধ** (N-১৩: ১-to-১-এর লেখা অ্যাডমিন দেখেই না), তাই এখানেও সেই নীতিই।
+ */
+const CHAT_EDIT_WINDOW_S   = 300;
+const CHAT_RECALL_WINDOW_S = 120;
+
+/**
  * ws_auth.php-এর Origin যাচাই (V3-এর #৫৯)। Node নিজের ws-হ্যান্ডশেক থেকে
  * `Origin` হেডারটি বডির `origin` ফিল্ডে পাঠায় — সিদ্ধান্ত **PHP-তেই** থাকে,
  * কারণ অনুমোদনের একমাত্র সত্য-উৎস PHP (Node কিছু অনুমান করে না)।
@@ -255,6 +266,12 @@ function chat_msg_out(array $r): array
         'created_at'  => $r['created_at'],
         'deleted'     => !empty($r['deleted_at']),
     ];
+    // এডিট-চিহ্ন: যে কলারই `edited_at` সিলেক্ট করুক না কেন, থাকলেই ফেরে
+    // (messages_pull.php-এর পুরোনো কলার এটি না-পাঠালে আগের মতোই)।
+    if (array_key_exists('edited_at', $r)) {
+        $out['edited'] = !empty($r['edited_at']);
+        if (!empty($r['edited_at'])) { $out['edited_at'] = $r['edited_at']; }
+    }
     // ফাইল-বার্তা (P৭): `messages_pull.php` attachments-ের কয়েকটি কলাম JOIN করে
     // আনে; অন্য কলার (সিস্টেম-বার্তা ইত্যাদি) এই কলাম না পেলে আগের মতোই যায়।
     if (array_key_exists('attachment_id', $r) && $r['attachment_id'] !== null && $r['attachment_id'] !== '') {
@@ -284,6 +301,44 @@ function chat_clean_body($raw): string
         fail('TOO_LONG', 'বার্তা সর্বোচ্চ ' . CHAT_MAX_BODY . ' অক্ষর', 400);
     }
     return $s;
+}
+
+/**
+ * নোটিফিকেশন-আউটবক্সে একটি পরিবর্তন-ইভেন্ট (`message_events`) বসায়।
+ *
+ * **কেন আলাদা টেবিল:** ডেলিভারি দুই-ই কার্সর-ভিত্তিক — ক্লায়েন্ট পুল `m.seq > since`,
+ * Node টেইল `messages.id > since`। একটি ইন-প্লেস `UPDATE` (সংশোধন/রি-কল) নতুন id
+ * বা বড় seq তৈরি করে না, তাই ওপাশের ডিভাইস পরিবর্তনটা **পরবর্তী পূর্ণ-সিঙ্ক বা
+ * অ্যাপ-রিলোড না-হওয়া পর্যন্ত অদৃশ্য** থাকত। আউটবক্সে নিজস্ব একতরফা
+ * `id AUTO_INCREMENT` → দ্বিতীয় কার্সর; বহন হয় শুধু (conv, seq, type) —
+ * **কনটেন্ট এখানে কখনো বসে না** (N-৪/N-১৩)।
+ *
+ * কলকে অবশ্যই ট্রানজাকশনের ভেতর থেকে ডাকতে হয় (ডেটা+ইভেন্ট একসঙ্গে)।
+ */
+function chat_log_message_event(string $convId, int $seq, $msgId, string $type, string $actorId): int
+{
+    if (!in_array($type, ['edited', 'deleted'], true)) {
+        fail('ARGS', 'অজানা ইভেন্ট-ধরন: ' . $type, 400);
+    }
+    $client = null;
+    if ($msgId !== null && $msgId !== '') {
+        $cs = db()->prepare('SELECT client_msg_id FROM messages WHERE id = ? LIMIT 1');
+        $mid = (int)$msgId;
+        $cs->bind_param('i', $mid);
+        $cs->execute();
+        $row = $cs->get_result()->fetch_assoc();
+        $client = (string)($row['client_msg_id'] ?? '');
+        $cs->close();
+        if ($client === '') { $client = null; }
+    }
+    $st = db()->prepare('INSERT INTO message_events
+                           (conversation_id, message_seq, message_client, type, actor_user_id)
+                         VALUES (?, ?, ?, ?, ?)');
+    $st->bind_param('sisss', $convId, $seq, $client, $type, $actorId);
+    $st->execute();
+    $id = (int)db()->insert_id;
+    $st->close();
+    return $id;
 }
 
 /**

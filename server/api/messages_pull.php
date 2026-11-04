@@ -21,10 +21,28 @@ $uid  = $user['id'];
 $since = isset($_GET['since_seq']) ? max(0, (int)$_GET['since_seq']) : 0;
 $only  = substr(trim((string)($_GET['conversation_id'] ?? '')), 0, 36);
 
+/*
+ * `seqs=12,13` — **লক্ষ্য-বসানো পুনরানয়ন** (ধাপ ১): সংশোধন/রি-কল ইন-প্লেস UPDATE,
+ * তাই সেগুলোর seq কার্সরের **নিচে** থাকে এবং সাধারণ পুলে ফেরত আসে না। ক্লায়েন্ট
+ * `realtime_tail.php`-এর `changes[]` দেখে এই seq-গুলোই চায় — সেক্ষেত্রে কার্সর
+ * শর্ত বাদ, কিন্তু **সদস্যপদ + `visible_from_seq` শর্ত অটুট** (N-৯), তাই কেউ
+ * অন্যের/যোগ-দেওয়ার-আগের বার্তা এই পাশ দিয়েও পড়তে পারে না। সর্বোচ্চ ৫০টি seq।
+ */
+$seqList = [];
+if (isset($_GET['seqs']) && (string)$_GET['seqs'] !== '') {
+    foreach (explode(',', (string)$_GET['seqs']) as $s) {
+        $s = (int)trim($s);
+        if ($s >= 1) { $seqList[] = $s; }
+    }
+    $seqList = array_values(array_unique($seqList));
+    if (count($seqList) > 50) { $seqList = array_slice($seqList, 0, 50); }
+}
+$targeted = $seqList !== [] && $only !== '';
+
 // পুল-কোয়েরি `uq_msg_conv_seq`-এর (conversation_id, seq) প্রিফিক্স ইনডেক্স
 // ব্যবহার করে — সদস্যতার জয়েন ছোট (direct-এ ২, গ্রুপে কয়েকজন), তাই সস্তা।
 $sql = 'SELECT m.conversation_id, m.seq, m.author_user_id, m.client_msg_id,
-               m.kind, m.body, m.reply_to_seq, m.created_at, m.deleted_at,
+               m.kind, m.body, m.reply_to_seq, m.created_at, m.edited_at, m.deleted_at,
                m.attachment_id,
                a.kind AS att_kind, a.file_name AS att_name, a.mime_type AS att_mime,
                a.size_bytes AS att_size, a.sha256 AS att_sha, a.state AS att_state
@@ -35,13 +53,26 @@ $sql = 'SELECT m.conversation_id, m.seq, m.author_user_id, m.client_msg_id,
            AND cm.user_id = ?
            AND cm.left_at IS NULL
            AND m.seq >  cm.visible_from_seq
-         WHERE m.seq > ?';
-$types = 'si';
-$params = [$uid, $since];
-if ($only !== '') {
-    $sql   .= ' AND m.conversation_id = ?';
+           AND NOT EXISTS (SELECT 1 FROM message_hides h
+                            WHERE h.message_id = m.id AND h.user_id = ?)
+         WHERE ' . ($targeted
+            ? 'm.conversation_id = ? AND m.seq IN (' . implode(',', $seqList) . ')'
+            : 'm.seq > ?');
+// প্লেসহোল্ডারের ক্রম: JOIN-এ `cm.user_id = ?`, তারপর হাইড-চেক্ট `h.user_id = ?`,
+// তারপর WHERE-টির মান।
+$types  = 'ss';
+$params = [$uid, $uid];
+if ($targeted) {
     $types .= 's';
     $params[] = $only;
+} else {
+    $types .= 'i';
+    $params[] = $since;
+    if ($only !== '') {
+        $sql   .= ' AND m.conversation_id = ?';
+        $types .= 's';
+        $params[] = $only;
+    }
 }
 $sql .= ' ORDER BY m.seq ASC LIMIT 500';
 
