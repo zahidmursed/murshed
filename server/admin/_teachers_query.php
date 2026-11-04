@@ -11,14 +11,17 @@ declare(strict_types=1);
  * $_GET থেকে ফিল্টার তৈরি করে।
  *
  * @return array{where:string, params:array, types:string, q:string,
- *               class:string, forik:string, photos:string}
+ *               class:string, forik:string, dept:string, photos:string,
+ *               flag:string, sort:string}
  */
 function teachers_filter(array $get): array
 {
     $q      = trim((string)($get['q'] ?? ''));
     $class  = trim((string)($get['class'] ?? ''));
     $forik  = trim((string)($get['forik'] ?? ''));
-    $photos = (string)($get['photos'] ?? '');       // '' | yes | no | docs
+    $dept   = trim((string)($get['dept'] ?? ''));
+    $photos = (string)($get['photos'] ?? '');       // '' | yes | no | docs | nodocs
+    $flag   = (string)($get['flag'] ?? '');         // '' | nophoto | nodoc | nomobile | complete | incomplete
     $sort   = (string)($get['sort'] ?? '');
     // শুধু পরিচিত কী-ই বোঝা হয় — ইউজার-ইনপুট কখনো সরাসরি SQL-এ যায় না
     if (!isset(teachers_sorts()[$sort])) {
@@ -43,6 +46,11 @@ function teachers_filter(array $get): array
             $params[] = $forik;
             $types .= 's';
         }
+    }
+    if ($dept !== '') {
+        $where[] = 't.department = ?';
+        $params[] = $dept;
+        $types .= 's';
     }
     if ($q !== '' && mb_strlen($q) <= 64) {
         // নাম/ক্লাস/ফরিক/মোবাইলের পাশাপাশি প্রাতিষ্ঠানিক তথ্য (UID/বিভাগ/পদবি) —
@@ -75,6 +83,25 @@ function teachers_filter(array $get): array
                                   AND d.storage_path != \'\')';
     }
 
+    // দ্রুত "কে বাকি" — ডেটা-মানের তিন স্তম্ভ (ছবি / ডক / মোবাইল)
+    $hasDocSql = 'EXISTS (SELECT 1 FROM teacher_docs fd
+                           WHERE fd.class_name = t.class_name AND fd.forik = t.forik
+                             AND fd.storage_path IS NOT NULL AND fd.storage_path <> \'\')';
+    if ($flag === 'nophoto') {
+        $where[] = "(t.photo_path IS NULL OR t.photo_path = '')";
+    } elseif ($flag === 'nodoc') {
+        $where[] = 'NOT ' . $hasDocSql;
+    } elseif ($flag === 'nomobile') {
+        $where[] = "(t.mobile IS NULL OR t.mobile = '')";
+    } elseif ($flag === 'complete') {
+        $where[] = "(t.photo_path IS NOT NULL AND t.photo_path <> ''
+                     AND t.mobile IS NOT NULL AND t.mobile <> '' AND $hasDocSql)";
+    } elseif ($flag === 'incomplete') {
+        $where[] = "((t.photo_path IS NULL OR t.photo_path = '')
+                     OR (t.mobile IS NULL OR t.mobile = '')
+                     OR NOT $hasDocSql)";
+    }
+
     return [
         'where'  => implode(' AND ', $where),
         'params' => $params,
@@ -82,7 +109,9 @@ function teachers_filter(array $get): array
         'q'      => $q,
         'class'  => $class,
         'forik'  => $forik,
+        'dept'   => $dept,
         'photos' => $photos,
+        'flag'   => $flag,
         'sort'   => $sort,
     ];
 }
@@ -98,6 +127,9 @@ function teachers_sorts(): array
     return [
         ''          => ['ক্লাস → ফরিক (ডিফল্ট)', 't.class_name, (t.forik IS NULL OR t.forik = \'\'), CAST(NULLIF(t.forik,\'\') AS UNSIGNED), t.forik, COALESCE(NULLIF(t.name_bn,\'\'), t.name_en)'],
         'name'      => ['নাম',            'COALESCE(NULLIF(t.name_bn,\'\'), t.name_en)'],
+        'uid'       => ['UID',            't.uid IS NULL, t.uid, COALESCE(NULLIF(t.name_bn,\'\'), t.name_en)'],
+        'dept'      => ['বিভাগ/পদবি',     't.department, t.designation, COALESCE(NULLIF(t.name_bn,\'\'), t.name_en)'],
+        'updated'   => ['সর্বশেষ হালনাগাদ', 't.updated_at DESC, COALESCE(NULLIF(t.name_bn,\'\'), t.name_en)'],
         'forik'     => ['ফরিক',           '(t.forik IS NULL OR t.forik = \'\'), CAST(NULLIF(t.forik,\'\') AS UNSIGNED), t.forik'],
         'nophoto'   => ['ছবি নেই আগে',   '(t.photo_path IS NULL OR t.photo_path = \'\') DESC, t.class_name, t.forik'],
         'nodoc'     => ['ডকুমেন্ট নেই আগে', 'NOT EXISTS (SELECT 1 FROM teacher_docs d WHERE d.class_name = t.class_name AND d.forik = t.forik AND d.storage_path IS NOT NULL AND d.storage_path != \'\') DESC, t.class_name, t.forik'],

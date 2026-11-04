@@ -56,6 +56,10 @@ $big = $has ? 'teacher_photo.php?class_name=' . $cnRaw . '&forik=' . $frRaw
               data-mobile="<?= h((string)($t['mobile'] ?? '')) ?>"
               data-at="<?= h((string)($t['photo_at'] ?? '')) ?>"
               data-by="<?= h((string)($t['photo_by_name'] ?? '')) ?>"
+              data-dept="<?= h((string)($t['department'] ?? '')) ?>"
+              data-desig="<?= h((string)($t['designation'] ?? '')) ?>"
+              data-uid="<?= h((string)($t['uid'] ?? '')) ?>"
+              data-docn="<?= (int)$docCount ?>"
               data-docs="<?= h(implode(',', array_keys(array_filter($docs, fn($x) => !empty($x['storage_path']))))) ?>"
               aria-label="<?= h($name) ?> — ছবি বড় করে দেখুন">
         <img class="thumb" alt="" loading="lazy" src="<?= h($thumb) ?>">
@@ -76,6 +80,11 @@ $big = $has ? 'teacher_photo.php?class_name=' . $cnRaw . '&forik=' . $frRaw
     ?>
       <div class="muted" style="font-size:11px;"><?= h(implode(' · ', $meta)) ?></div>
     <?php endif; ?>
+    <div class="tq" aria-label="ডেটা-মান">
+      <span class="q<?= $has ? ' on' : ' off' ?>" title="ছবি <?= $has ? 'আছে' : 'নেই' ?>">📷</span>
+      <span class="q<?= $docCount > 0 ? ' on' : ' off' ?>" title="ডকুমেন্ট <?= $docCount ?>/২">📄<?= $docCount ?>/২</span>
+      <span class="q<?= $mobile !== '' ? ' on' : ' off' ?>" title="মোবাইল <?= $mobile !== '' ? 'আছে' : 'নেই' ?>">📱</span>
+    </div>
   </td>
   <?php if ($flat): ?>
     <td><?= h((string)$t['class_name']) ?></td>
