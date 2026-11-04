@@ -115,3 +115,8 @@ tool/.r16-*
 
 tool/Terminal
 tool/.commit-msg-*.txt
+tool/.r25*.out
+tool/.build-73.log
+tool/.restart-73.out
+tool/.probe-*.patch
+tool/.neg-probe.*
