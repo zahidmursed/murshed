@@ -54,11 +54,26 @@ class ChatDao {
     return rows.map(ChatConversation.fromMap).toList();
   }
 
-  /// সার্ভার-এসে বার্তা সংরক্ষণ (dup = প্রতিস্থাপন)। soft-delete-ও এখানেই বসে,
+  /// সার্ভার-এসা বার্তা সংরক্ষণ (dup = প্রতিস্থাপন)। soft-delete-ও এখানেই বসে,
   /// নাহলে সার্ভারে-মোছা বার্তা ফোনে চিরকাল থেকে যায়।
+  ///
+  /// ⚠️ v25: `INSERT OR REPLACE` পুরো সারি উড়িয়ে দেয়, তাই **লোকাল-ONLY** মান
+  /// `hidden_at` ("শুধু এই ফোনে লুকানো") হারাত — প্রতি সিঙ্কেই লুকানো বার্তা
+  /// ফিরে আসত। SQL-এর `COALESCE((SELECT …))`-এর ওপর ভর না করাই ভালো: REPLACE
+  /// সংঘর্ষ-সারি মুছে ফেলার *আগে-পরে* মান-নির্ণয়ের ক্রম নিশ্চিত নয় (স্কিমার-doc-
+  /// অনুযায়ী আচরণ নির্ভরযোগ্য না)। তাই আগে পড়ে নিয়ে Dart-মানই বসাই।
   Future<void> saveMessages(List<ChatMessage> msgs) async {
     if (msgs.isEmpty) return;
     final db = await _db;
+    final ids = msgs.map((m) => m.clientId).toList();
+    final placeholders = List.filled(ids.length, '?').join(',');
+    final kept = <String, String?>{};
+    final rows = await db.rawQuery(
+        'SELECT client_msg_id, hidden_at FROM chat_messages '
+        'WHERE client_msg_id IN ($placeholders)', ids);
+    for (final r in rows) {
+      kept['${r['client_msg_id']}'] = r['hidden_at']?.toString();
+    }
     final batch = db.batch();
     for (final m in msgs) {
       final r = m.toRow();
@@ -66,22 +81,53 @@ class ChatDao {
           '''INSERT OR REPLACE INTO chat_messages
                (client_msg_id, conv_id, server_seq, author_id, author_name, kind,
                 body, reply_to, created_at, pending, send_error, deleted,
-                attachment_json, attachment_name)
-             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
+                attachment_json, attachment_name, edited, hidden_at)
+             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
           [
             m.clientId, m.convId, m.serverSeq, m.authorId, m.authorName, m.kind,
             m.body, m.replyTo, m.createdAt, m.pending ? 1 : 0, m.sendError,
-            m.deleted ? 1 : 0, r['attachment_json'], r['attachment_name']
+            m.deleted ? 1 : 0, r['attachment_json'], r['attachment_name'],
+            m.edited ? 1 : 0, kept[m.clientId] ?? m.hiddenAt,
           ]);
     }
     await batch.commit(noResult: true);
   }
 
+  /// "শুধু এই ফোনে লুকানো" (`messages_delete.php mode=mine`) — সার্ভারে কিছুই
+  /// বদলায় না, তাই লোকালে চিহ্ন। পরের পুলেও লুকানো থাকে ([saveMessages] দেখুন)।
+  Future<void> hideLocally(String convId, int serverSeq) async {
+    final db = await _db;
+    await db.rawUpdate(
+        'UPDATE chat_messages SET hidden_at = ? WHERE conv_id = ? AND server_seq = ?',
+        [DateTime.now().toIso8601String(), convId, serverSeq]);
+  }
+
+  /// সার্ভার-তথ্য মিলিয়ে লোকাল সারিতে সংশোধন বসায় (এডিট-নোটিশের লক্ষ্য-পুল)।
+  /// `serverSeq`-এর ভিত্তিতে (সার্ভারের এন্ডপয়েন্টও seq-ই নেয়); লোকাল-কিউ সারি
+  /// (seq 0) এতে ধরা পড়ে না — সেটার জন্য আলাদা [discardQueued]।
+  Future<void> applyEdit(String convId, int serverSeq, String body,
+      {bool edited = true}) async {
+    final db = await _db;
+    await db.rawUpdate(
+        'UPDATE chat_messages SET body = ?, edited = ? '
+        'WHERE conv_id = ? AND server_seq = ?',
+        [body, edited ? 1 : 0, convId, serverSeq]);
+  }
+
+  /// পাঠানো-শেড থেকে বার্তা সরানো (বাতিল করুন) — সার্ভারে কিছু যায়নি এমন সারি।
+  Future<int> discardQueued(String clientId) async {
+    final db = await _db;
+    return db.delete('chat_messages',
+        where: 'client_msg_id = ? AND pending = 1', whereArgs: [clientId]);
+  }
+
   /// একটি কথোপকথনের সব বার্তা, সার্ভার-ক্রমে (লোকাল কিউ সবশেষে)।
+  /// "শুধু এই ফোনে লুকানো" (`hidden_at`) সারি বাদ — সার্ভারে সেটি আছে বলেই
+  /// পুল-আপডেটে ফিরে আসে; চিহ্নটা এখানেই ফিল্টার করে।
   Future<List<ChatMessage>> loadMessages(String convId, {int limit = 300}) async {
     final db = await _db;
     final rows = await db.rawQuery(
-        'SELECT * FROM chat_messages WHERE conv_id = ? '
+        'SELECT * FROM chat_messages WHERE conv_id = ? AND hidden_at IS NULL '
         'ORDER BY (server_seq = 0), server_seq ASC, created_at ASC LIMIT ?',
         [convId, limit]);
     return rows.map(ChatMessage.fromMap).toList();
@@ -90,9 +136,9 @@ class ChatDao {
   /// লোকাল বার্তা-সার্চ (ধাপ ৩c) — **SQLite-তেই**, সার্ভারে যোগ করা হয় না।
   ///
   /// কেন সস্তা পথ: বার্তা ইতিমধ্যেই ফোনে-copy করা থাকে (অফলাইন-ফার্স্ট), আর
-  /// আমাদের স্কেলে (একটি অফিস, কয়েকশ বার্তা) `LIKE` যথেষ্ট — FTS5 virtural
-  /// টেবিল রাখলে মাইগ্রেশন/মেইন্টেন্যান্স ঝুঁকি বাড়ে, লাভ প্রায় শূন্য।
-  /// `%`/`_` এস্ত্রু-ক্যারেক্টার হিসেবে কাজ করে (`ESCAPE` সহ)।
+  /// আমাদের স্কেলে (একটি অফিস, কয়েকশ বার্তা) `LIKE` যথেষ্ট — FTS5 ভারচুয়াল
+  /// টেবিল যোগ করলে মাইগ্রেশন/মেইনটেন্যান্স ঝুঁকি বাড়ে, লাভ প্রায় শূন্য।
+  /// `%`/`_` লিটার্যাল হিসেবেই মিলবে (`ESCAPE` সহ)।
   Future<List<ChatMessage>> searchMessages(String query, {int limit = 60}) async {
     final q = query.trim();
     if (q.isEmpty) return const [];
@@ -106,7 +152,7 @@ class ChatDao {
     // তাই নামটি v24-এ আলাদা `attachment_name` কলামে রাখা হয়েছে।
     final like = '%$esc%';
     final rows = await db.rawQuery(
-        "SELECT * FROM chat_messages WHERE deleted = 0 AND "
+        "SELECT * FROM chat_messages WHERE deleted = 0 AND hidden_at IS NULL AND "
         '(body LIKE ? ESCAPE \'\\\' OR attachment_name LIKE ? ESCAPE \'\\\') '
         'ORDER BY (server_seq = 0), server_seq DESC, created_at DESC LIMIT ?',
         [like, like, limit]);
@@ -129,7 +175,7 @@ class ChatDao {
     return rows.map(ChatMessage.fromMap).toList();
   }
 
-  /// পাঠানোর আগেই লোকালে লেখা (UI সঙ্গে সঙ্গে দেখাক — "senden" স্ট্যাটাস)।
+  /// পাঠানোর আগেই লোকালে লেখা (UI সঙ্গে সঙ্গে দেখাক — "পাঠানো হচ্ছে" স্ট্যাটাস)।
   Future<void> insertOutgoing(ChatMessage m) async {
     final db = await _db;
     final r = m.toRow();

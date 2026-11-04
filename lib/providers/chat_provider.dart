@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -149,6 +150,11 @@ class ChatProvider extends ChangeNotifier {
     ws.onRead((_, __) {
       if (!_loadingList) refresh();
     });
+    // সংশোধন/রি-কলের নোটিশ: seq-কার্সর ধরে না-থাকায় লক্ষ্য-পুলই একমাত্র ঠিক পথ
+    ws.onMessageChanged((conv, seq, what) {
+      if (conv.isEmpty || seq < 1) return;
+      unawaited(_applyRemoteChange(conv, seq, what));
+    });
     ws.onPresence(applyRealtimePresence);
     ws.onUnavailable(() {
       // বারবার ব্যর্থ → পোলিং; UI-তে "ধীরগতি" দেখানো হয়
@@ -235,7 +241,7 @@ class ChatProvider extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// "কে লিখছেন" নোট (নিজের বার্তা উপেক্ষা)। [at] টেস্ট/ডिবাগের জন্য।
+  /// "কে লিখছেন" নোট (নিজের বার্তা উপেক্ষা)। [at] টেস্ট/ডিবাগের জন্য।
   void noteTyping(String convId, String fromUserId, {DateTime? at}) {
     if (convId.isEmpty || fromUserId.isEmpty || fromUserId == _meId) return;
     _typing[convId] = at ?? DateTime.now();
@@ -458,7 +464,10 @@ class ChatProvider extends ChangeNotifier {
     _busy = true;
     lastError = null;
     try {
-      final draft = await svc.draft(convId, text);
+      final draft = await svc.draft(convId, text,
+          // "উত্তর দিন" বাছাই থাকলে সেটি সংশ্লিষ্ট-বার্তার seq-এর সঙ্গে যায়
+          replyTo: replyTo == null ? null : '${replyTo!.serverSeq}');
+      replyTo = null;                      // একবারই প্রয়োগ হয়
       // পাঠানোর আগেই তালিকায় বসাও — সার্ভার ব্যর্থ হলেও ব্যবহারকারী দেখবেন
       _threads[convId] = [...?_threads[convId], draft];
       notifyListeners();
@@ -585,6 +594,72 @@ class ChatProvider extends ChangeNotifier {
       _threads[msg.convId] = await dao.loadMessages(msg.convId);
       notifyListeners();
     }
+  }
+
+  // -------------------------------------------------------------------------
+  // বার্তা-কন্ট্রোল (ধাপ ৩) — সংশোধন · রি-কল · শুধু এই ফোনে লুকানো · কিউ-বাতিল
+  // সিদ্ধান্ত সার্ভারেই (নিজের-বার্তা/জানালা/N-১৩); এখানে শুধু অনুরোধ + ফল
+  // -------------------------------------------------------------------------
+
+  /// ws-নোটিশ (`message:edited`/`message:deleted`) → লক্ষ্য-পুল → থ্রেড/তালিকা
+  /// তাজা। পুল ব্যর্থ হলেও (নেট নেই) লোকাল কপি আগের অবস্থায়ই থাকে — পরের
+  /// সিঙ্কে ঠিক হয়ে যাবে (pull Changed-ই truth)।
+  Future<void> _applyRemoteChange(String conv, int seq, String what) async {
+    await _service().pullChanged(conv, [seq]);
+    if (_threads.containsKey(conv)) {
+      _threads[conv] = await dao.loadMessages(conv);
+    }
+    _conversations = _sorted(await dao.loadConversations());
+    notifyListeners();
+  }
+
+  /// বার্তা সংশোধন। ব্যর্থ হলে কারণ [lastError]-এ (সার্ভার-কোড অনুবাদসহ)।
+  Future<bool> editMessage(String convId, int seq, String body) =>
+      _control(() => _service().editMessage(convId, seq, body), convId);
+
+  /// সবার-থেকে ফিরিয়ে নেওয়া (২ মিনিটের ভেতরে)।
+  Future<bool> recallMessage(String convId, int seq) =>
+      _control(() => _service().recallMessage(convId, seq), convId);
+
+  /// শুধু এই ফোন থেকে লুকানো (সার্ভারে/ওপাশের ফোনে কিছুই বদলায় না)।
+  Future<bool> hideForMe(String convId, int seq) =>
+      _control(() => _service().hideForMe(convId, seq), convId);
+
+  Future<bool> _control(Future<bool> Function() call, String convId) async {
+    _busy = true;
+    lastError = null;
+    notifyListeners();
+    var ok = false;
+    try {
+      ok = await call();
+      if (!ok) lastError = 'সার্ভার এটি মানতে করেনি (সময় পার? নিজের বার্তা?)';
+    } on SyncApiException catch (e) {
+      lastError = e.message;
+    } finally {
+      if (_threads.containsKey(convId)) {
+        _threads[convId] = await dao.loadMessages(convId);
+      }
+      _conversations = _sorted(await dao.loadConversations());
+      _busy = false;
+      notifyListeners();
+    }
+    return ok;
+  }
+
+  /// এখনো পাঠানো-হয়নি এমন কিউ-সারি বাতিল (সার্ভারে কিছু যায়নি)।
+  Future<void> cancelQueued(ChatMessage msg) async {
+    await dao.discardQueued(msg.clientId);
+    if (_threads.containsKey(msg.convId)) {
+      _threads[msg.convId] = await dao.loadMessages(msg.convId);
+    }
+    notifyListeners();
+  }
+
+  /// "উত্তর দিন" বাছাই (থ্রেডের কম্পোজারের ওপর চিপ দেখায়)।
+  ChatMessage? replyTo;
+  void setReplyTo(ChatMessage? m) {
+    replyTo = m;
+    notifyListeners();
   }
 
   Future<void> openConversation(String convId) async {

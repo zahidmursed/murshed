@@ -119,7 +119,7 @@ class DatabaseHelper {
   ///
   /// ⚠️ এটি বাড়ালে `_upgradeDB`-এ নতুন একটি `_upgradeToV<N>` যোগ করতে হবে, আর
   /// সেই মাইগ্রেশন **কোনো ডেটা/ফাইল মুছবে না** (নিচের আপডেট-সেফটি চুক্তি দেখুন)।
-  static const int schemaVersion = 24;
+  static const int schemaVersion = 25;
 
   static Database? _database;
   DatabaseHelper._init();
@@ -205,7 +205,7 @@ class DatabaseHelper {
       if (mode == 'wal') {
         await db.execute('PRAGMA synchronous = NORMAL');
       } else {
-        // কিছু স্টোরেজ/ডিভাইসে WAL সম্ভব নয় — তখন безопас ডিফল্টই থাকুক
+        // কিছু স্টোরেজ/ডিভাইসে WAL সম্ভব নয় — তখন নিরাপদ ডিফল্টই থাকুক
         debugPrint('WAL চালু হলো না (journal_mode=$mode) — synchronous অপরিবর্তিত');
       }
     } catch (e) {
@@ -369,6 +369,9 @@ class DatabaseHelper {
     if (oldVersion < 24) {
       await _upgradeToV24(db);
     }
+    if (oldVersion < 25) {
+      await _upgradeToV25(db);
+    }
   }
 
   /// v21 → v22: **চ্যাট (P১)** — লোকাল ফার্স্ট-স্টোরের ৪টি টেবিল।
@@ -446,6 +449,30 @@ class DatabaseHelper {
     await _putMeta(db, MetaKeys.lastVersionSeen, '24');
   }
 
+  /// v24 → v25: **বার্তা-কন্ট্রোল (ধাপ ৩)** — দুটি লোকাল-প্রতিচ্ছবি কলাম।
+  ///
+  ///  * `edited` — সার্ভারের `messages.edited_at` বসেছে কি না (UI-তে "সংশোধিত")।
+  ///  * `hidden_at` — **"শুধু এই ফোনে লুকানো"** (`messages_delete.php mode=mine`)।
+  ///    সার্ভারে বার্তা অক্ষত থাকে, তাই লোকালে চিহ্ন না-দিলে পরের পুলেই আবার
+  ///    ফিরে আসত। `saveMessages`-এর `INSERT OR REPLACE` এই মানটা **ধরে রাখে**
+  ///    (COALESCE-subselect), নাহলে এক-বার্তা-লুকানো প্রতি সিঙ্কে মুছে যেত।
+  ///
+  /// আপডেট-সেফটি চুক্তি আগের মতোই: কেবল `ALTER TABLE ADD COLUMN` (DEFAULT 0 /
+  /// NULL), পুরোনো বার্তা অক্ষত; কলাম না-পড়া পুরোনো সংস্করণেও DB খোলে।
+  Future _upgradeToV25(Database db) async {
+    await _createChatTables(db);
+    final cols = await db.rawQuery('PRAGMA table_info(chat_messages)');
+    final has = {for (final c in cols) '${c['name']}'};
+    if (!has.contains('edited')) {
+      await db.execute(
+          'ALTER TABLE chat_messages ADD COLUMN edited INTEGER NOT NULL DEFAULT 0');
+    }
+    if (!has.contains('hidden_at')) {
+      await db.execute('ALTER TABLE chat_messages ADD COLUMN hidden_at TEXT');
+    }
+    await _putMeta(db, MetaKeys.lastVersionSeen, '25');
+  }
+
   /// চ্যাট টেবিল — `client_msg_id` লোকাল-ইউনিক (রিট্রাই ডিডুপ), `seq` সার্ভার-নির্ধারিত।
   Future _createChatTables(DatabaseExecutor db) async {
     await db.execute('''
@@ -487,7 +514,10 @@ class DatabaseHelper {
         -- v24 (P৭): ফাইল-বার্তার সংযুক্তি JSON (সার্ভার-অংশ + লোকাল `local`),
         -- আর নামটা আলাদা কলামে — সার্চ ও তালিকা-প্রিভিউ সেটিই পড়ে
         attachment_json TEXT,
-        attachment_name TEXT
+        attachment_name TEXT,
+        -- v25 (ধাপ ৩): বার্তা-কন্ট্রোল — "সংশোধিত" চিহ্ন ও "শুধু এই ফোনে লুকানো"
+        edited          INTEGER NOT NULL DEFAULT 0,
+        hidden_at       TEXT
       )
     ''');
     await db.execute('''

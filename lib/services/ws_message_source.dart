@@ -58,6 +58,9 @@ class WebSocketMessageSource implements MessageSource {
   void Function(String convId, String fromUserId)? _typing;
   void Function(Map<dynamic, dynamic> m)? _signal;
   void Function(String convId, String byUserId)? _read;
+
+  /// সংশোধন/রি-কল: (conv, seq, 'edited'|'deleted')
+  void Function(String convId, int seq, String what)? _changed;
   void Function()? _unavailable;
 
   WebSocketMessageSource({
@@ -91,6 +94,11 @@ class WebSocketMessageSource implements MessageSource {
 
   @override
   void onRead(void Function(String convId, String byUserId) handler) => _read = handler;
+
+  @override
+  void onMessageChanged(
+          void Function(String convId, int seq, String what) handler) =>
+      _changed = handler;
 
   @override
   bool get connected => _sock != null;
@@ -137,7 +145,23 @@ class WebSocketMessageSource implements MessageSource {
       _httpClient = context == null
           ? null
           : (HttpClient(context: context)..idleTimeout = const Duration(seconds: 30));
-      final sock = await WebSocket.connect(url,
+
+      // ── Token delivery: header + URL query param (fallback) ────────────────
+      // `dart:io` WebSocket.connect() কিছু Android build-এ `Authorization`
+      // header HttpClient upgrade request-এ পাঠায় না — server-এ `no-token`
+      // দেখা যায় (মাপা ২০২৬-১১-০৪)।
+      // সমাধান: token URL-এও জুড়ে দেওয়া হচ্ছে (`?token=xxx`) যাতে যেকোনো
+      // একটিতে পৌঁছালেই server অনুমোদন করতে পারে।
+      // LAN-only HTTP (ws://) স্কোপে এটি নিরাপদ — WSS/TLS হলে TLS-ই রক্ষা করে।
+      final uri = Uri.parse(url);
+      final urlWithToken = uri.replace(
+        queryParameters: {
+          ...uri.queryParameters,
+          'token': token,
+        },
+      ).toString();
+
+      final sock = await WebSocket.connect(urlWithToken,
           headers: {'Authorization': 'Bearer $token'},
           customClient: _httpClient)
           .timeout(const Duration(seconds: 6));
@@ -147,6 +171,12 @@ class WebSocketMessageSource implements MessageSource {
         debugPrint('ws error: $e');
         _onClosed();
       }, cancelOnError: false);
+      // ── Post-connect auth message (fallback) ──────────────────────────────
+      // Header-এ token না পৌঁছালেও (Android header-strip bug) এই message-এ
+      // server auth করতে পারবে। server.js `type:'auth'` handler দেখুন।
+      try {
+        sock.add(jsonEncode({'type': 'auth', 'token': token}));
+      } catch (_) { /* sock close হয়ে গেলে পরের retry-তে ঠিক হবে */ }
       // সার্ভার ready পাঠায় (user_id + conversations) — সেটি পেলেই চলবে
       _notifyTickSoon();
     } catch (e) {
@@ -197,6 +227,15 @@ class WebSocketMessageSource implements MessageSource {
         break;
       case 'message:new':
         _notifyTickSoon();       // টানুন — কনটেন্ট REST পুল থেকেই আসবে
+        break;
+      case 'message:edited':
+      case 'message:deleted':
+        // সংশোধন/রি-কল ইন-প্লেস UPDATE — seq বাড়ে না, তাই সাধারণ কার্সর-পুলে
+        // ধরা পড়ে না। conv+seq হাতে পেলে প্রোভাইডার **লক্ষ্য-পুল**
+        // ([ChatService.pullChanged]) নেয় (কনটেন্ট তখনও সদস্যপদ-যাচাই পেরিয়ে আসে)।
+        _changed?.call((m['conv'] ?? '').toString(),
+            (m['seq'] as num?)?.toInt() ?? 0,
+            m['type'] == 'message:deleted' ? 'deleted' : 'edited');
         break;
       case 'read':
         // "সে পড়েছে" — বার্তা বদলায় না, তাই শুধু প্রেরককে জানানো হয়

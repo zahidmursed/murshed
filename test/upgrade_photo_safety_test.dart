@@ -192,7 +192,7 @@ void main() {
 
       final db = await DatabaseHelper.instance.database;
       expect(await db.getVersion(), DatabaseHelper.schemaVersion);
-      expect(DatabaseHelper.schemaVersion, 24,
+      expect(DatabaseHelper.schemaVersion, 25,
           reason: 'স্কিমা-সংস্করণ বদলালে এই রক্ষক-টেস্ট নতুন সংস্করণের জন্য হালনাগাদ করুন');
 
       // v22: চ্যাট টেবিল, v23: কিউ-ব্যাকঅফের কলাম, v24: ফাইল-সংযুক্তি —
@@ -204,14 +204,16 @@ void main() {
         'chat_conversations', 'chat_messages', 'chat_peers', 'chat_state'
       ]), reason: 'v21→v22 মাইগ্রেশনে চ্যাট টেবিল তৈরি হতে হবে');
 
-      // v23→v24: পুরনো ইনস্টলে `attachment_json` কলামটি ALTER-এ এসেছে কি না —
-      // এটিই প্রমাণ যে v24 আপগ্রেড **অ্যাডিটিভ** (কিছুই নষ্ট হয় না)
+      // v23→v24→v25: পুরনো ইনস্টলে নতুন কলামগুলো ALTER-এ এসেছে কি না — এটিই
+      // প্রমাণ যে আপগ্রেড চেইন **অ্যাডিটিভ** (কিছুই নষ্ট হয় না, পুরোনো ইনস্টলও টিকে)
       final msgCols = (await db.rawQuery('PRAGMA table_info(chat_messages)'))
           .map((r) => '${r['name']}')
           .toSet();
       expect(msgCols, containsAll(<String>[
         'attempts', 'next_retry_at', 'attachment_json', 'attachment_name'
       ]), reason: 'v23/v24-এর চারটি কলামই পুরনো DB-তে যোগ হতে হবে');
+      expect(msgCols, containsAll(<String>['edited', 'hidden_at']),
+          reason: 'v25 (বার্তা-কন্ট্রোল): সংশোধন-চিহ্ন ও লোকাল-লুকানোর কলাম ALTER-এ আসবে');
 
       // ---- ছাত্র: রো-সংখ্যা ও মান অপরিবর্তিত ----
       expect(await _count(db, 'students'), 2);

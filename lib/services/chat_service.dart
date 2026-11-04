@@ -32,6 +32,12 @@ abstract class MessageSource {
   /// তাজা করতে provider এই নোটিশে তালিকা টানে ([ChatProvider.refresh])।
   void onRead(void Function(String convId, String byUserId) handler) {}
 
+  /// (ws-only) বার্তা সংশোধন/রি-কল: (conv, seq, `edited`|`deleted`)।
+  /// সেগুলো ইন-প্লেস UPDATE (seq বাড়ে না), তাই [ChatService.pullChanged] ছাড়া
+  /// অন্য ডিভাইসে পরিবর্তন দেখাত না — পোলিং-মোডে সেটি পরের পূর্ণ-সিঙ্কে ধরে।
+  void onMessageChanged(
+      void Function(String convId, int seq, String what) handler) {}
+
   /// (ws-only) typing/read/কল-সিগন্যাল পাঠানো।
   void send(Map<String, dynamic> message) {}
 
@@ -69,6 +75,11 @@ class PollingMessageSource implements MessageSource {
 
   @override
   void onSignal(void Function(Map<dynamic, dynamic> m) handler) {}
+
+  // পোলিংয়ে ৪ সে.-পরপরই পূর্ণ-সিঙ্ক হয় — সংশোধন/রি-কল সেখানেই ধরে, নোটিশ লাগে না
+  @override
+  void onMessageChanged(
+      void Function(String convId, int seq, String what) handler) {}
 
   // পোলিংয়ে পুল-টাইম নিজেই সব ধরে নেয় — আলাদা read-নোটিশ নেই
   @override
@@ -284,6 +295,77 @@ class ChatService {
   /// সরলতা/টেস্টের জন্য: draft + deliver এক কলে।
   Future<ChatMessage?> send(String convId, String text, {String? replyTo}) async =>
       deliver(await draft(convId, text, replyTo: replyTo));
+
+  // ---------------------------------------------------------------------------
+  // বার্তা-কন্ট্রোল (ধাপ ৩): সংশোধন · রি-কল · শুধু এই ফোনে লুকানো · লক্ষ্য-পুল
+  //
+  // নীতি: সিদ্ধান্ত **সার্ভারেই** (নিজের-বারণা/জানালা/N-১৩), অ্যাপ শুধু অনুরোধ
+  // করে ও ফল দেখায়। তাই ব্যর্থ হলে `SyncApiException`-এর `error` কোডই UI-তে
+  // যায় (`EDIT_WINDOW`, `RECALL_WINDOW`, `NOT_AUTHOR`…)।
+  // ---------------------------------------------------------------------------
+
+  /// নিজের পাঠানো বার্তা সংশোধন (`messages_edit.php`)। সার্ভার অনুমোদিত হলে
+  /// লোকাল সারিতেও নতুন লেখা + "সংশোধিত" চিহ্ন বসে।
+  Future<bool> editMessage(String convId, int seq, String body) async {
+    if (!ready || seq < 1 || body.trim().isEmpty) return false;
+    try {
+      final r = await _api.chatPost('messages_edit.php',
+          {'conversation_id': convId, 'seq': seq, 'body': body});
+      if (r['ok'] != true) return false;
+      await dao.applyEdit(convId, seq, body.trim());
+      return true;
+    } on SyncApiException {
+      return false;
+    }
+  }
+
+  /// সবার-থেকে রি-কল (`messages_delete.php`, ডিফল্ট মোড)। সার্ভার soft-delete
+  /// করে, তাই সব ডিভাইসেই "মোছা" ছায়া আসে (এই ফোনেও — নোটিশ/পুলে)।
+  Future<bool> recallMessage(String convId, int seq) =>
+      _deleteMessage(convId, seq, 'everyone');
+
+  /// শুধু এই ফোনে লুকানো — সার্ভারে বার্তা অক্ষত, অন্যের কিছু বদলায় না।
+  /// লোকাল সারিতে সঙ্গে সঙ্গে `hidden_at` বসে (পুল-এ না-আসা পর্যন্ত ছায়া)।
+  Future<bool> hideForMe(String convId, int seq) async {
+    if (await _deleteMessage(convId, seq, 'mine')) {
+      await dao.hideLocally(convId, seq);
+      return true;
+    }
+    return false;
+  }
+
+  Future<bool> _deleteMessage(String convId, int seq, String mode) async {
+    if (!ready || seq < 1) return false;
+    try {
+      final r = await _api.chatPost('messages_delete.php',
+          {'conversation_id': convId, 'seq': seq, 'mode': mode});
+      return r['ok'] == true;
+    } on SyncApiException {
+      return false;
+    }
+  }
+
+  /// এডিট/মোছার নোটিশ পেলে **লক্ষ্য-পুল**: ওই seq-গুলোর তাজা অবস্থা (লেখা/
+  /// `deleted`/`edited`) নিয়ে আসে — সাধারণ কার্সর-পুল সেগুলো ফেরত দেয় না,
+  /// কারণ seq-এর মান কমেনি। সার্ভার আবার সদস্যপদ-যাচাই করে (N-৯/N-১৩)।
+  Future<List<ChatMessage>> pullChanged(String convId, List<int> seqs) async {
+    if (!ready || convId.isEmpty || seqs.isEmpty) return const [];
+    try {
+      final m = await _api.chatGet('messages_pull.php', {
+        'conversation_id': convId,
+        'since_seq': '0',
+        'seqs': seqs.take(50).join(','),
+      });
+      final rows = (m['messages'] as List? ?? const [])
+          .whereType<Map>()
+          .map((e) => ChatMessage.fromServer(e.cast<String, dynamic>()))
+          .toList();
+      if (rows.isNotEmpty) await dao.saveMessages(rows);
+      return rows;
+    } on SyncApiException {
+      return const [];
+    }
+  }
 
   // ---------------------------------------------------------------------
   // ফাইল-বার্তা (P৭ / F৯) — লোকালে খসড়া → টুকরো-আপলোদ → commit → বার্তা

@@ -1,5 +1,6 @@
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';   // কপি-বোর্ড (Clipboard)
 import 'package:provider/provider.dart';
 
 import '../models/chat_models.dart';
@@ -478,9 +479,19 @@ class _ChatThreadScreenState extends State<ChatThreadScreen> {
       );
     }
     final mine = m.isMineBy(meId);
+    // বার্তা-কন্ট্রোল (ধাপ ৩): কখন কোন অপশন দেখাবো — সব শর্তই **সার্ভারেও**
+    // যাচাই হয় (403/400); UI শুধু অপ্রয়োজনীয় ট্যাপ কমায়।
+    final sent = mine && !m.pending && m.serverSeq > 0;
+    final canEdit = sent && m.kind == 'text' && !m.deleted &&
+        _withinWindow(m, ChatMessage.editWindowSeconds);
+    final canRecall = sent && !m.deleted &&
+        _withinWindow(m, ChatMessage.recallWindowSeconds);
     return Align(
       alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
-      child: Container(
+      child: InkWell(
+        borderRadius: BorderRadius.circular(12),
+        onLongPress: () => _messageMenu(m, conv, provider, canEdit, canRecall),
+        child: Container(
         margin: const EdgeInsets.symmetric(vertical: 3),
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
         constraints: const BoxConstraints(maxWidth: 420),
@@ -519,6 +530,12 @@ class _ChatThreadScreenState extends State<ChatThreadScreen> {
               children: [
                 Text(_time(m.createdAt),
                     style: TextStyle(fontSize: 10.5, color: Colors.grey.shade600)),
+                // সংশোধিত বার্তা: "সংশোধিত" লেবেল (মেটাডেটা, লেখা নয়)
+                if (m.edited) ...[
+                  const SizedBox(width: 3),
+                  Icon(Icons.edit_note,
+                      size: 13, color: Colors.grey.shade600),
+                ],
                 // ১-to-১: ওপাশ এই seq পর্যন্ত পড়ে থাকলে ✓✓ ( গ্রুপে অর্থহীন)
                 if (mine && !m.pending && !conv.isGroup) ...[
                   const SizedBox(width: 3),
@@ -557,49 +574,238 @@ class _ChatThreadScreenState extends State<ChatThreadScreen> {
           ],
         ),
       ),
+      ),
     );
   }
 
+  // -------------------------------------------------------------------------
+  // বার্তা-কন্ট্রোল UI (ধাপ ৩): লং-প্রেস শিট — কপি · উত্তর · এগিয়ে দিন ·
+  // সংশোধন · সবার-থেকে ফিরিয়ে নিন · শুধু এই ফোনে লুকান · (কিউতে থাকলে) বাতিল
+  // -------------------------------------------------------------------------
+
+  /// সার্ভার-জানালার সঙ্গে মেলে এমন মোটামুটি যাচাই (সার্ভারই আসল সিদ্ধান্ত দেয়)।
+  bool _withinWindow(ChatMessage m, int seconds) {
+    final at = DateTime.tryParse(m.createdAt ?? '');
+    if (at == null) return false;
+    return DateTime.now().difference(at).inSeconds <= seconds;
+  }
+
+  Future<void> _messageMenu(ChatMessage m, ChatConversation conv,
+      ChatProvider provider, bool canEdit, bool canRecall) async {
+    final isFile = m.attachment != null;
+    await showModalBottomSheet<void>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (m.edited)
+              const Padding(
+                padding: EdgeInsets.fromLTRB(16, 12, 16, 0),
+                child: Row(children: [
+                  Icon(Icons.edit_note, size: 16),
+                  SizedBox(width: 6),
+                  Text('এই বার্তাটি আগে সংশোধন করা হয়েছে',
+                      style: TextStyle(fontSize: 12)),
+                ]),
+              ),
+            ListTile(
+              leading: const Icon(Icons.copy, size: 22),
+              title: const Text('কপি করুন'),
+              onTap: () {
+                Navigator.pop(ctx);
+                Clipboard.setData(ClipboardData(text: m.body));
+                _toast('কপি হয়েছে');
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.reply, size: 22),
+              title: const Text('উত্তর দিন'),
+              onTap: () {
+                Navigator.pop(ctx);
+                provider.setReplyTo(m);
+              },
+            ),
+            if (!isFile && m.body.trim().isNotEmpty)
+              ListTile(
+                leading: const Icon(Icons.forward, size: 22),
+                title: const Text('অন্য কথোপকথনে এগিয়ে দিন'),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _forwardSheet(m, provider);
+                },
+              ),
+            if (canEdit)
+              ListTile(
+                leading: const Icon(Icons.edit, size: 22),
+                title: const Text('সংশোধন করুন'),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _editDialog(m, conv, provider);
+                },
+              ),
+            if (canRecall)
+              ListTile(
+                leading: const Icon(Icons.undo, size: 22),
+                title: const Text('সবার কাছ থেকে ফিরিয়ে নিন'),
+                onTap: () async {
+                  Navigator.pop(ctx);
+                  await provider.recallMessage(conv.id, m.serverSeq);
+                },
+              ),
+            if (m.serverSeq > 0)
+              ListTile(
+                leading: const Icon(Icons.visibility_off_outlined, size: 22),
+                title: const Text('শুধু এই ফোন থেকে লুকান'),
+                subtitle: const Text('সার্ভারে ও অন্যের ফোনে বার্তাটি থাকবে',
+                    style: TextStyle(fontSize: 11.5)),
+                onTap: () async {
+                  Navigator.pop(ctx);
+                  await provider.hideForMe(conv.id, m.serverSeq);
+                },
+              ),
+            if (m.pending)
+              ListTile(
+                leading: const Icon(Icons.close, size: 22),
+                title: const Text('পাঠানো বাতিল করুন'),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  provider.cancelQueued(m);
+                },
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _editDialog(
+      ChatMessage m, ChatConversation conv, ChatProvider provider) async {
+    final c = TextEditingController(text: m.body);
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('বার্তা সংশোধন'),
+        content: TextField(
+          controller: c,
+          minLines: 2,
+          maxLines: 5,
+          autofocus: true,
+          decoration: const InputDecoration(
+            hintText: 'নতুন লেখা…',
+            border: OutlineInputBorder(),
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('বাদ দিন')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('পাঠান')),
+        ],
+      ),
+    );
+    if (ok == true && c.text.trim().isNotEmpty) {
+      await provider.editMessage(conv.id, m.serverSeq, c.text);
+      if (!mounted) return;
+      _toast(provider.lastError ?? 'সংশোধন হয়েছে');
+    }
+  }
+
+  Future<void> _forwardSheet(ChatMessage m, ChatProvider provider) async {
+    final others = provider.conversations
+        .where((c) => c.id != widget.conversation.id)
+        .toList();
+    if (others.isEmpty) {
+      _toast('এগিয়ে দেওয়ার আর কোনো কথোপকথন নেই');
+      return;
+    }
+    final picked = await showModalBottomSheet<ChatConversation>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: ListView(
+          shrinkWrap: true,
+          children: [
+            const Padding(
+              padding: EdgeInsets.fromLTRB(16, 12, 16, 4),
+              child: Text('এগিয়ে দিন…', style: TextStyle(fontWeight: FontWeight.w600)),
+            ),
+            for (final c in others)
+              ListTile(
+                title: Text(c.title.isEmpty ? '(নাম নেই)' : c.title),
+                subtitle: (c.preview ?? '').isEmpty
+                    ? null
+                    : Text(c.preview!, maxLines: 1, overflow: TextOverflow.ellipsis),
+                onTap: () => Navigator.pop(ctx, c),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (picked != null) await provider.send(picked.id, m.body);
+  }
+
+  void _toast(String msg) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(msg), duration: const Duration(seconds: 3)));
+  }
+
   Widget _composer(ChatProvider provider) {
+    final rep = provider.replyTo;
     return SafeArea(
       child: Padding(
         padding: const EdgeInsets.fromLTRB(10, 6, 10, 10),
-        child: Row(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            IconButton(
-              // P৭: ফাইল সংযুক্তি (📎) — ছবি/ভিডিও/অডিও/ডকুমেন্ট
-              onPressed: provider.busy ? null : _attach,
-              icon: const Icon(Icons.attach_file, size: 22),
-              tooltip: 'ফাইল পাঠান',
-            ),
-            Expanded(
-              child: TextField(
-                controller: _input,
-                onChanged: (v) {
-                  if (v.trim().isNotEmpty) {
-                    provider.sendTyping(widget.conversation.id);
-                  }
-                },
-                minLines: 1,
-                maxLines: 4,
-                textInputAction: TextInputAction.send,
-                onSubmitted: (_) => _send(),
-                decoration: const InputDecoration(
-                  hintText: 'বার্তা লিখুন…',
-                  isDense: true,
-                  border: OutlineInputBorder(
-                      borderRadius: BorderRadius.all(Radius.circular(12))),
+            // "উত্তর দিন" বাছাই থাকলে কম্পোজারের ওপরে চিপ (X দিয়ে সরানো যায়)
+            if (rep != null)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 6),
+                child: InputChip(
+                  avatar: const Icon(Icons.reply, size: 16),
+                  label: Text('উত্তর: ${rep.body}',
+                      overflow: TextOverflow.ellipsis),
+                  labelStyle: const TextStyle(fontSize: 12),
+                  onDeleted: () => provider.setReplyTo(null),
                 ),
               ),
-            ),
-            const SizedBox(width: 8),
-            FilledButton(
-              onPressed: provider.busy ? null : _send,
-              child: provider.busy
-                  ? const SizedBox(
-                      width: 18, height: 18,
-                      child: CircularProgressIndicator(strokeWidth: 2))
-                  : const Icon(Icons.send, size: 18),
+            Row(
+              children: [
+                IconButton(
+                  // P৭: ফাইল সংযুক্তি (📎) — ছবি/ভিডিও/অডিও/ডকুমেন্ট
+                  onPressed: provider.busy ? null : _attach,
+                  icon: const Icon(Icons.attach_file, size: 22),
+                  tooltip: 'ফাইল পাঠান',
+                ),
+                Expanded(
+                  child: TextField(
+                    controller: _input,
+                    onChanged: (v) {
+                      if (v.trim().isNotEmpty) {
+                        provider.sendTyping(widget.conversation.id);
+                      }
+                    },
+                    minLines: 1,
+                    maxLines: 4,
+                    textInputAction: TextInputAction.send,
+                    onSubmitted: (_) => _send(),
+                    decoration: const InputDecoration(
+                      hintText: 'বার্তা লিখুন…',
+                      isDense: true,
+                      border: OutlineInputBorder(
+                          borderRadius: BorderRadius.all(Radius.circular(12))),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                FilledButton(
+                  onPressed: provider.busy ? null : _send,
+                  child: provider.busy
+                      ? const SizedBox(
+                          width: 18, height: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2))
+                      : const Icon(Icons.send, size: 18),
+                ),
+              ],
             ),
           ],
         ),

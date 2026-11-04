@@ -187,6 +187,18 @@ class ChatMessage {
   /// লোকাল JSON-এ `local`/`uploaded`-ও থাকে (সার্ভারে শুধু `attachment_id` যায়)।
   final ChatAttachment? attachment;
 
+  /// v25 (ধাপ ৩): বার্তা-কন্ট্রোল।
+  ///  * `edited` — সার্ভারে `edited_at` বসেছে (UI: "সংশোধিত")।
+  ///  * `hiddenAt` — **শুধু এই ফোনটিতে** লুকানো (`mode=mine`); সার্ভারে বার্তা
+  ///    অক্ষত, তাই লোকাল-ONLY চিহ্ন — অন্য ডিভাইস/অন্য কাউকে ছোঁয় না।
+  final bool edited;
+  final String? hiddenAt;
+
+  /// রি-কল/স্বয়ংক্রিয়-এক্সপায়ারের সময়-জানালা (সার্ভারের সঙ্গে একই নীতি):
+  /// এত সেকেন্ডের বেশি পুরোনো বার্তা আর ফেরানো যায় না।
+  static const int recallWindowSeconds = 120;
+  static const int editWindowSeconds = 300;
+
   const ChatMessage({
     required this.clientId,
     required this.convId,
@@ -203,6 +215,8 @@ class ChatMessage {
     this.attempts = 0,
     this.nextRetryAt,
     this.attachment,
+    this.edited = false,
+    this.hiddenAt,
   });
 
   /// নিজের পাঠানো বার্তা? (UI বানান-দিক ঠিক করার জন্য প্রোভাইডারের `me`
@@ -248,6 +262,9 @@ class ChatMessage {
       attempts: (m['attempts'] as num?)?.toInt() ?? 0,
       nextRetryAt: m['next_retry_at']?.toString(),
       attachment: decodeAttachment(m['attachment_json']),
+      // v25: পুরোনো DB-তে কলাম না-থাকলে null → false/ধরা-যাবে-না (আপডেট-সেফ)
+      edited: (m['edited'] as num?)?.toInt() == 1,
+      hiddenAt: m['hidden_at']?.toString(),
     );
   }
 
@@ -265,6 +282,7 @@ class ChatMessage {
       replyTo: m['reply_to'] == null ? null : (m['reply_to'] as num).toInt(),
       createdAt: m['created_at']?.toString(),
       deleted: m['deleted'] == true,
+      edited: m['edited'] == true,
       attachment: raw is Map ? ChatAttachment.fromServer(raw.cast<String, dynamic>()) : null,
     );
   }
@@ -288,6 +306,8 @@ class ChatMessage {
         // সার্চ/তালিকার জন্য নাম আলাদা কলামে (JSON-এর ভেতর LIKE চালালে
         // MIME/id-ও মেলে — অর্থহীন ফলাফল)
         'attachment_name': attachment?.name,
+        'edited': edited ? 1 : 0,
+        'hidden_at': hiddenAt,
       };
 
   /// কিউ/অপলোড-অবস্থা বদলানোর জন্য (Dart-র immutable মডেল-ধারা)।
@@ -299,6 +319,9 @@ class ChatMessage {
     String? nextRetryAt,
     ChatAttachment? attachment,
     String? body,
+    bool? edited,
+    bool? deleted,
+    String? hiddenAt,
   }) =>
       ChatMessage(
         clientId: clientId,
@@ -312,10 +335,12 @@ class ChatMessage {
         createdAt: createdAt,
         pending: pending ?? this.pending,
         sendError: sendError ?? this.sendError,
-        deleted: deleted,
+        deleted: deleted ?? this.deleted,
         attempts: attempts ?? this.attempts,
         nextRetryAt: nextRetryAt ?? this.nextRetryAt,
         attachment: attachment ?? this.attachment,
+        edited: edited ?? this.edited,
+        hiddenAt: hiddenAt ?? this.hiddenAt,
       );
 }
 

@@ -193,7 +193,7 @@ void main() {
           pending: true,
         ));
 
-    test('v23 কলাম দুটো তাজা DB-তেই আছে (মেটা = বর্তমান সংস্করণ 24)', () async {
+    test('v23 কলাম দুটো তাজা DB-তেই আছে (মেটা = বর্তমান সংস্করণ 25)', () async {
       final db = await DatabaseHelper.instance.database;
       final cols = await db.rawQuery('PRAGMA table_info(chat_messages)');
       final names = {for (final c in cols) '${c['name']}'};
@@ -203,7 +203,7 @@ void main() {
       final meta = await db.query('app_meta', columns: ['value'],
           where: 'key = ?', whereArgs: ['last_version_seen']);
       expect(meta, isNotEmpty);
-      expect(meta.first['value'], '24');
+      expect(meta.first['value'], '25');
     });
 
     test('ব্যাকঅফে থাকা বার্তা কিউ ফেরায় না, সময় হলে ফেরায়', () async {
@@ -383,7 +383,7 @@ void main() {
   });
 
   group('ফাইল-সংযুক্তি (P৭ / v24)', () {
-    test('attachment_json কলাম তাজা DB-তে আছে (মেটা 24)', () async {
+    test('attachment_json কলাম তাজা DB-তে আছে (মেটা 25)', () async {
       final db = await DatabaseHelper.instance.database;
       final cols = await db.rawQuery('PRAGMA table_info(chat_messages)');
       expect(cols.map((c) => c['name']),
