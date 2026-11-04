@@ -428,3 +428,79 @@ function call_expire_all_stale(): array
         'active_after'   => $count('active'),
     ];
 }
+
+/**
+ * অ্যাডমিন-কন্ট্রোল: একটি কল **জোর করে শেষ** (প্যানেলের «শেষ করুন» বোতাম)।
+ *
+ * কেন লাইব্রেরিতে: পাতা, গেট ও ভবিষ্যতের API যেন **একই** রূপান্তর কোড চালায়
+ * (দুই জায়গায় লজিক ডুপ্লিকেট = একটা ভুলে থাকে)।
+ *
+ * যা হয়:
+ *  ১) রাজ্য `ringing → canceled`, `active → ended` (`end_reason = 'admin_end'`),
+ *     `ended_at`/`duration_s` সার্ভার-ঘড়িতে; ইতিমধ্যে চূড়ান্ত হলে শুধু `deduped`।
+ *  ২) `call_participants`-এ বাকি সবাই `left`।
+ *  ৩) `call_events`-এ অডিট সারি (কে, ক থেকে ক, কখন)।
+ *  ৪) `call_signals`-এ প্রতি অংশগ্রহণকারীর জন্য `hangup` → Node টেইল করে ফোনে
+ *     পাঠায়, তাই **স্ক্রিন সঙ্গে সঙ্গে ভাঙে**, কেবল রেকর্ড বদলায় না।
+ */
+function call_force_end(string $callId, string $actorId): array
+{
+    $row = call_row($callId);
+    if (!$row) {
+        return ['ok' => false, 'error' => 'NO_CALL'];
+    }
+    $from = (string)$row['state'];
+    if (call_is_final($from)) {
+        return ['ok' => true, 'state' => $from, 'deduped' => true, 'signalled' => 0];
+    }
+    $to = $from === 'ringing' ? 'canceled' : 'ended';
+
+    $targets = call_participant_ids($callId);
+    if ((string)($row['callee_user_id'] ?? '') !== '') { $targets[] = (string)$row['callee_user_id']; }
+    if ((string)($row['caller_user_id'] ?? '') !== '') { $targets[] = (string)$row['caller_user_id']; }
+    $targets = array_values(array_unique(array_filter($targets)));
+
+    db()->begin_transaction();
+    try {
+        $up = db()->prepare(
+            "UPDATE call_sessions
+                SET state = ?, ended_at = NOW(),
+                    duration_s = COALESCE(TIMESTAMPDIFF(SECOND, connected_at, NOW()), 0),
+                    end_reason = 'admin_end'
+              WHERE id = ? AND state = ?");
+        $up->bind_param('sss', $to, $callId, $from);
+        $up->execute();
+        $up->close();
+
+        // অংশগ্রহণকারীর সারি (গ্রুপ কল) — বাকি সবাই `left` (`left_at` কলামই আছে, `ended_at` নয়)
+        $pt = db()->prepare("UPDATE call_participants
+                                SET state = 'left', left_at = NOW()
+                              WHERE call_id = ? AND state IN ('ringing','active')");
+        $pt->bind_param('s', $callId);
+        $pt->execute();
+        $pt->close();
+
+        $convId = (string)$row['conversation_id'];
+        $sig = db()->prepare('INSERT INTO call_signals
+                                (call_id, conversation_id, to_user_id, event, actor_user_id)
+                              VALUES (?, ?, ?, ?, ?)');
+        $n = 0;
+        $evName = 'hangup';                  // bind_param রেফারেন্স চায়, লিটার্যাল চলে না
+        foreach ($targets as $uid) {
+            if ($uid === '' || $uid === $actorId) { continue; }
+            $sig->bind_param('sssss', $callId, $convId, $uid, $evName, $actorId);
+            $sig->execute();
+            $n++;
+        }
+        $sig->close();
+
+        call_event($callId, $from, $to, $actorId);
+        db()->commit();
+    } catch (mysqli_sql_exception $e) {
+        db()->rollback();
+        return ['ok' => false, 'error' => 'END_FAILED', 'message' => $e->getMessage()];
+    }
+
+    return ['ok' => true, 'from' => $from, 'state' => $to, 'signalled' => $n,
+            'participants' => count($targets)];
+}

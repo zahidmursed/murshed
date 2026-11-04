@@ -22,6 +22,9 @@
  *  B13 call.php: ইনলাইন নোটিশ এলিমেন্ট + onNotice ওয়্যারড (alert নয়)
  *  B14 সাময়িক ডেটা CASCADE-তে মোছা, আসল হিসাব অক্ষত
  *  B15 কল.php-র আসল রেন্ডার (লাগইন-সিমুলেশন): warning শূন্য + গ্রুপ ব্যাজ
+ *  B17 অ্যাডমিন «জোর করে শেষ» (call_force_end): রাজ্য+end_reason, সিগন্যাল
+ *      আউটবক্স, ডেডাপ/নন-এক্সিস্টেন্ট নিরাপদ, ফর্মে CSRF
+ *  B18 tail: call_signals → `signals[]` (ফোনে hangup পৌঁছানোর পথ)
  *
  * ⚠️ B10 **পাতার আসল SQL-ই** `server/admin/call.php` থেকে বেছে নিয়ে চালায় —
  * কপিকৃত কুয়েরি পরীক্ষা করলে গেট নিজের ভুলে সবুজ থাকতে পারে (এই প্যাটার্ন
@@ -303,6 +306,47 @@ $gate('B16', 'messages.php আসল রেন্ডার: ০ PHP issue + ল�
       && strpos($msgHtml, 'comm_ajax.php') !== false && strpos($msgHtml, 'comm.css') !== false,
     'bytes=' . strlen($msgHtml) . ' issues=' . (count($msgBad) ? implode(',', $msgBad) : '0') .
     ' stderr=' . mb_substr(preg_replace('/s+/u', ' ', $msgErr), 0, 60));
+// B17: অ্যাডমিনের «জোর করে শেষ» — লাইব্রেরি-স্তরে রাজ্য+সিগন্যাল, HTTP-স্তরে CSRF
+$forceSid = 'gate-force-' . substr(bin2hex(random_bytes(6)), 0, 12);
+db()->query("INSERT INTO call_sessions (id, conversation_id, caller_user_id, callee_user_id,
+            mode, state, started_at) VALUES ('$forceSid', '$convId', '$adminId', '$teacherId',
+            'audio', 'active', NOW())");
+$fr = call_force_end($forceSid, $adminId);
+$sigN = (int)db()->query("SELECT COUNT(*) c FROM call_signals WHERE call_id = '$forceSid'")->fetch_assoc()['c'];
+$sRow = db()->query("SELECT state, end_reason, duration_s FROM call_sessions WHERE id = '$forceSid'")->fetch_assoc();
+$dedup = call_force_end($forceSid, $adminId);          // দ্বিতীয়বার → deduped, নতুন সিগন্যাল নয়
+$noCall = call_force_end('নেই-এমন-আইডি', $adminId);
+$callPhp = (string)file_get_contents(__DIR__ . '/../server/admin/call.php');
+$gate('B17', 'অ্যাডমিন «জোর করে শেষ»: ended+admin_end, সিগন্যাল আউটবক্স, ডেডাপ/'
+    . 'নন-এক্সিস্টেন্ট নিরাপদ, ফর্মে CSRF + রেসপন্সে সিগন্যাল পড়া যায়',
+    ($fr['ok'] ?? false) === true && ($fr['state'] ?? '') === 'ended'
+      && (string)$sRow['state'] === 'ended' && (string)$sRow['end_reason'] === 'admin_end'
+      && $sigN === 1 && ($dedup['deduped'] ?? false) === true
+      && ($noCall['ok'] ?? true) === false && (string)($noCall['error'] ?? '') === 'NO_CALL'
+      && strpos($callPhp, 'csrf_verify()') !== false
+      && strpos($callPhp, 'name="act" value="end_call"') !== false
+      && strpos($callPhp, 'csrf_field()') !== false,
+    'state=' . (string)$sRow['state'] . '/' . (string)$sRow['end_reason'] .
+    ' signals=' . $sigN . ' dedup=' . var_export($dedup['deduped'] ?? null, true) .
+    ' no_call=' . (string)($noCall['error'] ?? '-'));
+
+// B18: Node-এর টেইল সত্যিই সিগন্যালটি পায় (PHP→Node একমাত্র পথ = টেইল-পোলিং)
+$key = trim((string)@file_get_contents(__DIR__ . '/../uploads/realtime.key'));
+$tail = api('realtime_tail.php?since_seq=0&since_evt=0&since_sig=0&key='
+    . rawurlencode((string)$key), null, '');
+$sigSeen = false;
+foreach (($tail['json']['signals'] ?? []) as $sRow2) {
+    if ((string)($sRow2['call'] ?? '') === $forceSid
+        && (string)($sRow2['event'] ?? '') === 'hangup'
+        && (string)($sRow2['to'] ?? '') === $teacherId) { $sigSeen = true; }
+}
+$gate('B18', 'tail: `call_signals` → `signals[]` (ফোনে hangup যাওয়ার পথ খোলা)',
+    ($tail['code'] === 200) && $sigSeen && isset($tail['json']['max_sig_id']),
+    'HTTP ' . $tail['code'] . ' signals=' . count($tail['json']['signals'] ?? []) .
+    ' force_seen=' . var_export($sigSeen, true));
+db()->query("DELETE FROM call_signals WHERE call_id = '$forceSid'");
+db()->query("DELETE FROM call_sessions WHERE id = '$forceSid'");
+
 // B14: সাময়িক ডেটা মোছা ও আসল হিসাব অক্ষুণ্ণতা
 // (সেশন-গণনা ধরে নেওয়া "-2" ভুল হতো: B4/B7-এর পাশাপাশি B10-এর গ্রুপ সেশনও
 // তৈরি হয় → যে-দুই ইউজারের সেশনই মোছে, সেগুলোই গুনে ধরা হয়)

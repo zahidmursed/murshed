@@ -14,8 +14,35 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/_guard.php';
 require_once __DIR__ . '/_layout.php';
+require_once __DIR__ . '/../api/_call_lib.php';
 
 $user = require_admin_panel();
+
+/* ---------------------------------------------------------------- অ্যাকশন ----
+ * «জোর করে শেষ» — চলমান/ডাক-অবস্থার কল অ্যাডমিন থেকে ভেঙে দেওয়া। সব লজিক
+ * `call_force_end()`-এ (লাইব্রেরি): রাজ্য + অংশগ্রহণকারী + অডিট + `call_signals`
+ * (যা Node টেইল করে ফোনে `hangup` পাঠায়, তাই ওপাশের স্ক্রিনও সঙ্গে সঙ্গে ভাঙে)।
+ */
+if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
+    csrf_verify();
+    if ((string)($_POST['act'] ?? '') === 'end_call') {
+        $cid = substr(trim((string)($_POST['call_id'] ?? '')), 0, 36);
+        $r = $cid === '' ? ['ok' => false, 'error' => 'ARGS'] : call_force_end($cid, (string)$user['id']);
+        flash(
+            ($r['ok'] ?? false)
+                ? ((($r['deduped'] ?? false) === true)
+                    ? 'এই কল আগেই শেষ হয়েছে — রেকর্ড অক্ষত'
+                    : 'কল শেষ করা হয়েছে (রাজ্য: ' . (string)($r['state'] ?? '-') .
+                      ', যা signalling পেয়েছে: ' . (int)($r['signalled'] ?? 0) . ')')
+                : 'কল শেষ করা যায়নি (' . (string)($r['error'] ?? 'UNKNOWN') . ')',
+            ($r['ok'] ?? false) ? 'ok' : 'err');
+        header('Location: call.php');
+        exit;
+    }
+    flash('অজানা অ্যাকশন', 'err');
+    header('Location: call.php');
+    exit;
+}
 
 // অ্যাডমিন ব্রাউজার সেশনের জন্য auth_tokens প্রস্তুত করা
 function get_browser_admin_token(string $userId): string
@@ -170,8 +197,30 @@ layout_header('লাইভ অডিও কল (ব্রাউজার ↔ �
 </style>
 
 <div id="secureWarning" class="secure-warn" style="display: none;">
-  ⚠️ <strong>সতর্কতা:</strong> মাইক্রোফোন ও কল পরিচালনার জন্য ব্রাউজারে <strong>HTTPS</strong> বা <strong>localhost</strong> কনটেক্সট আবশ্যক।<br>
-  অনুগ্রহ করে <a href="https://localhost/Jamiatussunnah_apps/admin/call.php" style="color:#004085; text-decoration:underline;">https://localhost/Jamiatussunnah_apps/admin/call.php</a> অথবা আপনার অফিস পিসির পিন-করা HTTPS ঠিকানায় ব্রাউজারটি ওপেন করুন।
+  ⚠️ <strong>Secure Context প্রয়োজন</strong> — মাইক্রোফোন ব্যবহারের জন্য ব্রাউজারে HTTPS বা localhost আবশ্যক।<br>
+  নিচের যেকোনো একটি ঠিকানায় পেজটি খুলুন:<br>
+  <a href="http://localhost/Jamiatussunnah_apps/admin/call.php" style="color:#004085; text-decoration:underline;">http://localhost/Jamiatussunnah_apps/admin/call.php</a>
+  &nbsp;|&nbsp;
+  <a href="http://127.0.0.1/Jamiatussunnah_apps/admin/call.php" style="color:#004085; text-decoration:underline;">http://127.0.0.1/Jamiatussunnah_apps/admin/call.php</a>
+</div>
+
+<!-- মাইক্রোফোন permission চেকার -->
+<div id="micCheckBanner" style="display:none; background:#e8f5e9; border:1px solid #a5d6a7;
+     padding:12px 16px; border-radius:10px; margin-bottom:14px;">
+  <b>✅ মাইক্রোফোন সংযুক্ত ও প্রস্তুত</b>
+  <span id="micDeviceName" style="color:var(--mut); font-size:13px; margin-left:8px;"></span>
+</div>
+<div id="micErrBanner" style="display:none; background:#fff3e0; border:1px solid #ffcc80;
+     padding:12px 16px; border-radius:10px; margin-bottom:14px;">
+  <b>⚠️ মাইক্রোফোন সমস্যা</b><br>
+  <span id="micErrMsg" style="font-size:13px;"></span><br>
+  <div style="margin-top:10px; display:flex; gap:8px; flex-wrap:wrap;">
+    <button class="btn tiny" onclick="checkMic()">🔄 আবার চেক করুন</button>
+    <a class="btn tiny ghost" href="https://support.google.com/chrome/answer/2693767" target="_blank" rel="noopener">
+      Chrome মাইক অনুমতি গাইড ↗
+    </a>
+    <button class="btn tiny ghost" onclick="openMicSettings()">⚙️ Chrome মাইক সেটিং</button>
+  </div>
 </div>
 
 <!-- ইনকামিং কল ওভারলে (ডিফল্ট লুকানো) -->
@@ -226,6 +275,10 @@ layout_header('লাইভ অডিও কল (ব্রাউজার ↔ �
       <div class="call-actions">
         <button id="btnMute" class="btn ghost" disabled>🎤 মাইক বন্ধ</button>
         <button id="btnHangup" class="btn btn-hangup" disabled>🔴 কল শেষ</button>
+        <button id="btnForceClean" class="btn ghost" style="font-size:12px;color:var(--mut);border-color:var(--line)"
+                onclick="forceCleanCalls()" title="আটকে-থাকা পূর্ববর্তী কল পরিষ্কার করুন">
+          🧹 আটকা কল সাফ
+        </button>
       </div>
     </div>
   </div>
@@ -310,6 +363,17 @@ layout_header('লাইভ অডিও কল (ব্রাউজার ↔ �
                 <span class="badge <?= $c['state'] === 'ended' ? 'b-ok' : ($c['state'] === 'active' ? 'b-wait' : 'b-no') ?>">
                   <?= h($c['state']) ?>
                 </span>
+                <?php /* চলমান/ডাক-অবস্থাই কেবল ভাঙার বিষয় — শেষ হওয়ায় বোতাম নেই */ ?>
+                <?php if (in_array((string)$c['state'], ['ringing', 'active'], true)): ?>
+                  <form method="post" action="call.php" style="display:inline"
+                        onsubmit="return confirm('এই কলটি জোর করে শেষ করবেন? দুই পাশেই স্ক্রিন বন্ধ হবে।');">
+                    <?= csrf_field() ?>
+                    <input type="hidden" name="act" value="end_call">
+                    <input type="hidden" name="call_id" value="<?= h((string)$c['id']) ?>">
+                    <button class="btn tiny ghost" type="submit"
+                            style="color:#b3261e; border-color:#b3261e; margin-left:6px;">🛑 শেষ করুন</button>
+                  </form>
+                <?php endif; ?>
               </td>
               <td><small style="color:var(--mut);"><?= h($c['end_reason'] ?? '-') ?></small></td>
             </tr>
@@ -323,9 +387,14 @@ layout_header('লাইভ অডিও কল (ব্রাউজার ↔ �
 <script src="assets/rtc.js"></script>
 <script>
 document.addEventListener('DOMContentLoaded', () => {
-  if (!window.isSecureContext) {
+  // ─── Secure context + microphone চেক ──────────────────────────────────────
+  const isLocalhost = ['localhost', '127.0.0.1', '::1'].includes(window.location.hostname);
+  if (!window.isSecureContext && !isLocalhost) {
     document.getElementById('secureWarning').style.display = 'block';
   }
+
+  // পেজ লোডেই মাইক্রোফোন চেক করি (silent — অনুমতি না-দিলে error banner দেখাই)
+  checkMic();
 
   const ADMIN_ID = <?= json_encode($user['id']) ?>;
   const ADMIN_NAME = <?= json_encode($user['full_name']) ?>;
@@ -485,10 +554,22 @@ document.addEventListener('DOMContentLoaded', () => {
     },
 
     onError: (msg) => {
-      // পুরোনো আচরণ alert() — পুরো ট্যাব আটকে দিত; এখন টোস্ট
-      if (window.commToast) window.commToast(msg, 'err'); else alert(msg);
+      // পুরোনো আচরণ alert() — পুরো ট্যাব আটকে দিত; এখন টোস্ট + inline notice
       const nl = document.getElementById('callNotice');
-      if (nl) { nl.textContent = msg; nl.style.display = 'block'; }
+      if (nl) {
+        nl.textContent = msg.split('\n')[0]; // প্রথম লাইন মাত্র (বাকিটা বিস্তারিত)
+        nl.style.display = 'block';
+        nl.style.background = '#ffebee';
+        nl.style.color = 'var(--err)';
+        nl.style.border = '1px solid #ef9a9a';
+      }
+      // মাইক সমস্যা হলে error banner খুলে দিন
+      if (msg.includes('মাইক') || msg.includes('device') || msg.includes('Device')
+          || msg.includes('NotFound') || msg.includes('NotAllowed') || msg.includes('NotReadable')) {
+        const eb = document.getElementById('micErrBanner');
+        const em = document.getElementById('micErrMsg');
+        if (eb && em) { em.textContent = msg.split('\n')[0]; eb.style.display = 'block'; }
+      }
     },
 
     // R-৯: ক্যালি/প্রেরকের ডেলিভারি-অবস্থা ইনলাইন দেখায় (ফোনের UI-এর সমমান)
@@ -523,6 +604,13 @@ document.addEventListener('DOMContentLoaded', () => {
   callManager.localVideo = document.getElementById('localVideo');
   callManager.remoteVideo = document.getElementById('remoteVideo');
   callManager.init();
+
+  // ─── Tab/window বন্ধ করার আগে কল শেষ করা ──────────────────────────────
+  window.addEventListener('beforeunload', () => {
+    if (callManager.phase !== 'idle' && callManager.callId) {
+      callManager.hangup('tab_closed');
+    }
+  });
 
   // শিক্ষক খোঁজা (ফিল্টার)
   document.getElementById('teacherSearch').addEventListener('input', (e) => {
@@ -585,6 +673,103 @@ document.addEventListener('DOMContentLoaded', () => {
 </script>
 
 <div id="commToasts"></div>
+<script>
+/* ═══ আটকা কল সাফ করার ফাংশন ═══ */
+async function forceCleanCalls() {
+  const btn = document.getElementById('btnForceClean');
+  if (btn) { btn.disabled = true; btn.textContent = '⏳ সাফ হচ্ছে…'; }
+  try {
+    const r = await fetch('call_clean.php', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ csrf: document.querySelector('meta[name="csrf"]')?.content || '' })
+    });
+    const d = await r.json().catch(() => ({}));
+    if (btn) { btn.disabled = false; btn.textContent = '🧹 আটকা কল সাফ'; }
+    const nl = document.getElementById('callNotice');
+    if (nl) {
+      nl.textContent = d.msg || ('✓ ' + (d.cleaned || 0) + 'টি আটকা কল সাফ হয়েছে — এখন নতুন কল করুন।');
+      nl.style.display = 'block';
+      nl.style.background = '#e8f5e9';
+      nl.style.color = 'var(--ok)';
+      nl.style.border = '1px solid #a5d6a7';
+    }
+  } catch(e) {
+    if (btn) { btn.disabled = false; btn.textContent = '🧹 আটকা কল সাফ'; }
+  }
+}
+
+/* ═══ মাইক্রোফোন চেকার ═══ */
+async function checkMic() {
+  const ok  = document.getElementById('micCheckBanner');
+  const err = document.getElementById('micErrBanner');
+  const nm  = document.getElementById('micDeviceName');
+  const em  = document.getElementById('micErrMsg');
+
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    if (err) { err.style.display = 'block'; em.textContent = 'এই ব্রাউজার getUserMedia সমর্থন করে না। Chrome বা Edge ব্যবহার করুন।'; }
+    return;
+  }
+
+  /* Permission API দিয়ে আগেভাগে দেখা (ব্লক না করে) */
+  try {
+    if (navigator.permissions) {
+      const perm = await navigator.permissions.query({ name: 'microphone' });
+      if (perm.state === 'denied') {
+        if (ok) ok.style.display = 'none';
+        if (err) {
+          err.style.display = 'block';
+          em.textContent = 'মাইক্রোফোনের অনুমতি ব্লক করা আছে। ঠিকানা বারের 🔒 আইকনে ক্লিক করুন → মাইক্রোফোন → অনুমতি দিন → রিফ্রেশ করুন।';
+        }
+        return;
+      }
+    }
+  } catch (_) {}
+
+  /* সত্যিকারের device চেক */
+  let stream = null;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+    /* সফল — device নাম খোঁজা */
+    let devName = '';
+    try {
+      const devices = await navigator.mediaDevices.enumerateDevices();
+      const mic = devices.find(d => d.kind === 'audioinput' && d.deviceId !== '');
+      if (mic) devName = mic.label || 'মাইক্রোফোন';
+    } catch (_) {}
+    if (ok) { ok.style.display = 'block'; if (nm) nm.textContent = devName ? '(' + devName + ')' : ''; }
+    if (err) err.style.display = 'none';
+  } catch (e) {
+    if (ok) ok.style.display = 'none';
+    if (err) {
+      err.style.display = 'block';
+      const n = e.name || '';
+      let msg = '';
+      if (n === 'NotAllowedError' || n === 'PermissionDeniedError') {
+        msg = 'মাইক্রোফোনের অনুমতি দেওয়া হয়নি। ঠিকানা বারের 🔒 আইকনে ক্লিক → মাইক্রোফোন → অনুমতি দিন → পেজ রিফ্রেশ করুন।';
+      } else if (n === 'NotFoundError' || n === 'DevicesNotFoundError') {
+        msg = 'কম্পিউটারে কোনো মাইক্রোফোন পাওয়া যায়নি। একটি হেডসেট বা USB মাইক্রোফোন সংযুক্ত করুন।';
+      } else if (n === 'NotReadableError' || n === 'TrackStartError') {
+        msg = 'মাইক্রোফোন অন্য একটি অ্যাপ ব্যবহার করছে (Zoom, Teams, Skype ইত্যাদি)। ওই অ্যাপ বন্ধ করুন।';
+      } else {
+        msg = 'মাইক্রোফোন সমস্যা: ' + (e.message || n || 'অজানা ত্রুটি');
+      }
+      if (em) em.textContent = msg;
+    }
+  } finally {
+    if (stream) { stream.getTracks().forEach(t => t.stop()); }
+  }
+}
+
+function openMicSettings() {
+  /* Chrome-এর মিডিয়া সেটিং পেজ খোলে */
+  window.open('chrome://settings/content/microphone', '_blank');
+  /* Chrome block করলে fallback */
+  setTimeout(() => {
+    window.open('https://support.google.com/chrome/answer/2693767', '_blank');
+  }, 500);
+}
+</script>
 <script src="assets/comm_live.js" data-api="comm_ajax.php"></script>
 
 <?php
