@@ -8,7 +8,7 @@
  *
  *   php tool/password-migrate-argon2.php              → অডিট (কিছুই লেখে না)
  *   php tool/password-migrate-argon2.php --apply      → সবার হ্যাশ argon2id (প্লেইন কপি থেকে)
- *   php tool/password-migrate-argon2.php --verify     → প্রत्यেক ইউজারের পাসওয়ার্ড হ্যাশে মিলছে?
+ *   php tool/password-migrate-argon2.php --verify     → প্রত্যেক ইউজারের পাসওয়ার্ড হ্যাশে মিলছে?
  *   php tool/password-migrate-argon2.php --scrub      → password_plain = NULL (আগে ব্যাকআপ)
  *
  * ⚠️ ক্রম নীতি: (১) অডিট — সব ইউজারের হ্যাশ নিজেদের প্লেইন কপির সঙ্গে মিলতে হবে,

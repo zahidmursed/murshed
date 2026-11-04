@@ -32,10 +32,29 @@ foreach ($modes as $m) {
     else { $files[] = $m; }
 }
 
-if (!$files && $msgRange === null) {
-    // ডিফল্ট: ডার্টি + স্ট্যাম্পড + শেষ কমিট
-    $files = array_values(array_filter(explode("\n", (string)shell_exec(
-        'git diff --name-only HEAD 2>/dev/null; git diff --name-only --cached 2>/dev/null'))));
+if ($msgRange === null) {
+    // ডিফল্ট: **পরিবর্তিত + স্ট্যাম্পড + নতুন (untracked)** — এক `git status
+    // --porcelain`-এই তিনটাই আছে।
+    // ⚠️ আগে `git diff --name-only HEAD`-ই চলত, আর সেটি নতুন ফাইল দেখায় না →
+    // এই রাউন্ডের `messages_edit.php`/`message-controls-check.php` (তখন
+    // অট্র্যাকড) গেট এড়িয়ে গেছে; দেৱনাগরী/চক্রপাণি অক্ষর সেখানে ঢুকে গিয়েছিল,
+    // ধরা পড়েনি (মাপা ২০২৬-১১-০৪)।
+    // ⚠️ `2>/dev/null` লেখাও যোগ করা যায় না: `shell_exec` Windows-এ cmd.exe
+    // চালায়, যেখানে সেই রিডাইরেকশন "The system cannot find the path specified"
+    // দেয় → ফল ০, চুপচাপ "CLEAN"। তাই রিডাইরেকশন ছাড়া; না-পড়া পথ `is_file()`
+    // বাদ দিয়ে দেয়। নেগেটিভ-কন্ট্রোল: অট্র্যাকড ফাইলে দেৱনাগরী রাখলে এখন
+    // LIPPI + MISHLAT দুটোই লাল হয়।
+    $files = array_merge($files, array_values(array_filter(
+        array_map(static function (string $ln): ?string {
+            if (strlen($ln) < 4) { return null; }
+            $xy = substr($ln, 0, 2);
+            if ($xy !== '??' && trim($xy) === '') { return null; }   // অব্যবহৃত স্ট্যাটাস
+            $p = trim(trim(substr($ln, 3), '"'));             // স্পেস-যুক্ত পথে কোট
+            return ($p !== '' && is_file($p)
+                    && preg_match('/\.(php|dart|js|md|json|txt)$/i', $p)) ? $p : null;
+        },
+        explode("\n", (string)shell_exec('git status --porcelain'))))));
+    $files = array_values(array_unique($files));
     if (!$files) { $msgRange = 'HEAD~1..HEAD'; }
 }
 
@@ -44,7 +63,15 @@ $foreign = '/[\x{0530}-\x{05FF}\x{0900}-\x{0963}\x{0966}-\x{097F}\x{0E00}-\x{0E7
          . '\x{3040}-\x{30FF}\x{3130}-\x{318F}\x{4E00}-\x{9FFF}\x{AC00}-\x{D7AF}'
          . '\x{0400}-\x{04FF}\x{0370}-\x{03FF}\x{FB1D}-\x{FB4F}]/u';
 // বাংলা অক্ষরের মাঝে ASCII অক্ষর ("bলত", "thing" লেপা) — হুইটস্পেস-বিহীন জায়গায়
-$mixedLatin = '/[\x{0980}-\x{09FF}][A-Za-z]{1,}[\x{0980}-\x{09FF}]/u';
+// [-_]? : হাইফেন/আন্ডারস্কোর থাকলেও ধরে (যেমন বাংলা-শব্দের মাঝে ইংরেজি
+// অক্ষর-জোট — এই রাউন্ডে ধরা পড়েছে)।
+// বাঁ-পাশের শ্রেণিতে **বাংলা সংখ্যা বাদ** (০৯E৬–০৯EF): নাহলে "P৮-P১১"-এর
+// মতো ফেজ-রেঞ্জ ফল-পজিটিভ হত (মাপা)।
+$mixedLatin = '/[\x{0980}-\x{09E5}\x{09F0}-\x{09FF}][-_]?[A-Za-z]{1,}[\x{0980}-\x{09FF}]/u';
+// দেৱনাগরী/চক্রপাণি-লিপির অক্ষর বাংলা-এর মতো দেখতে, তাই `$foreign` সেগুলো ধরে;
+// কিন্তু `lib/utils/translit/`-এ সেই লিপি **নিজের ডোমেইন-উদাহরণ** (ইন্টার-ইন্ডিক
+// ট্রান্সলিটারেশন) — সেখানে LIPPI নিয়মটি প্রযোজ্য নয়।
+$lippiExempt = '/[\/\\\\]translit[\/\\\\]/';
 // ইংরেজি শব্দের আগে/পরে বাংলা-যুক্ত আর্টিফ্যাক্ট: "-_ ", "_only"
 // আর্টিফ্যাক্ট: "লেজি-_only", "BOM- ছাড়া"। মার্কডাউন বুলেট "- বাংলা" যেন
 // ফল-পজিটিভ না হয়, তাই হাইফেনের আগে একটি লাতিন/সংখ্যা থাকতে হবে।
@@ -63,16 +90,16 @@ $report = function (string $where, int $line, string $text) use (&$hits) {
 
 foreach ($files as $f) {
     if (!is_file($f)) { continue; }
+    $skipLippi = preg_match($lippiExempt, $f);
     $lines = file($f);
     foreach ($lines as $i => $ln) {
-        if (preg_match($foreign, $ln)) { $report('LIPPI  ' . $f, $i + 1, $ln); }
+        if (!$skipLippi && preg_match($foreign, $ln)) { $report('LIPPI  ' . $f, $i + 1, $ln); }
         if (preg_match($mixedLatin, $ln, $m)) {
             // বৈধ মিশ্রণ বাদ: ইংরেজি শব্দ/কোড-চিহ্ন যখন স্পেস দিয়ে আলাদা
             $report('MISHLAT ' . $f, $i + 1, $ln);
         }
         if (strpos($ln, '$typos = [') !== false) { continue; }   // তালিকাটি নিজে বাদ
-                if (strpos($ln, '$typos = [') !== false) { continue; }   // তালিকাটি নিজে বাদ
-            foreach ($typos as $ty) {
+        foreach ($typos as $ty) {
             if (strpos($ln, $ty) !== false) { $report('TYPO   ' . $f, $i + 1, $ln); }
         }
     }
@@ -99,7 +126,6 @@ if ($msgRange !== null) {
             if (preg_match($mixedLatin, $ln)) { $report('MISHLAT msg ' . substr($h, 0, 7), $i + 1, $ln); }
             if (preg_match($artifact, $ln)) { $report('ARTIFACT msg ' . substr($h, 0, 7), $i + 1, $ln); }
             if (strpos($ln, '$typos = [') !== false) { continue; }   // তালিকাটি নিজে বাদ
-                if (strpos($ln, '$typos = [') !== false) { continue; }   // তালিকাটি নিজে বাদ
             foreach ($typos as $ty) {
                 if (strpos($ln, $ty) !== false) { $report('TYPO   msg ' . substr($h, 0, 7), $i + 1, $ln); }
             }

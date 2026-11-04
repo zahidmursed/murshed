@@ -79,7 +79,7 @@ void main() {
 
     chat.setMeIdForTest('user-a');
     await tester.pump();
-    expect(calls.meId, 'user-a', reason: 'CallHost meId ঢालেনি');
+    expect(calls.meId, 'user-a', reason: 'CallHost-এ meId বসেনি');
 
     chat.emitSignalForTest(ring(from: 'user-a')); // নিজের থেকে এসেছে বলে বাতিল
     await tester.pump(const Duration(milliseconds: 400));
