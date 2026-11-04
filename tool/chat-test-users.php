@@ -77,7 +77,12 @@ foreach ($take as $i) {
         substr($hex, 12, 4), substr($hex, 16, 4), substr($hex, 20, 12));
     $st = $m->prepare('INSERT INTO users (id, email, full_name, role, password_hash, created_at)
                        VALUES (?, ?, ?, ?, ?, NOW())');
-    $hash = password_hash(bin2hex(random_bytes(16)), PASSWORD_DEFAULT);
+    // উৎপাদনের মতোই argon2id — নাহলে এই সাময়িক সারিগুলো
+    // password-live-check-এর G5 ("সব হ্যাশ argon2id") স্থায়ী-ভুলভাবে লাল করে।
+    $algo = defined('PASSWORD_ARGON2ID') ? PASSWORD_ARGON2ID : PASSWORD_DEFAULT;
+    $opts = defined('PASSWORD_ARGON2ID')
+        ? ['memory_cost' => 65536, 'time_cost' => 4, 'threads' => 2] : [];
+    $hash = password_hash(bin2hex(random_bytes(16)), $algo, $opts);
     $role = 'teacher';
     $st->bind_param('sssss', $id, $p[0], $p[1], $role, $hash);
     $st->execute();

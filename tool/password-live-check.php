@@ -189,17 +189,21 @@ db()->query("DELETE FROM login_attempts WHERE email='" . db()->real_escape_strin
 db()->query("DELETE FROM users WHERE id='" . db()->real_escape_string($aid) . "'");
 @unlink($jar);
 
-// ---- G5: সব হ্যাশ argon2id + প্যারামিটার ----
+// ---- G5: আসল অ্যাকাউন্টের সব হ্যাশ argon2id + প্যারামিটার ----
+// গেট-সিড করা সাময়িক প্রোব (`@invalid.local` — chat/registration/throttle সব) বাদ —
+// সেগুলো মোছার আগেই এই চেক চলতে পারে (গেট-ক্রম ভাঙলে যেন মিথ্যা-লাল না আসে)।
+$isReal = "email NOT LIKE '%@invalid.local'";
 $stats = [];
 foreach (db()->query('SELECT password_hash FROM users')->fetch_all(MYSQLI_ASSOC) as $h) {
     $stats[pw_algo_of((string)$h['password_hash'])] = true;
 }
-$all = db()->query('SELECT COUNT(*) c FROM users WHERE password_hash LIKE \'$argon2id$%\'')->fetch_assoc()['c'];
-$total = (int)db()->query('SELECT COUNT(*) c FROM users')->fetch_assoc()['c'];
-$one = db()->query('SELECT password_hash FROM users LIMIT 1')->fetch_assoc()['password_hash'];
-$gate('G5', 'সব হ্যাশ argon2id (m=৬৪MiB টাইপ)',
+$all = db()->query("SELECT COUNT(*) c FROM users WHERE password_hash LIKE '\$argon2id\$%' AND $isReal")->fetch_assoc()['c'];
+$total = (int)db()->query("SELECT COUNT(*) c FROM users WHERE $isReal")->fetch_assoc()['c'];
+$probes = (int)db()->query("SELECT COUNT(*) c FROM users WHERE NOT $isReal")->fetch_assoc()['c'];
+$one = db()->query("SELECT password_hash FROM users WHERE $isReal LIMIT 1")->fetch_assoc()['password_hash'];
+$gate('G5', 'আসল অ্যাকাউন্টের সব হ্যাশ argon2id (m=৬৪MiB টাইপ)',
     (int)$all === $total && strpos((string)$one, 'm=65536') !== false,
-    'argon2id=' . $all . '/' . $total . ' sample=' . substr((string)$one, 0, 23) . '…');
+    'argon2id=' . $all . '/' . $total . ' প্রোব=' . $probes . ' sample=' . substr((string)$one, 0, 23) . '…');
 
 // ---- G6: পরিষ্কার (টেস্ট-টোকেন + এই চেকের ব্যর্থ-লগ) ----
 $st = db()->prepare("DELETE FROM auth_tokens WHERE device_id = ?");
