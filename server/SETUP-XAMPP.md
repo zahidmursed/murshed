@@ -260,6 +260,8 @@ php tool/drop-legacy-group-tables.php           # ড্রাই-রান: ব
 php tool/file-check.php                         # A1–A26c (অর্বান/ইউজার-পার্জ/ভাঙা-ফাইল)
 php tool/apk-abi-check.php                      # B1–B16 (ছোট ABI + OTA সামঞ্জস্য: latest==ABI build, ট্রায়াল নয়)
 node tool/apk-cert-check.js <apk> [<apk> ...]        # JDK ছাড়াই সাইনিং সার্টিফিকেটের SHA-256 (পুরোনো APK-এর সঙ্গে মিললেই ফোনে আপডেট বসবে)
+php tool/file-view-check.php                      # V0–V6 (আসল png/jpg/pdf/docx/xlsx/txt → init→get, মাইম/Range/403)
+php tool/fileprovider-paths-check.php            # F1–F6 (FileProvider-রুট কভারেজ; --selftest = গেট ফেল-করে প্রমাণ)
 php tool/background-ring-check.php              # R1–R7 (ringing→active→ended/missed)
 php tool/admin-inbox-check.php                  # A1–A14 (খোঁজ + chat_files.php)
 php tool/browser-call-check.php                 # B1–B10 (ব্রাউজার ↔ অ্যাপ কল ব্যাকএন্ড)
