@@ -21,6 +21,8 @@
  *       comm.css/লাইভ-লেয়ার ওয়্যারিং ও CSS সার্ভ হওয়া
  *  A21/A22 **`chat_files.php?format=json`**: অ্যাডমিনকে বৈধ শুধু-পড়া JSON,
  *       শিক্ষক JSON মোডেও কিছু পায় না
+ *  A23–A25 **বার্তা-কন্ট্রোল**: সংশোধিত বার্তায় API/পাতায় `edited`+«সংশোধিত»
+ *       ব্যাজ, আর ১-to-১ বার্তা সংশোধনের পরও N-১৩ অক্ষুণ্ণ (লেখা ফেরে না)
  *
  * চালালে যা তৈরি হয়: ৩টি টেস্ট-ইউজার (`chat_*test@invalid.local`) + ২টি conv +
  * কয়েকটি বার্তা; শেষে সব মুছে যায়।
@@ -297,6 +299,47 @@ $gate('A18c', 'API তালিকা: direct-এ preview NULL, group-এ প্
 $bad = req("$AJAX?action=drop_everything", null, $jarA);
 $gate('A18d', 'API অজানা অ্যাকশন → ৪০৪; লেখার কোনো পাথ নেই (read-only)',
     $bad['code'] === 404 && strpos($bad['body'], 'UNKNOWN_ACTION') !== false, 'HTTP ' . $bad['code']);
+
+// ---------------------------------------------------------------------------
+// A23–A25: বার্তা-কন্ট্রোল (সংশোধন/রি-কল) প্যানেলে ঠিকমতো দেখায় — ধাপ ২
+// ---------------------------------------------------------------------------
+$ctlTxt = 'A২৩-এর সংশোধন-পরীক্ষা';
+$ctlSend = apiPost("$BASE/api/messages_send.php",
+    ['conversation_id' => $group, 'client_msg_id' => uuid(), 'body' => $ctlTxt . ' (আগে)'], $aTok);
+$ctlSeq = (int)($ctlSend['json']['seq'] ?? 0);
+apiPost("$BASE/api/messages_edit.php",
+    ['conversation_id' => $group, 'seq' => $ctlSeq, 'body' => $ctlTxt . ' (পরে)'], $aTok);
+$thrEd = json_decode(req("$AJAX?action=thread&conv=" . rawurlencode($group) . '&after=0', null, $jarA)['body'], true);
+$edRow = null;
+foreach (($thrEd['messages'] ?? []) as $rw) {
+    if ((int)($rw['seq'] ?? 0) === $ctlSeq) { $edRow = $rw; }
+}
+$gate('A23', 'API থ্রেড: সংশোধিত বার্তায় edited=true + নতুন লেখা',
+    $ctlSeq > 0 && $edRow !== null && ($edRow['edited'] ?? null) === true
+      && strpos((string)($edRow['body'] ?? ''), '(পরে)') !== false,
+    'seq=' . $ctlSeq . ' edited=' . var_export($edRow['edited'] ?? null, true) .
+    ' body=' . mb_substr((string)($edRow['body'] ?? ''), -8));
+
+$pageEd = req("$BASE/admin/messages.php?conv=" . rawurlencode($group), null, $jarA);
+$gate('A24', 'প্যানেলের থ্রেডে «সংশোধিত» ব্যাজ ও data-edited দেখায়',
+    $pageEd['code'] === 200 && strpos($pageEd['body'], 'সংশোধিত') !== false
+      && strpos($pageEd['body'], 'data-edited="1"') !== false,
+    'HTTP ' . $pageEd['code'] . ' ব্যাজ=' . var_export(strpos($pageEd['body'], 'সংশোধিত') !== false, true));
+
+// 🔒 N-১৩ এডিটের পরও অটুট: নিজের ১-to-১ বার্তা সংশোধন করলেও প্যানেল/API-তে
+// লেখা আসে না (body কুয়েরিতেই NULL)।
+apiPost("$BASE/api/messages_edit.php",
+    ['conversation_id' => $direct, 'seq' => 1, 'body' => 'এডিটের পরের ১-to-১ লেখা'], $aTok);
+$thrD2 = req("$AJAX?action=thread&conv=" . rawurlencode($direct), null, $jarA);
+$pageD2 = req("$BASE/admin/messages.php?conv=" . rawurlencode($direct), null, $jarA);
+$gate('A25', 'N-১৩ এডিটের পরও অক্ষুণ্ণ (API ও পাতা — দুতেই ১-to-১ লেখা নেই)',
+    ($thrD2['code'] === 200) && ($pageD2['code'] === 200)
+      && strpos($thrD2['body'], 'এডিটের পরের') === false
+      && strpos($pageD2['body'], 'এডিটের পরের') === false
+      && strpos($thrD2['body'], $DIRECT_MARKER) === false
+      && json_decode($thrD2['body'], true)['privacy'] === 'metadata_only',
+    'api_leak=' . var_export(strpos($thrD2['body'], 'এডিটের পরের') !== false, true) .
+    ' page_leak=' . var_export(strpos($pageD2['body'], 'এডিটের পরের') !== false, true));
 
 // দুই পাতাতেই নতুন শেয়ার্ড লেয়ার + লাইভ পল যুক্ত — সেটি সার্ভ হচ্ছে কি না
 $msgPage = req("$BASE/admin/messages.php", null, $jarA);

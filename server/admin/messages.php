@@ -270,7 +270,7 @@ if ($convId !== '') {
             'SELECT m.seq, m.kind, ' . ($wantBody ? 'm.body' : 'NULL AS body') . ',
                     ' . ($wantBody ? 'a.file_name, a.size_bytes, a.mime_type'
                                    : 'NULL AS file_name, NULL AS size_bytes, NULL AS mime_type') . ',
-                    m.created_at, m.deleted_at, u.full_name AS author
+                    m.created_at, m.deleted_at, m.edited_at, u.full_name AS author
                FROM messages m
                LEFT JOIN attachments a ON a.id = m.attachment_id
                LEFT JOIN users u ON u.id = m.author_user_id
@@ -326,10 +326,10 @@ if ($export === 'list' || $export === 'thread') {
         }
         $st->close();
     } else {
-        fputcsv($fh, ['seq', 'at', 'author', 'kind', 'body', 'file', 'bytes', 'mime', 'deleted']);
+        fputcsv($fh, ['seq', 'at', 'author', 'kind', 'body', 'file', 'bytes', 'mime', 'deleted', 'edited']);
         $wantBody = ((string)$conv['kind']) === 'group';
         $st = db()->prepare(
-            'SELECT m.seq, m.created_at, m.kind, m.deleted_at, u.full_name AS author,
+            'SELECT m.seq, m.created_at, m.kind, m.deleted_at, m.edited_at, u.full_name AS author,
                     ' . ($wantBody ? 'm.body' : 'NULL AS body') . ',
                     ' . ($wantBody ? 'a.file_name, a.size_bytes, a.mime_type'
                                    : 'NULL AS file_name, NULL AS size_bytes, NULL AS mime_type') . '
@@ -345,6 +345,7 @@ if ($export === 'list' || $export === 'thread') {
                 msg_csv_safe($m['kind']), msg_csv_safe((string)($m['body'] ?? '')),
                 msg_csv_safe((string)($m['file_name'] ?? '')), (int)($m['size_bytes'] ?? 0),
                 msg_csv_safe((string)($m['mime_type'] ?? '')), $m['deleted_at'] ? 1 : 0,
+                $m['edited_at'] ? msg_csv_safe((string)$m['edited_at']) : '',
             ]);
         }
         $st->close();
@@ -672,9 +673,11 @@ layout_header('বার্তা ও কল · যোগাযোগ কেন�
               $body = $isGroup ? (string)($m['body'] ?? '') : '';
               $file = $isGroup ? (string)($m['file_name'] ?? '') : '';
               $search = mb_strtolower($body . ' ' . $file);
-              $deleted = !empty($m['deleted_at']); ?>
+              $deleted = !empty($m['deleted_at']);
+              $edited = !empty($m['edited_at']); ?>
             <div class="bubble msg-bubble" data-seq="<?= (int)$m['seq'] ?>" data-kind="<?= h((string)$m['kind']) ?>"
-                 data-deleted="<?= $deleted ? '1' : '0' ?>" data-search="<?= h($search) ?>">
+                 data-deleted="<?= $deleted ? '1' : '0' ?>" data-edited="<?= $edited ? '1' : '0' ?>"
+                 data-search="<?= h($search) ?>">
               <span class="who"><?= h((string)($m['author'] ?? '—')) ?></span>
               <span class="at"><?= h(dt((string)$m['created_at'])) ?></span>
               <div class="msg-body">
@@ -693,6 +696,7 @@ layout_header('বার্তা ও কল · যোগাযোগ কেন�
                 <span>#<?= (int)$m['seq'] ?></span>
                 <?php if ((string)$m['kind'] !== 'text'): ?><span class="tag"><?= h((string)$m['kind']) ?></span><?php endif; ?>
                 <?php if ($deleted): ?><span class="tag warn">মোছা</span><?php endif; ?>
+                <?php if ($edited): ?><span class="tag" title="<?= h((string)$m['edited_at']) ?>">সংশোধিত</span><?php endif; ?>
               </div>
             </div>
           <?php endforeach; ?>

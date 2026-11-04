@@ -155,7 +155,7 @@ if ($action === 'thread') {
         'SELECT m.seq, m.kind, ' . ($wantBody ? 'm.body' : 'NULL AS body') . ' ,' .
         ($wantBody ? 'a.file_name, a.size_bytes, a.mime_type'
                    : 'NULL AS file_name, NULL AS size_bytes, NULL AS mime_type') . ',' .
-        ' m.created_at, m.deleted_at, u.full_name AS author' .
+        ' m.created_at, m.deleted_at, m.edited_at, u.full_name AS author' .
         ' FROM messages m LEFT JOIN attachments a ON a.id = m.attachment_id' .
         ' LEFT JOIN users u ON u.id = m.author_user_id' .
         ' WHERE m.conversation_id = ? AND m.seq > ? ORDER BY m.seq ASC LIMIT 200');
@@ -163,6 +163,12 @@ if ($action === 'thread') {
     $st->execute();
     $rows = $st->get_result()->fetch_all(MYSQLI_ASSOC);
     $st->close();
+    // সংশোধন/মোছার চিহ্ন JSON-এ স্পষ্ট নামে (প্যানেলের লাইভ লেয়ার এগুলোই পড়ে)
+    foreach ($rows as &$rw) {
+        $rw['edited'] = !empty($rw['edited_at']);
+        $rw['deleted'] = !empty($rw['deleted_at']);
+    }
+    unset($rw);
     out(['ok' => true, 'at' => date('c'), 'kind' => $conv['kind'], 'title' => $conv['title'],
          'last_seq' => (int)$conv['last_msg_seq'], 'privacy' => $wantBody ? 'group_content' : 'metadata_only',
          'messages' => $rows]);
