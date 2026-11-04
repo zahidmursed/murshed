@@ -1,0 +1,106 @@
+<?php
+/**
+ * tool/bangla-text-check.php — বাংলা লেখায় নিজেরই ফেলে-আসা ত্রুটির গেট।
+ *
+ * কেন: এই প্রজেক্টে ডক/কমিট-বার্তায় বারবার একই জাতের ত্রুটি ধরা পড়েছে —
+ *  (১) অন্য লিপির অক্ষর ঢোকা (দেৱনাগরী/CJK/সিরিলিক/হিব্রু/হাংগুল/থাই),
+ *  (২) পুনরাবৃত্তি-ধরা ভুল বানান (তালিকা নিচে) আর বাংলা-শব্দের মাঝে ইংরেজি অক্ষর
+ *      (যেমন "bলত", "এক thing"),
+ *  (৩) অপ্রয়োজনীয় হাইফেন/আন্ডারস্কোর আর্টিফ্যাক্ট ("লেজি-_only", "BOM- ছাড়া")।
+ * বানান-চেকার/`file -i` এগুলো ধরে না; এই স্ক্রিপ্ট ধরে।
+ *
+ *   php tool/bangla-text-check.php                    # পরিবর্তিত ট্র্যাকড ফাইল
+ *   php tool/bangla-text-check.php HEAD~3..HEAD       # কমিট-বার্তা (রেঞ্জ)
+ *   php tool/bangla-text-check.php file.md other.md   # ঠিকানা দিয়েও
+ *
+ * ফেল করলে exit 1 → গেট-চেইনে `&&`-সহ দৌড়ানো যায়।
+ */
+$modes = $argv;
+array_shift($modes);
+$msgRange = null;
+$files = [];
+foreach ($modes as $m) {
+    if ($m === '--help' || $m === '-h') {
+        echo "usage: php tool/bangla-text-check.php [HEAD~N..HEAD | file ...]\n";
+        exit(0);
+    }
+    if (strpos($m, '..') !== false || preg_match('/^HEAD/', $m)) { $msgRange = $m; }
+    else { $files[] = $m; }
+}
+
+if (!$files && $msgRange === null) {
+    // ডিফল্ট: ডার্টি + স্ট্যাম্পড + শেষ কমিট
+    $files = array_values(array_filter(explode("\n", (string)shell_exec(
+        'git diff --name-only HEAD 2>/dev/null; git diff --name-only --cached 2>/dev/null'))));
+    if (!$files) { $msgRange = 'HEAD~1..HEAD'; }
+}
+
+// --- detection tables -------------------------------------------------------
+$foreign = '/[\x{0530}-\x{05FF}\x{0900}-\x{0963}\x{0966}-\x{097F}\x{0E00}-\x{0E7F}'
+         . '\x{3040}-\x{30FF}\x{3130}-\x{318F}\x{4E00}-\x{9FFF}\x{AC00}-\x{D7AF}'
+         . '\x{0400}-\x{04FF}\x{0370}-\x{03FF}\x{FB1D}-\x{FB4F}]/u';
+// বাংলা অক্ষরের মাঝে ASCII অক্ষর ("bলত", "thing" লেপা) — হুইটস্পেস-বিহীন জায়গায়
+$mixedLatin = '/[\x{0980}-\x{09FF}][A-Za-z]{1,}[\x{0980}-\x{09FF}]/u';
+// ইংরেজি শব্দের আগে/পরে বাংলা-যুক্ত আর্টিফ্যাক্ট: "-_ ", "_only"
+// আর্টিফ্যাক্ট: "লেজি-_only", "BOM- ছাড়া"। মার্কডাউন বুলেট "- বাংলা" যেন
+// ফল-পজিটিভ না হয়, তাই হাইফেনের আগে একটি লাতিন/সংখ্যা থাকতে হবে।
+$artifact = '/[-_](?:only|all|the|a|an)\b|(?<=[A-Za-z0-9])[-_]\s+[\x{0980}-\x{09FF}]/u';
+// আগে ধরা পড়া বানান-ভুলের তালিকা (মূল: `্য`+`পা`/`র`-এর জায়গায় ভুল ইনপুট)
+$typos = ['ম্যাপা', 'মিলেনই', 'ড্যামেজ', 'চালেনি', 'ভঙে', 'সতের', 'জores', 'পেয়েছয', 'ম্যাপন'];
+
+$hits = 0;
+$report = function (string $where, int $line, string $text) use (&$hits) {
+    $hits++;
+    $t = trim(preg_replace('/\s+/u', ' ', mb_substr($text, 0, 190)));
+    echo "$where" . ($line ? ":$line" : '') . "  $t\n";
+};
+
+foreach ($files as $f) {
+    if (!is_file($f)) { continue; }
+    $lines = file($f);
+    foreach ($lines as $i => $ln) {
+        if (preg_match($foreign, $ln)) { $report('LIPPI  ' . $f, $i + 1, $ln); }
+        if (preg_match($mixedLatin, $ln, $m)) {
+            // বৈধ মিশ্রণ বাদ: ইংরেজি শব্দ/কোড-চিহ্ন যখন স্পেস দিয়ে আলাদা
+            $report('MISHLAT ' . $f, $i + 1, $ln);
+        }
+        if (strpos($ln, '$typos = [') !== false) { continue; }   // তালিকাটি নিজে বাদ
+                if (strpos($ln, '$typos = [') !== false) { continue; }   // তালিকাটি নিজে বাদ
+            foreach ($typos as $ty) {
+            if (strpos($ln, $ty) !== false) { $report('TYPO   ' . $f, $i + 1, $ln); }
+        }
+    }
+}
+
+if ($msgRange !== null) {
+    // `%`-ফরম্যাট cmd.exe-র মধ্য দিয়ে ভাঙে ("The system cannot find the path
+    // specified") — তাই sha-নিয়ে `git cat-file`। এই গেট কখনো চুপ করে "সবুজ"
+    // দেখাবে না: কিছু পড়া না গেলে নিজেই ফেল করে।
+    $shas = array_values(array_filter(explode("\n",
+        trim((string)shell_exec('git rev-list ' . escapeshellarg($msgRange) . ' 2>&1')))));
+    if (!$shas || strpos((string)$shas[0], 'fatal') === 0) {
+        echo "GIT_UNAVAILABLE — কমিট-বার্তা পড়া যায়নি; হাতে দেখুন\n";
+        $hits++;
+        $shas = [];
+    }
+    foreach ($shas as $sha) {
+        $obj = (string)shell_exec('git cat-file commit ' . escapeshellarg($sha) . ' 2>&1');
+        $pos = strpos($obj, "\n\n");                       // হেডার-এর পরেই বডি
+        $body = $pos === false ? '' : substr($obj, $pos + 2);
+        $h = substr($sha, 0, 7);
+        foreach (explode("\n", $body) as $i => $ln) {
+            if (preg_match($foreign, $ln)) { $report('LIPPI  msg ' . substr($h, 0, 7), $i + 1, $ln); }
+            if (preg_match($mixedLatin, $ln)) { $report('MISHLAT msg ' . substr($h, 0, 7), $i + 1, $ln); }
+            if (preg_match($artifact, $ln)) { $report('ARTIFACT msg ' . substr($h, 0, 7), $i + 1, $ln); }
+            if (strpos($ln, '$typos = [') !== false) { continue; }   // তালিকাটি নিজে বাদ
+                if (strpos($ln, '$typos = [') !== false) { continue; }   // তালিকাটি নিজে বাদ
+            foreach ($typos as $ty) {
+                if (strpos($ln, $ty) !== false) { $report('TYPO   msg ' . substr($h, 0, 7), $i + 1, $ln); }
+            }
+        }
+    }
+}
+
+echo $hits ? "\nBANGLA_TEXT_FAILURES=$hits — লেখা ঠিক করে আবার চালান\n"
+            : "\nBANGLA_TEXT_CLEAN\n";
+exit($hits ? 1 : 0);
