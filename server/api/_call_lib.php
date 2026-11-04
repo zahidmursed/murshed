@@ -370,3 +370,61 @@ function call_event(string $callId, string $from, string $to, string $byUserId):
     $st->execute();
     $st->close();
 }
+
+/**
+ * গ্লোবাল সূপ — সব ইউজারের আটকে-থাকা ringing/active সেশন শেষ করে দেয়
+ *
+ * `call_expire_stale()` **লেজি**: সেটি তখনই চলে যখন সংশ্লিষ্ট ইউজার নিজে কোনো
+ * কল-API ডাকে। ফলে ফোন নেট ছেড়ে দিলে (বা রিয়েলটাইম সার্ভার মরে গেলে) একটি
+ * `ringing` সারি ঘণ্টার পর ঘণ্টা লগে ঝুলে থাকে — অ্যাডমিন-কার্ডে "কল চলছে"
+ * দেখায়, আর ওই ইউজারের পরের কল-অনুরোধ পর্যন্ত সেটি `BUSY` হিসাবেই গণ্য হয়।
+ * Node সার্ভার নিয়মিত (ডিফল্ট ২ মিনিট) এই ফাংশনটিকে `realtime_sweep.php`
+ * দিয়ে ডাকে, তাই অবস্থা সার্ভার-ঘড়িতেই ঠিক হয়ে যায়।
+ *
+ * প্রতি-ইউজার সূপেই পুরোনো লজিক পুনর্ব্যবহার হয় (ডুপ্লিকেট SQL নয়) — সেটি
+ * গেটে (K13/K14, G15) প্রমাণিত।
+ *
+ * @return array {users, ringing_before, ringing_after, active_before, active_after}
+ */
+function call_expire_all_stale(): array
+{
+    $count = function (string $state): int {
+        $r = db()->prepare('SELECT COUNT(*) c FROM call_sessions WHERE state = ?');
+        $r->bind_param('s', $state);
+        $r->execute();
+        $c = (int)$r->get_result()->fetch_assoc()['c'];
+        $r->close();
+        return $c;
+    };
+    $ringBefore = $count('ringing');
+    $activeBefore = $count('active');
+
+    // যেসব ইউজারের কোনো-না-কোনো খোলা সেশন জড়িত (গ্রুপে participant-সারি থেকেও)
+    $rows = db()->query(
+        "SELECT DISTINCT u FROM (
+            SELECT caller_user_id AS u FROM call_sessions WHERE state IN ('ringing','active')
+            UNION SELECT callee_user_id FROM call_sessions
+              WHERE state IN ('ringing','active') AND callee_user_id IS NOT NULL
+            UNION SELECT p.user_id FROM call_participants p
+              JOIN call_sessions s ON s.id = p.call_id
+             WHERE s.state IN ('ringing','active')
+         ) t WHERE u IS NOT NULL AND u <> ''");
+    $users = 0;
+    if ($rows) {
+        foreach ($rows as $r) {
+            $uid = (string)$r['u'];
+            if ($uid === '') { continue; }
+            call_expire_stale($uid);
+            $users++;
+        }
+        $rows->close();
+    }
+
+    return [
+        'users'          => $users,
+        'ringing_before' => $ringBefore,
+        'ringing_after'  => $count('ringing'),
+        'active_before'  => $activeBefore,
+        'active_after'   => $count('active'),
+    ];
+}

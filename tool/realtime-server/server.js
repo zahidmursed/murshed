@@ -38,6 +38,9 @@ const API_BASE = opt('--api-base', 'http://127.0.0.1/Jamiatussunnah_apps');
 const KEY_FILE = opt('--key-file',
   path.join(__dirname, '..', '..', 'uploads', 'realtime.key'));
 const TAIL_MS = parseInt(opt('--tail-ms', '400'), 10);   // ≤~৪৫০ মি.সে. ল্যাটেন্সি
+// আটকে-থাকা কল-সেশন সূপ (ফোন নেট হারালে `ringing` ঝুলে থাকে — `call_expire_stale()`
+// লেজি, তাই এই টাইমার সেটি সার্ভার-ঘড়িতেই মেপে দেয়)। `realtime_sweep.php`
+const SWEEP_MS = parseInt(opt('--sweep-ms', '120000'), 10);
 // P২.৩ প্রেজেন্স-জানালা: মৃত সকেট কত তাড়াতাড়ি ধরা পড়ে।
 // মাপা: সোজা ws-এ RST সঙ্গে সঙ্গেই ধরে ('close' ইভেন্ট, R১৬ ms≈০), কিন্তু
 // **wss/Apache `mod_proxy_wstunnel`-এর ভেতর দিয়ে ক্লায়েন্টের RST/Fin উপরে
@@ -346,6 +349,36 @@ function noteTailFailure(why) {
   if (!secret && tailFails % 25 === 0) readSecret();
 }
 
+// ------------------------------------------------------- কল-সূপ (P৯-সহ)
+let sweepOk = 0;
+let sweepFails = 0;
+let sweepLast = '';
+let faults = 0;
+
+/**
+ * `realtime_sweep.php` ডাকে — আটকে-থাকা `ringing`/`active` সেশন শেষ করে।
+ * ব্যর্থ হলে কল-ফিচার নড়ে না (সার্ভার তবু রিলে করে), শুধু লগ ও কাউন্ট বাড়ে,
+ * কারণ এটি সুবিধা (লগ-সততা), ডেলিভারি-পথ নয়।
+ */
+async function sweepOnce() {
+  if (!secret) { if (!readSecret()) return; }
+  const res = await phpCall('/api/realtime_sweep.php', { query: { key: secret } });
+  if (!res.json || res.json.ok !== true) {
+    sweepFails++;
+    if (sweepFails === 1 || sweepFails % 10 === 0) {
+      log('SWEEP_FAIL', 'http=' + res.status, JSON.stringify(res.json || {}).slice(0, 120));
+    }
+    return;
+  }
+  sweepOk++;
+  sweepLast = new Date().toISOString();
+  const j = res.json;
+  if (j.ringing_before !== j.ringing_after || j.active_before !== j.active_after) {
+    log('SWEEP', 'ringing ' + j.ringing_before + '→' + j.ringing_after,
+      'active ' + j.active_before + '→' + j.active_after, 'users=' + j.users);
+  }
+}
+
 // --------------------------------------------------------- HTTP (/health)
 const server = http.createServer((req, res) => {
   const u = (req.url || '').split('?')[0];
@@ -360,6 +393,8 @@ const server = http.createServer((req, res) => {
       tail_fails: tailFails,
       has_key: !!secret,
       ping_ms: PING_MS, alive_ms: ALIVE_MS,   // P২.৩: প্রেসেন্স-নীতি দৃশ্যমান
+      sweep_ok: sweepOk, sweep_fails: sweepFails, sweep_last: sweepLast,
+      faults,                              // uncaught/unhandled — মারা যায়নি, লগ হয়েছে
       api_base: API_BASE,
     }));
     return;
@@ -579,7 +614,25 @@ setInterval(() => { for (const [, st] of sockets) touch(st); }, 60000);
 
 server.listen(PORT, HOST, () => {
   log('LISTENING', HOST + ':' + PORT, 'api=' + API_BASE, 'tail=' + TAIL_MS + 'ms',
+    'sweep=' + SWEEP_MS + 'ms',
     'key=' + (secret ? 'yes' : 'no (PHP প্রথম কলে বানাবে)'));
+  // চালু হওয়ামাত্র একবার সূপ: আগের প্রসেস মরে গেলে ঝুলে-থাকা ringing সারিগুলো
+  // এখনই `missed` হয় (অ্যাডমিন-কার্ড ও "ব্যস্ত" স্ট্যাটাস দুটোই তখন সত্যি হয়)
+  setTimeout(() => { sweepOnce().catch(() => { }); }, 1500);
+});
+setInterval(() => { sweepOnce().catch(() => { }); }, SWEEP_MS);
+
+// ⚠️ মাপা ২০২৬-১১-০৪ সকাল: রাতের বেলা সার্ভার প্রসেস নীরবে উঠে গেছে
+// (`TAIL_FAIL http 500 DB_ERROR`-এর পর কোনো লাইন নেই, কোনো stack trace-ও না) —
+// ফলে অ্যাডমিন পাতা "রিয়েলটাইম সার্ভার বন্ধ" দেখায় আর ফোনে কোনো পুশ যায় না।
+// একটি দুর্ঘটনায় পুরো রিয়েলটাইম মরে যাওয়া অস্বীকার: লগ করো, চলতে থাকো।
+process.on('uncaughtException', (e) => {
+  faults++;
+  log('FAULT_uncaught', (e && e.stack ? String(e.stack).split('\n')[0] : String(e)).slice(0, 300));
+});
+process.on('unhandledRejection', (e) => {
+  faults++;
+  log('FAULT_rejection', String((e && e.message) || e).slice(0, 300));
 });
 
 process.on('SIGINT', () => { log('STOPPING'); process.exit(0); });
