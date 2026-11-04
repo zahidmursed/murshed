@@ -33,6 +33,16 @@ class WebSocketMessageSource implements MessageSource {
   StreamSubscription<dynamic>? _sub;
   Timer? _debounce;
   Timer? _retry;
+
+  /// P২.৩/রিয়েলটাইম-চার্ন ফিক্স (মাপা ২০২৬-১১-০৪): Apache `mod_proxy_wstunnel`
+  /// দিয়ে চললে সার্ভারের ws-স্তরের PING-এর PONG ফিরে না-ও আসতে পারে (ফোনের
+  /// Doze-এ ইভেন্ট-লুপ স্থগিত থাকলে তো বটেই) — ফলে নিষ্ক্রিয় সকেট
+  /// `alive-timeout`-এ কাটা যায় (~১৫-২০ সে. পরপর) আর ফোন বারবার রি-কানেক্ট
+  /// করে (সেই ফাঁকে রিং হারায়)। তাই ক্লায়েন্ট নিজেই **অ্যাপ্লিকেশন-স্তরের**
+  /// `{"type":"ping"}` পাঠায়; সার্ভার সেই ইনবাউন্ড ফ্রেমেই `isAlive` বসায়
+  /// (`server.js`-এর `type:'ping'` শাখা + `onMessage`-এর লাইভনেস-স্পর্শ)।
+  static const Duration _beatEvery = Duration(seconds: 20);
+  Timer? _beat;
   int _attempt = 0;
   bool _stopped = false;
 
@@ -182,6 +192,7 @@ class WebSocketMessageSource implements MessageSource {
       case 'ready':
         // সার্ভার নিজের পরিচয় + কথোপকথনের তালিকা পাঠিয়েছে — সংযোগ সত্যিই
         // তৈরি। P২.৩: সঙ্গে সঙ্গে একবার টানি (বন্ধ থাকা অবস্থার বার্তা ফাঁক না থাকে)
+        _startBeat();
         _notifyTickSoon();
         break;
       case 'message:new':
@@ -251,6 +262,21 @@ class WebSocketMessageSource implements MessageSource {
     });
   }
 
+  /// [_beatEvery] পরপর অ্যাপ-স্তরের `{"type":"ping"}` — সার্ভার এটি শুনলে
+  /// সকেটকে জীবিত ধরে (ws-স্তরের PONG টানেলে ফিরে আসে না, মাপা)।
+  void _startBeat() {
+    if (_stopped || _sock == null) return;
+    _beat?.cancel();
+    _beat = Timer.periodic(_beatEvery, (_) {
+      if (_stopped || _sock == null) {
+        _beat?.cancel();
+        _beat = null;
+        return;
+      }
+      send(const <String, dynamic>{'type': 'ping'});
+    });
+  }
+
   @override
   void send(Map<String, dynamic> message) {
     final sock = _sock;
@@ -267,6 +293,8 @@ class WebSocketMessageSource implements MessageSource {
     _stopped = true;
     _debounce?.cancel();
     _retry?.cancel();
+    _beat?.cancel();
+    _beat = null;
     final sub = _sub;
     final sock = _sock;
     _sub = null;
