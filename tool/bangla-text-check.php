@@ -23,16 +23,18 @@ $modes = $argv;
 array_shift($modes);
 $msgRange = null;
 $files = [];
+$selftest = false;
 foreach ($modes as $m) {
     if ($m === '--help' || $m === '-h') {
-        echo "usage: php tool/bangla-text-check.php [HEAD~N..HEAD | file ...]\n";
+        echo "usage: php tool/bangla-text-check.php [HEAD~N..HEAD | file ... | --selftest]\n";
         exit(0);
     }
+    if ($m === '--selftest') { $selftest = true; continue; }
     if (strpos($m, '..') !== false || preg_match('/^HEAD/', $m)) { $msgRange = $m; }
     else { $files[] = $m; }
 }
 
-if ($msgRange === null) {
+if ($msgRange === null && !$selftest) {
     // ডিফল্ট: **পরিবর্তিত + স্ট্যাম্পড + নতুন (untracked)** — এক `git status
     // --porcelain`-এই তিনটাই আছে।
     // ⚠️ আগে `git diff --name-only HEAD`-ই চলত, আর সেটি নতুন ফাইল দেখায় না →
@@ -81,6 +83,34 @@ $artifact = '/(?<![A-Za-z0-9])[-_](?:only|all|the|a|an)\b|(?<=[A-Za-z0-9])[-_]\s
 // আগে ধরা পড়া বানান-ভুলের তালিকা (মূল: `্য`+`পা`/`র`-এর জায়গায় ভুল ইনপুট)
 $typos = ['ম্যাপা', 'মিলেনই', 'ড্যামেজ', 'চালেনি', 'ভঙে', 'সতের', 'জores', 'পেয়েছয', 'ম্যাপন'];
 
+if ($selftest) {
+    // নিয়মগুলো **ফাঁকা-পাস নয়** — আর্টিফ্যাক্ট-নিয়মটি ঠিক দুই দিকেই মাপা:
+    // বৈধ CLI ফ্ল্যাগ (`grep -a`) ধরে না, গদ্যের আর্টিফ্যাক্ট ("লেজি-_only",
+    // "BOM- ছাড়া") ধরে। ২০২৬-১১-০৫-এ কমিট 8e169f2-এর বার্তায় `-a` ধরা
+    // পড়েছিল — সেটিই এই ফিক্সচারের জন্ম।
+    $cases = [
+        ['out' => false, 'line' => 'মার্কার হিসেবে `grep -a` দিয়ে ০ এলে'],
+        ['out' => false, 'line' => 'ফাইলটি read-only রাখো'],
+        ['out' => false, 'line' => 'ফেজ P৮-P১১ পর্যন্ত চলবে'],
+        ['out' => true,  'line' => 'লেজি-_only ধাঁচের আর্টিফ্যাক্ট'],
+        ['out' => true,  'line' => 'BOM- ছাড়া ফাইল'],
+    ];
+    $bad = 0;
+    foreach ($cases as $c) {
+        $prose = preg_replace('/`[^`]*`/u', ' ', $c['line']);
+        $got = (bool)(preg_match($artifact, $prose) || preg_match($foreign, $c['line'])
+                      || preg_match($mixedLatin, $c['line']));
+        if ($got !== $c['out']) {
+            $bad++;
+            printf("BAD  expect=%d got=%d | %s\n", (int)$c['out'], (int)$got, $c['line']);
+        } else {
+            printf("OK   expect=%d got=%d | %s\n", (int)$c['out'], (int)$got, $c['line']);
+        }
+    }
+    echo $bad ? "SELFTEST_FAILURES=$bad\n" : "SELFTEST_PROVES_RULES_BITTEN\n";
+    exit($bad ? 1 : 0);
+}
+
 $hits = 0;
 $report = function (string $where, int $line, string $text) use (&$hits) {
     $hits++;
@@ -124,7 +154,14 @@ if ($msgRange !== null) {
         foreach (explode("\n", $body) as $i => $ln) {
             if (preg_match($foreign, $ln)) { $report('LIPPI  msg ' . substr($h, 0, 7), $i + 1, $ln); }
             if (preg_match($mixedLatin, $ln)) { $report('MISHLAT msg ' . substr($h, 0, 7), $i + 1, $ln); }
-            if (preg_match($artifact, $ln)) { $report('ARTIFACT msg ' . substr($h, 0, 7), $i + 1, $ln); }
+            // ⚠️ আর্টিফ্যাক্ট নিয়ম **ইনলাইন-কোড বিচ্ছিন্ন করে** চালাতে হয়:
+            // মাপা ফল-পজিটিভ — কমিট-বার্তায় `` `grep -a` দিয়ে `` লাইনে "-a"
+            // টি "লেজি-_only" ধাঁচের আর্টিফ্যাক্ট ভেবে ধরা হয়েছিল (৮e169f2)।
+            // ব্যাকটিকের ভেতরের লেখা **কোড**, গদ্য নয় — তাই ওই অংশ ফাঁকা করে
+            // মিলিয়ে দেখা হয়; বাকি নিয়মগুলো (LIPPI/MISHLAT/TYPO) কোড-স্প্যান
+            // দেখে না, কারণ বিদেশি-লিপি/ভুল-বানান কোডেও বিপদ।
+            $prose = preg_replace('/`[^`]*`/u', ' ', $ln);
+            if (preg_match($artifact, $prose)) { $report('ARTIFACT msg ' . substr($h, 0, 7), $i + 1, $ln); }
             if (strpos($ln, '$typos = [') !== false) { continue; }   // তালিকাটি নিজে বাদ
             foreach ($typos as $ty) {
                 if (strpos($ln, $ty) !== false) { $report('TYPO   msg ' . substr($h, 0, 7), $i + 1, $ln); }

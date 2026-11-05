@@ -282,7 +282,7 @@ php tool/apk-fileprovider-check.php             # P0–P4 (আসল APK-তে 
 php tool/video-call-check.php                   # V1–V8 (ভিডিও মোড)
 php tool/registration-check.php                 # G0–G10 (নিবন্ধন + ইমেইল/ইউজারনেম লগইন, লাইভ মিররসহ)
 php tool/realtime-sweep-check.php               # S1–S4 (আটকে-থাকা ringing → missed; গ্রুপসহ)
-php tool/bangla-text-check.php                     # নিজের লেখা: লিপি/বানান/আর্টিফ্যাক্ট (কমিট-বার্তাও: HEAD~N..HEAD)
+php tool/bangla-text-check.php                     # নিজের লেখা: লিপি/বানান/আর্টিফ্যাক্ট (কমিট-বার্তাও: HEAD~N..HEAD); `--selftest` = নিয়মগুলো ফাঁকা-পাস নয় প্রমাণ
 php tool/presence-touch-check.php && php tool/password-live-check.php
 php tool/token-revoke-check.php
 php tool/chat-test-users.php --cleanup          # সবসময় শেষে
