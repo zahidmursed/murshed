@@ -103,6 +103,16 @@
 বোতামে চাপুন (`group_call_screen.dart:310`); গ্রুপে ডিফল্ট স্পিকার-অন করার প্রস্তাব
 টাস্ক #৮১-এ লেখা।
 
+**+80 থেকে কী বদলায় (গ্রুপ কল):** (ক) ডাকিনী ও যোগ-দানকারী **দুই পাশেই স্পিকার
+ডিফল্ট চালু** হয় — আগে গ্রুপ-পথে রাউটিং সেট-ই হতো না (ইয়ারপিস), এখন 🔊 চাপা
+ছাড়াই শোনা যাওয়ার কথা; খুলতে চাইলে স্ক্রিনের 🔊 বোতাম (আপনার টগল ঐ কলে থাকে)।
+(খ) «ধরুন» চাপলে মাইক/পারমিশন আটকালে **স্ক্রিন আর বন্ধ হয় না** — কারণ দেখায় ও
+«আবার চেষ্টা করুন» লেখে; আগে চুপচাপ «অস্বীকার» পাঠাত। (গ) **আপনার হাত লাগে না**
+— প্যানেলে প্রতি-ব্যক্তির অবস্থা+কারণ এখনই দেখায়: `admin/call.php` ও যোগাযোগ
+কেন্দ্রের লাইভ সারিতে ছোট লেখা `নাম:active · নাম:declined/permission_denied`
+(গেট **B19**; পুরোনো APK-তেও চলবে)। তাই রিটেস্টে যদি আবার কেউ যোগ না-দেয়,
+প্যানেলেই দেখা যাবে কোন ফোন কী বলল।
+
 1. দুই ফোনে অ্যাপ চালু, একে অপরের সাথে **বার্তা** থ্রেড খুলুন → ⋮/📞 দিয়ে ১-to-১ কল।
 2. ব্রাউজারে `admin/call.php` → সেই শিক্ষকের পাশে 📞 → ফোনে রিং আসে কি না দেখুন।
 3. রিং এলে Accept → **১০ সে. কথা বলে** দেখুন: শোনা যায় কি না, প্রতিধ্বনি/টুকরো কথা হয় কি না।
@@ -116,9 +126,9 @@
 
 ## ৬) মাপা-হিসাব (এই রাউন্ডে যা সবুজ)
 
-**যা `bash tool/gate-chain.sh`-এর ভেতর আছে** (এক রানে; মাপা ১৪:২০ →
+**যা `bash tool/gate-chain.sh`-এর ভেতর আছে** (এক রানে; মাপা ১৬:১৫ →
 `GATE_CHAIN_ALL_GREEN`, প্রকৃত নির্গমন `CHAIN_EXIT=0`): প্রিফ্লাইট (সার্ভড API 401 + realtime `/health`) → লেখার গেট →
-টেস্ট-ইউজার → `realtime-check` **R0–R28b** → `browser-call-check` **B1–B18** →
+টেস্ট-ইউজার → `realtime-check` **R0–R28b** → `browser-call-check` **B1–B19** →
 `message-controls-check` **ME1–ME14** → `admin-inbox-check` **A1–A29** →
 `call-check` **K0–K20** → `pull-cursor-check` **C1–C6** → `chat-smoke` →
 ক্লিনআপ `test_users_বাকি = 0`। লাল স্যুট এলে এখন পুরো আউটপুট
@@ -129,12 +139,12 @@
 
 | কমান্ড | ফল |
 |---|---|
-| `flutter analyze` · `flutter test` | **০ issue** · **৫০২ পাস / ১ স্কিপ / ০ ফেল** (`message_controls_test` ৬ · `sync_diagnostics_test` ২৮ · `recalled_notice_test` ৬ · `thread_recall_test` ১ · `callee_pick_test` ৬ · `reply_quote_test` ৬ · `app_update_test` ৩৪ · নতুন id-কার্সর কেসসহ `chat_dao_test` ৩০) |
-| `php tool/apk-abi-check.php` | **B1–B16** সবুজ (+79 লাইভ, বিল্ড ২০২৬-১১-০৫ ১৪:০১; `updates/latest`↔`updates/-arm64`↔বিল্ড-আউটপুট↔LAN-ডাউনলোড = sha256 `e8f4ace8…`, `aapt versionCode='2079'` (arm64) / `1079` (v7a), সাইনিং-ফিঙ্গারপ্রিন্ট `8591E443…` = পুরোনো রিলিজের সঙ্গে এক → আপডেট-ইনস্টল হবে) |
+| `flutter analyze` · `flutter test` | **০ issue** · **৫১০ পাস / ২ স্কিপ / ০ ফেল** (`message_controls_test` ৬ · `sync_diagnostics_test` ২৮ · `recalled_notice_test` ৬ · `thread_recall_test` ১ · `callee_pick_test` ৬ · `reply_quote_test` ৬ · `app_update_test` ৩৪ · id-কার্সর কেসসহ `chat_dao_test` ৩০ · নতুন `group_call_join_test` ৮ + `group_call_screen_test`-এ ১টি মাইক-আটকানো কেস) |
+| `php tool/apk-abi-check.php` | **B1–B16** সবুজ (+80 লাইভ, বিল্ড ২০২৬-১১-০৫ ১৬:১১; `updates/latest`↔`updates/-arm64`↔বিল্ড-আউটপুট↔LAN-ডাউনলোড = sha256 `8af435cb…`, `aapt versionCode=2080/1080/4080` (arm64/v7a/x86_64), `APK_CERT_SAME_KEY=yes` ফিঙ্গারপ্রিন্ট `8591E443…`; ⚠️ `libapp.so` = ১০,৪৮৬,৬৬৪ = +76…+79-এর হুবহু সমান → প্রমাণ শুধু versionCode+sha+মার্কার) |
 | `php tool/apk-fileprovider-check.php` | **P0–P4** তিন ABI-তে + `--selftest` → S1 (ফাঁকা-পাস নয়) |
 | `php tool/message-controls-migrate.php --verify` | `MESSAGE_CONTROLS_SCHEMA_OK` |
 | `php tool/bangla-text-check.php --selftest` | `SELFTEST_PROVES_RULES_BITTEN` |
-| realtime `/health` | `faults=0, tail_fails=0, sweep_ok=162` (`sweep_fails=2` = বুট-উইন্ডোর পুরোনো হিসাব, MySQL-এর আগে) |
+| realtime `/health` | `faults=0, tail_fails=0, sweep_ok=218` (`sweep_fails=2` = বুট-উইন্ডোর পুরোনো হিসাব, MySQL-এর আগে) |
 
 **এই রাউন্ডে চেকলিস্টের লেখা কোডের সঙ্গে মেলে কি না মেপেছি (গেট-নয়, `grep`):**
 ৩) নম্বর টেবিলের প্রতিটি উদ্ধৃত প্যানেল-লেখা `admin/` সোর্সে খোঁজা হয়েছে —
@@ -159,6 +169,7 @@ UI-লেখা আগে `grep -r "<লেখা>" lib/ admin/` — না-ম�
 
 **জ্ঞাত-সীমা — বাগ বলবেন না, টাস্ক নম্বরসহ জানাবেন:** ✅ #৭১ খোলা প্যানেল-থ্রেডে
 এডিট/রি-কল এখন নিজে থেকে বসে (`since_evt` → `changes[]`; A26–A29) · ✅ #৮০ পুল-কার্সর (`after_id`) **+79 লাইভ** — ফোনে মাপা বাকি (ধাপ ১-এর সারি) ·
+✅ #৮১ গ্রুপ-কলের অডিও: স্পিকার-ডিফল্ট + «ধরুন» ব্যর্থ হলে দৃশ্য কারণ **+80 লাইভ** (ফোনে মাপা বাকি), প্যানেলের `peer_states` (B19) **এখনই লাইভ** — পুরোনো APK-তেও কাজে লাগবে ·
 ✅ #৭২ উদ্ধৃতি-লাইন **+78-এ** (+77 ও আগে চিপই একমাত্র দৃশ্য, সেটি বাগ নয়) ·
 #৭৩ সার্ভড কপি বনাম ট্র্যাকড সোর্স ৯ ফাইলে অমিল (মাপা ১১:১০): `api/call_create.php` সার্ভডে ১৭৯ লাইন/ফোর্স-এন্ড-কোড ২, সোর্সে ১৫৭ লাইন/০ — **সার্ভড-ই এগিয়ে**; `admin/registrations.php` সোর্সে আছে, লাইভে **404**; `admin/{users,attendance,student,_guard,_layout,style.css,assets/rtc.js}` differ; `admin/call_clean.php` ও `admin/teacher_sticker_report.php` শুধু-সার্ভড।
 ✅ **#৭৫ (রি-কলের ছায়া-লেখা) +76 থেকে** · ✅ **#৭৮ (কলের ভুল-প্রতিপক্ষ) সার্ভার-পক্ষ

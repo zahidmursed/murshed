@@ -131,3 +131,5 @@ tool/.neg-probe-gates.out
 # Scratch commit-message files (gate-then-commit flow)
 tool/.msg-*.txt
 tool/.gate-fail-*.log
+# অন্য প্রোজেক্ট (মাদ্রাসা সাইটের কপি) — এই রিপোতে ছোঁয়া/কমিট নয়
+/sawtulhera/
