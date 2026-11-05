@@ -70,6 +70,13 @@ if ($conv['kind'] !== 'direct') {
     }
 
     call_expire_stale($me);
+    // force-cancel caller এর আটকে-থাকা ringing calls (5+ সেকেন্ড পুরনো)
+    $sfg = db()->prepare(
+        "UPDATE call_sessions SET state='canceled', ended_at=NOW(), end_reason='force_cancel_new_call'
+          WHERE state='ringing' AND caller_user_id=? AND started_at < DATE_SUB(NOW(), INTERVAL 5 SECOND)");
+    $sfg->bind_param('s', $me);
+    $sfg->execute();
+    $sfg->close();
     if (call_open_session($me) !== null) {
         fail('ALREADY_CALLING', 'আপনার একটি কল চলছে — আগে শেষ করুন', 409);
     }
@@ -139,6 +146,21 @@ if ($asked !== '' && $asked !== $callee) {
 
 call_expire_stale($me);
 call_expire_stale($callee);
+
+// ─── Force-cancel caller-এর যেকোনো আটকে-থাকা call ──────────────────────
+// `call_expire_stale()` শুধু CALL_RING_TIMEOUT (45s) পার হওয়া calls ধরে।
+// কিন্তু browser-এ getUserMedia/offer fail হলে call DB-তে 'ringing' থেকে যায়
+// অথবা tab reload করলে hangup পৌঁছায় না — তাই ≤ 45s আটকে-থাকা call-ও
+// এখানে force-cancel করা হচ্ছে।
+$stForce = db()->prepare(
+    "UPDATE call_sessions
+        SET state = 'canceled', ended_at = NOW(), end_reason = 'force_cancel_new_call'
+      WHERE state = 'ringing'
+        AND caller_user_id = ?
+        AND started_at < DATE_SUB(NOW(), INTERVAL 5 SECOND)");
+$stForce->bind_param('s', $me);
+$stForce->execute();
+$stForce->close();
 
 if (call_open_session($me) !== null) {
     fail('ALREADY_CALLING', 'আপনার একটি কল চলছে — আগে শেষ করুন', 409);

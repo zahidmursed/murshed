@@ -332,10 +332,30 @@ class BrowserCallManager {
   }
 
   async _placeCall(peerUserId, peerName, convId, mode) {
-    if (!window.isSecureContext) {
-      const err = 'মাইক্রোফোন/ক্যামেরা ব্যবহারের জন্য ব্রাউজারে HTTPS বা localhost আবশ্যক!';
+    // ─── Secure context চেক ──────────────────────────────────────────────────
+    // Chrome/Edge: http://127.0.0.1 এবং http://localhost দুটোই secure context
+    // হিসেবে গণ্য হয়, কিন্তু http://192.168.x.x বা http://domain.com হয় না।
+    // তবু getUserMedia আটকালে বোধগম্য নির্দেশ দিই।
+    const isLocalhost = ['localhost', '127.0.0.1', '::1'].includes(window.location.hostname);
+    const isSecure    = window.isSecureContext || isLocalhost;
+
+    if (!isSecure) {
+      const err = 'মাইক্রোফোন ব্যবহারের জন্য HTTPS বা localhost আবশ্যক!\n\n'
+                + 'এখন আপনি চালাচ্ছেন: ' + window.location.origin + '\n\n'
+                + 'সমাধান:\n'
+                + '১) http://localhost/Jamiatussunnah_apps/admin/call.php খুলুন\n'
+                + '   অথবা\n'
+                + '২) http://127.0.0.1/Jamiatussunnah_apps/admin/call.php খুলুন';
       this.onError(err);
-      alert(err);
+      this._showSecureWarning(err);
+      return false;
+    }
+
+    // navigator.mediaDevices আছে কিনা পরীক্ষা
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      const err = 'এই ব্রাউজারে মাইক্রোফোন API সমর্থিত নয়।\n'
+                + 'Chrome, Edge বা Firefox-এর সর্বশেষ সংস্করণ ব্যবহার করুন।';
+      this.onError(err);
       return false;
     }
 
@@ -403,6 +423,18 @@ class BrowserCallManager {
     }
   }
 
+  /** secure context warning UI প্যানেলে দেখায় */
+  _showSecureWarning(msg) {
+    const el = document.getElementById('secureWarning');
+    if (el) {
+      el.style.display = 'block';
+      el.innerHTML = '⚠️ <b>Secure Context প্রয়োজন</b><br>'
+        + '<small>http://127.0.0.1 বা http://localhost ব্যবহার করুন — IP ঠিকানা (192.168.x.x) কাজ করে না।</small><br><br>'
+        + '<a href="http://localhost/Jamiatussunnah_apps/admin/call.php" style="color:#004085;text-decoration:underline">http://localhost/Jamiatussunnah_apps/admin/call.php</a> &nbsp;|&nbsp; '
+        + '<a href="http://127.0.0.1/Jamiatussunnah_apps/admin/call.php" style="color:#004085;text-decoration:underline">http://127.0.0.1/Jamiatussunnah_apps/admin/call.php</a>';
+    }
+  }
+
   async acceptCall() {
     if (this.phase !== 'incoming_ringing') return;
     this.stopRingTone();
@@ -463,25 +495,69 @@ class BrowserCallManager {
   // WebRTC পিয়ার তৈরি ও স্ট্রিম কনফিগারেশন
   // ---------------------------------------------------------------------------
   async initPeer(mode = 'audio') {
-    const constraints = {
+    // ─── getUserMedia: তিনটি পর্যায়ে চেষ্টা ───────────────────────────────
+    // ১) আদর্শ constraints  ২) basic audio  ৩) সর্বনিম্ন (কোনো constraint নেই)
+    // "Requested device not found" / "NotFoundError" / "NotReadableError" সবেতে
+    // fallback কাজ করবে। প্রতিটি failure console-এ লগ করা হয় ডিবাগের জন্য।
+    const idealConstraints = {
       audio: {
         echoCancellation: true,
         noiseSuppression: true,
         autoGainControl: true,
         channelCount: 1
       },
-      // P৬: ভিডিও কলে ক্যামেরা
       video: mode === 'video'
         ? { facingMode: 'user', width: { ideal: 480 }, height: { ideal: 360 }, frameRate: { ideal: 24 } }
         : false
     };
+    const basicConstraints = {
+      audio: true,
+      video: mode === 'video' ? true : false
+    };
+    const minimalConstraints = { audio: true, video: false };
 
-    this.localStream = await navigator.mediaDevices.getUserMedia(constraints);
+    const attempts = [idealConstraints, basicConstraints];
+    if (mode !== 'video') attempts.push(minimalConstraints);
+
+    let lastErr = null;
+    for (const c of attempts) {
+      try {
+        this.localStream = await navigator.mediaDevices.getUserMedia(c);
+        lastErr = null;
+        break;
+      } catch (e) {
+        lastErr = e;
+        console.warn('[rtc.js] getUserMedia fallback:', e.name, e.message, '→ retry with simpler constraints');
+      }
+    }
+
+    if (lastErr || !this.localStream) {
+      // বাংলায় বোধগম্য error বার্তা
+      const n = lastErr ? lastErr.name : '';
+      let msg = 'মাইক্রোফোন ব্যবহার করা যাচ্ছে না।\n\n';
+      if (n === 'NotAllowedError' || n === 'PermissionDeniedError') {
+        msg += 'কারণ: ব্রাউজার মাইক্রোফোনের অনুমতি দেয়নি।\n'
+             + 'ঠিক করুন: ঠিকানা বারের বাম দিকে 🔒/🎤 আইকনে ক্লিক → মাইক্রোফোন → অনুমতি দিন → পেজ রিফ্রেশ করুন।';
+      } else if (n === 'NotFoundError' || n === 'DevicesNotFoundError') {
+        msg += 'কারণ: কম্পিউটারে কোনো মাইক্রোফোন সংযুক্ত নেই বা অপারেটিং সিস্টেম ব্লক করেছে।\n'
+             + 'ঠিক করুন: একটি মাইক্রোফোন/হেডসেট লাগান অথবা Windows Settings → Privacy → Microphone → Apps can access microphone চালু করুন।';
+      } else if (n === 'NotReadableError' || n === 'TrackStartError') {
+        msg += 'কারণ: মাইক্রোফোন অন্য একটি প্রোগ্রাম ব্যবহার করছে (Zoom, Teams, Skype ইত্যাদি)।\n'
+             + 'ঠিক করুন: অন্য অ্যাপ বন্ধ করুন অথবা কম্পিউটার রিস্টার্ট করুন।';
+      } else if (n === 'OverconstrainedError' || n === 'ConstraintNotSatisfiedError') {
+        msg += 'কারণ: ব্রাউজার নির্দিষ্ট অডিও সেটিং সমর্থন করছে না।\n'
+             + 'ঠিক করুন: Chrome বা Edge ব্রাউজার ব্যবহার করুন।';
+      } else {
+        msg += 'কারণ: ' + (lastErr ? lastErr.message : 'অজানা') + '\n'
+             + 'ঠিক করুন: HTTPS বা http://localhost ব্যবহার করুন এবং মাইক্রোফোন অনুমতি নিশ্চিত করুন।';
+      }
+      throw new Error(msg);
+    }
 
     // P৬: লোকাল ভিডিও উপাদানে স্ট্রিম বাঁধো
     if (mode === 'video' && this.localVideo) {
       this.localVideo.srcObject = this.localStream;
-      this.localVideo.muted = true; // ইকো এড়াতে লোকাল মিউট
+      this.localVideo.muted = true;
       this.localVideo.play().catch(() => {});
     }
 
@@ -492,7 +568,6 @@ class BrowserCallManager {
     for (const track of this.localStream.getAudioTracks()) {
       this.pc.addTrack(track, this.localStream);
     }
-    // P৬: ভিডিও ট্র্যাকও পিয়ারে যোগ করো
     if (mode === 'video') {
       for (const track of this.localStream.getVideoTracks()) {
         this.pc.addTrack(track, this.localStream);
@@ -503,7 +578,6 @@ class BrowserCallManager {
       if (evt.streams && evt.streams[0]) {
         const stream = evt.streams[0];
         if (mode === 'video' && evt.track.kind === 'video' && this.remoteVideo) {
-          // P৬: রিমোট ভিডিও উপাদানে রিমোট স্ট্রিম
           this.remoteVideo.srcObject = stream;
           this.remoteVideo.play().catch(() => {});
         } else if (evt.track.kind === 'audio') {
@@ -765,6 +839,27 @@ class BrowserCallManager {
     if (this.ringTimeoutTimer) {
       clearTimeout(this.ringTimeoutTimer);
       this.ringTimeoutTimer = null;
+    }
+
+    // ─── DB-তে call বন্ধ করা ────────────────────────────────────────────────
+    // hangup() আলাদাভাবে call_state.php ডাকে — teardown() শুধু local cleanup।
+    // কিন্তু _placeCall ভেতরে fail হলে (getUserMedia, createOffer ইত্যাদি)
+    // hangup() ডাকা হয় না, তাই এখানেই DB update করতে হবে।
+    // hangup() যদি আগেই ডেকে থাকে তাহলে state 'ended'/'canceled' — এই update
+    // ignored হবে (transition মেনে চলে বলে কোনো ক্ষতি নেই)।
+    if (this.callId) {
+      const cid = this.callId;
+      const state = (reason === 'declined') ? 'declined'
+                  : (reason === 'timeout' || reason === 'missed') ? 'missed'
+                  : (reason === 'failed' || reason === 'undelivered') ? 'failed'
+                  : (reason === 'remote_hangup' || reason === 'hangup') ? 'ended'
+                  : 'canceled';
+      // fire-and-forget (teardown is sync — don't await)
+      this.apiCall('call_state.php', {
+        call_id: cid,
+        state: state,
+        end_reason: reason || 'client_teardown'
+      }).catch(() => {});
     }
 
     if (this.localStream) {
