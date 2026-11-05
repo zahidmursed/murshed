@@ -76,10 +76,10 @@ else
   run 'message-controls' php tool/message-controls-check.php --no-tail
 fi
 
-note 'অ্যাডমিন ইনবক্স (A1–A25)'
+note 'অ্যাডমিন ইনবক্স (A1–A29)'
 run 'admin-inbox' php tool/admin-inbox-check.php
 
-note 'কল-স্টেট (K0–K17)'
+note 'কল-স্টেট (K0–K20)'
 run 'call-check' php tool/call-check.php
 
 note 'টেস্ট-ইউজার (তৃতীয়বার — chat-smoke-এর আগে)'
