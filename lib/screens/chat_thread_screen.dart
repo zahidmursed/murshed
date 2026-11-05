@@ -10,6 +10,7 @@ import 'call_screen.dart';
 import 'group_call_screen.dart';
 import '../widgets/contact_picker_sheet.dart';
 import '../widgets/online_dot.dart';
+import '../widgets/recalled_notice.dart';
 
 /// একটি কথোপকথনের ভেতর (P১) — ১-to-১ ও গ্রুপ একই স্ক্রিনে।
 ///
@@ -84,7 +85,7 @@ class _ChatThreadScreenState extends State<ChatThreadScreen> {
 
   Future<void> _reload() async {
     final before = _messages.length;
-    final msgs = await context.read<ChatProvider>().messagesOf(widget.conversation.id);
+    final msgs = await context.read<ChatProvider>().reloadMessages(widget.conversation.id);
     if (!mounted) return;
     final added = msgs.length - before;
     setState(() {
@@ -514,12 +515,19 @@ class _ChatThreadScreenState extends State<ChatThreadScreen> {
                         fontWeight: FontWeight.w600,
                         color: Colors.blueGrey.shade700)),
               ),
-            if (m.attachment != null)
+            // রি-কল (সবার-থেকে ফিরিয়ে নিন): সার্ভারে সারি থাকে (soft), পুলে
+            // `deleted=true` আসে, লোকাল কপিতেও `deleted=1` বসে — কিন্তু **লেখা
+            // দেখানো হবে না** (টাস্ক #৭৫: আগে বাবল `m.body` অটুট রাখত, ফলে
+            // ফিরিয়ে নেওয়া বার্তার লেখা ফোনে পড়া যেত)। ফাইল-টাইল ও ক্যাপশনও
+            // একইভাবে ঢাকা — সংযুক্তির নাম/সাইজও একধরনের লেখাই।
+            if (m.displayKind == 'recalled')
+              const RecalledNotice()
+            else if (m.displayKind == 'attachment')
               _attachmentTile(m, provider, mine)
             else
               SelectableText(m.body, style: const TextStyle(fontSize: 14.5)),
             // ফাইলের সঙ্গে টেক্সট থাকলে সেটি ক্যাপশন হিসেবে নিচে দেখানো হয়
-            if (m.attachment != null && m.body.trim().isNotEmpty)
+            if (m.displayKind == 'attachment' && m.body.trim().isNotEmpty)
               Padding(
                 padding: const EdgeInsets.only(top: 4),
                 child: Text(m.body, style: const TextStyle(fontSize: 13)),

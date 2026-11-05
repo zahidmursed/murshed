@@ -440,6 +440,20 @@ class ChatProvider extends ChangeNotifier {
     return list;
   }
 
+  /// থ্রেড-স্ক্রিনের লোড — **ক্যাশে না দেখে সর্বদা DAO থেকে পড়ে**।
+  ///
+  /// কেন আলাদা: `markOpen()` ক্যাশে `const []` বসিয়ে দেয় (যাতে অ্যালার্ট/টাইমার
+  /// খালি তালিকায় ভাঙে না)। `messagesOf()` ক্যাশে-প্রিয়, তাই সেই মুহূর্তে
+  /// স্ক্রিন ডিবাগে "এখনো কোনো বার্তা নেই" দেখাতে পারে — প্রোডাকশনে তালিকা-থেকে
+  /// ঢোকার আগে `openConversation()` ক্যাশ ভরে দেয় বলে এটি ধরা পড়েনি (মাপা:
+  /// `test/thread_recall_test.dart`-এ সরাসরি স্ক্রিন পাম্প করলে ৩টি সারি থাকা
+  /// সত্ত্বেও ০ দেখাত)। লোকাল SQLite-র একটি ইনডেক্স-কুয়েরি — প্রতি পরিবর্তনে সস্তা।
+  Future<List<ChatMessage>> reloadMessages(String convId) async {
+    final list = await dao.loadMessages(convId);
+    _threads[convId] = list;
+    return list;
+  }
+
   /// লোকাল সার্চ (ধাপ ৩c) — বার্তার ভেতরে `LIKE`; সব ফোনে-copy করা ডেটাতেই,
   /// তাই নেটওয়ার্ক ছাড়াও চলে। খালি কোয়েরিতে খালি ফেরত।
   Future<List<ChatMessage>> search(String query) async =>

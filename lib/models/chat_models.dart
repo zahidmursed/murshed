@@ -223,6 +223,15 @@ class ChatMessage {
   /// দেওয়া হয় — মডেলে পরিচয় লুকিয়ে রাখা হয় না)।
   bool isMineBy(String meId) => meId.isNotEmpty && authorId == meId;
 
+  /// বাবলের ভেতরে **কোন অংশটি বসবে** — `'recalled' | 'attachment' | 'text'`।
+  ///
+  /// `'recalled'` আগে কোডে ছিল না: `deleted` শুধু এডিট/রি-কল অপশন আটকাত,
+  /// ফলে ফিরিয়ে নেওয়া বার্তার লেখা ফোনে পড়া যেত (টাস্ক #৭৫)। নীতি:
+  /// **রি-কল = লেখা ও সংযুক্তি দুটোই ঢাকা** (সার্ভারে সারি থাকে, তাই DB/পুল
+  /// অটুট — ঢাকা পড়ছে শুধু দৃশ্যে)।
+  String get displayKind =>
+      deleted ? 'recalled' : (attachment != null ? 'attachment' : 'text');
+
   /// কিউ ক্রম (সার্ভার-সিকোয়েন্স এখানে অর্থহীন — এখনো 0)।
   static int compare(ChatMessage a, ChatMessage b) {
     if (a.serverSeq != b.serverSeq) {
