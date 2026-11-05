@@ -125,6 +125,20 @@ void main() {
       expect(await ChatDao.instance.cursor(), 61);
     });
 
+    test('id-কার্সর (#৮০) আলাদা সারিতে সংরক্ষিত ও শুধু এগোয়', () async {
+      // দুই কার্সর যেন একে অপরকে খায় না (ছোট-seq কথোপকথন বাদ পড়ার বাগের মূল)
+      await ChatDao.instance.setCursor(76);
+      expect(await ChatDao.instance.cursorId(), 0);
+      await ChatDao.instance.setCursorId(1178);
+      await ChatDao.instance.setCursorId(1100); // পুরোনো রেসপন্স
+      expect(await ChatDao.instance.cursorId(), 1178);
+      await ChatDao.instance.setCursorId(1181);
+      expect(await ChatDao.instance.cursorId(), 1181);
+      expect(await ChatDao.instance.cursor(), 76); // seq-কার্সর অক্ষত
+      await ChatDao.instance.setCursorId(0); // সেভ না
+      expect(await ChatDao.instance.cursorId(), 1181);
+    });
+
     test('read_seq আগায়, পেছোয় না; unread শূন্য হয়', () async {
       await ChatDao.instance.saveConversations([
         const ChatConversation(

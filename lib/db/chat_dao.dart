@@ -261,6 +261,33 @@ class ChatDao {
     return int.tryParse(rows.first['value'].toString()) ?? 0;
   }
 
+  /// পুল-কার্সর #২ (`messages.id`, গ্লোবাল মনোটোনিক) — `chat_state`-এ 'since_id'।
+  ///
+  /// কেন আলাদা কার্সর: `seq` হলো **প্রতি-কথোপকথনের** ক্রম, তাই সেটি গ্লোবাল
+  /// কার্সর হিসেবে চললে একটি বড়-seq কথোপকথন থাকলে নতুন/ছোট-seq
+  /// কথোপকথনের বার্তা চিরকাল বাদ পড়ে (টাস্ক #৮০; PC-প্রমাণ
+  /// `tool/pull-cursor-check.php` C2/C3)। `id` সার্ভার-জুড়ে একদিক দিয়ে বাড়ে,
+  /// তাই কার্যকরী সর্বাগ্রে-নতুন-পড়ার নিশ্চয়তা দেয়।
+  Future<int> cursorId() async {
+    final db = await _db;
+    final rows = await db.rawQuery(
+        "SELECT value FROM chat_state WHERE key = 'since_id' LIMIT 1");
+    if (rows.isEmpty) return 0;
+    return int.tryParse(rows.first['value'].toString()) ?? 0;
+  }
+
+  /// id-কার্সরও শুধু **এগোয়** (`setCursor`-এর নীতিই) — আর Android 9-এর
+  /// SQLite 3.19-এ UPSERT নেই বলে পড়া-তারপর-লেখা।
+  Future<void> setCursorId(int id) async {
+    if (id <= 0) return;
+    final current = await cursorId();
+    if (id <= current) return;
+    final db = await _db;
+    await db.rawInsert(
+        "INSERT OR REPLACE INTO chat_state (key, value) VALUES ('since_id', ?)",
+        ['$id']);
+  }
+
   /// "আমি কে" — `conversations_list.php`-এর `me:{id,name}` থেকে একবারই আসে;
   /// বার্তা বাম/ডান পাশে দেখাতে এর বেশি কিছু দরকার নেই (লেখার অনুমতি টোকেনই
   /// ঠিক করে)। লগইন-পাইপলাইন ছোঁয়া হয় না বলে এটাই সরলতম ও নিরাপদতম পথ।

@@ -170,12 +170,19 @@ class ChatService {
 
   /// নতুন বার্তা টানে: কার্সর-ভিত্তিক পুল + আউটগোয়িং কিউ ফ্লাশ।
   ///
+  /// **দুই কার্সর পাঠানো হয়** (#৮০): `after_id` (`messages.id` — গ্লোবাল
+  /// মনোটোনিক, সঠিক পথ) ও `since_seq` (পুরোনো সার্ভারের জন্য ফলব্যাক)।
+  /// সার্ভার `after_id` পেলে সেটিই মানে; তাই পুরোনো সার্ভারেও আগের আচরণই
+  /// থাকে, আর নতুন সার্ভারে ছোট-seq কথোপকথনের বার্তা বাদ পড়ে না।
+  ///
   /// FUTURE: P২-এ এই মেথডটি ws-ইভেন্টে পরিণত হবে; একই সিগনেচার রাখা হবে।
   Future<List<ChatMessage>> sync({bool flush = true}) async {
     if (!ready) return const [];
     if (flush) await flushQueue();
     final since = await dao.cursor();
-    final m = await _api.chatGet('messages_pull.php', {'since_seq': '$since'});
+    final sinceId = await dao.cursorId();
+    final m = await _api.chatGet('messages_pull.php',
+        {'since_seq': '$since', 'after_id': '$sinceId'});
     final incoming = (m['messages'] as List? ?? const [])
         .whereType<Map>()
         .map((e) => ChatMessage.fromServer(e.cast<String, dynamic>()))
@@ -184,6 +191,9 @@ class ChatService {
       await dao.saveMessages(incoming);
       final max = (m['max_seq'] as num?)?.toInt() ?? since;
       if (max > since) await dao.setCursor(max);
+      // id-কার্সর: সার্ভার সারি না-পেলেও বর্তমান মানই ফেরত দেয়, তাই এটি
+      // কখনো পিছোবে না
+      await dao.setCursorId((m['max_id'] as num?)?.toInt() ?? sinceId);
     }
     return incoming;
   }
