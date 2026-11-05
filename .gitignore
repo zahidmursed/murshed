@@ -130,3 +130,4 @@ tool/.neg-probe-gates.out
 
 # Scratch commit-message files (gate-then-commit flow)
 tool/.msg-*.txt
+tool/.gate-fail-*.log

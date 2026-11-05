@@ -19,11 +19,18 @@ fails=0
 note() { printf '\n=== %s ===\n' "$1"; }
 run() {   # run <label> <cmd...>
   local label="$1"; shift
-  local out last
+  local out last rc
   out=$("$@" 2>&1); local rc=$?
   last=$(printf '%s\n' "$out" | tail -1)
   if [ $rc -eq 0 ]; then printf 'PASS  %-22s | %s\n' "$label" "$last"
-  else printf 'FAIL  %-22s | %s\n' "$label" "$last"; fails=$((fails + 1)); fi
+  else
+    # লাল হলে **পুরো** আউটপুট ফাইলে থাকে — না-হলে কোন গেট ভেঙেছে (ME12-এর
+    # মতো টেইল-রেস) জানা যায় না, শুধু শেষ টিকিটই ছাপা হত (০৫/Nov ১৪:০৫-এ মিলেছে)।
+    printf '%s\n' "$out" > "tool/.gate-fail-$label.log"
+    printf 'FAIL  %-22s | %s\n' "$label" "$last"
+    printf '      ↳ পুরো আউটপুট: tool/.gate-fail-%s.log\n' "$label"
+    fails=$((fails + 1))
+  fi
 }
 
 note 'preflight'
