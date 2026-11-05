@@ -67,6 +67,24 @@ class CallGuard {
     } catch (_) {/* নোটিফিকেশন থেকে গেলেও কল-স্টেট মেশিনই ঠিক */}
   }
 
+  /// নেটিভ রিংটোন + লুপ-ভাইব্রেশন (#৮২) — **অ্যাপ সামনে থাকলে** এটিই শব্দ করে
+  /// (নোটিফিকেশন-চ্যানেল তখন বাজে না)। ব্যর্থ হলে `false` (ROM/অডিও ফোকাস);
+  /// কল-UI তবু দেখাবে। নেটিভে ৪৫ সে.-এর সময়-ক্যাপ আছে, তাই Dart-ই মরে গেলেও
+  /// ফোন চিরকাল বাজে না।
+  static Future<bool> ringStart() async {
+    try {
+      return await _ch.invokeMethod<bool>('ringStart') ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<void> ringStop() async {
+    try {
+      await _ch.invokeMethod<bool>('ringStop');
+    } catch (_) {/* থামানো না-গেলেও নেটিভ ক্যাপটি একসময় থামাবে */}
+  }
+
   /// "এই অ্যাপকে ব্যাটারি-অপ্টিমাইজেশন থেকে বাদ দিন?" — সিস্টেম-ডায়ালগ/পাতা।
   static Future<bool> requestIgnoreBattery() async {
     try {

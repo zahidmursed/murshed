@@ -14,6 +14,7 @@ import 'package:jamiatussunnah_apps/services/call_service.dart';
 import 'package:jamiatussunnah_apps/utils/app_nav.dart';
 import 'package:jamiatussunnah_apps/widgets/call_host.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show MethodChannel;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -122,5 +123,74 @@ void main() {
 
     expect(calls.machine.callId, 'call-1', reason: 'দ্বিতীয় ডাক যন্ত্রে ঢোকেনি');
     expect(find.byType(CallScreen), findsOneWidget);
+  });
+  testWidgets('অ্যাপ সামনে ইনকামিং রিং → নেটিভ টোন চলে, ওপাশ কাটলে থামে (#৮২)',
+      (tester) async {
+    // নেটিভ চ্যানেল মক: `ringStart`/`ringStop` কতবার হলো সেটাই এখানে প্রমাণ
+    const guard = MethodChannel('jamiatussunnah_apps/gallery');
+    final seen = <String>[];
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(guard, (call) async {
+      if (call.method == 'ringStart' || call.method == 'ringStop') {
+        seen.add(call.method);
+      }
+      return true;
+    });
+    addTearDown(() => TestDefaultBinaryMessengerBinding.instance
+        .defaultBinaryMessenger
+        .setMockMethodCallHandler(guard, null));
+
+    await tester.pumpWidget(host());
+    await tester.pump();
+    expect(seen, isNot(contains('ringStart'))); // কল নেই → টোন নেই
+
+    chat.emitSignalForTest(ring());
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(calls.phase, CallPhase.incomingRinging);
+    expect(seen, contains('ringStart'),
+        reason: 'অ্যাপ সামনে রিং-এ এখনো টোন না-বাজানোই #৮২-এর অভিযোগ');
+
+    chat.emitSignalForTest(<dynamic, dynamic>{
+      'type': 'signal',
+      'event': 'hangup',
+      'conv': 'conv-1',
+      'call_id': 'call-1',
+      'from': 'user-b',
+      'to': 'user-a',
+    });
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(calls.phase, CallPhase.ended);
+    expect(seen, contains('ringStop'), reason: 'কল শেষেও টোন বাজতে থাকলে বিপদ');
+  });
+
+  testWidgets('অ্যাপ পেছনে গেলে টোন নয়, নোটিফিকেশন-পথ (দ্বৈত শব্দ এড়াতে)',
+      (tester) async {
+    const guard = MethodChannel('jamiatussunnah_apps/gallery');
+    final seen = <String>[];
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(guard, (call) async {
+      if (call.method == 'ringStart' || call.method == 'ringStop') {
+        seen.add(call.method);
+      }
+      return true;
+    });
+    addTearDown(() => TestDefaultBinaryMessengerBinding.instance
+        .defaultBinaryMessenger
+        .setMockMethodCallHandler(guard, null));
+
+    await tester.pumpWidget(host());
+    await tester.pump();
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    await tester.pump();
+
+    chat.emitSignalForTest(ring());
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump(const Duration(milliseconds: 400));
+
+    expect(calls.phase, CallPhase.incomingRinging);
+    expect(seen, isNot(contains('ringStart')),
+        reason: 'পেছনে থাকলে নোটিফিকেশন চ্যানেল বাজে — দুটোই হলে দ্বৈত শব্দ');
+    expect(find.byType(CallScreen), findsNothing);
   });
 }

@@ -18,8 +18,13 @@ import androidx.core.app.NotificationCompat
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.media.AudioAttributes
+import android.media.Ringtone
 import android.media.RingtoneManager
+import android.os.Handler
+import android.os.Looper
 import android.os.VibrationEffect
+import android.os.Vibrator
 import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -38,6 +43,12 @@ class MainActivity : FlutterActivity() {
     /// Dart side: lib/utils/gallery_saver.dart
     private val channelName = "jamiatussunnah_apps/gallery"
     private val albumName = "DakhilaCamera"
+
+    /// #৮২ ইনকামিং কলের রিংটোন (অ্যাপ সামনে থাকলেও বাজে — নোটিফিকেশন-চ্যানেলের
+    /// শব্দ তখন বাজে না, তাই দ্বৈত হয় না)। `ringtone`/`ringHandler` শুধু এই
+    /// অবস্থার জন্য; `ringStop` বা Activity-মৃত্যুতে দুটোই পরিষ্কার হয়।
+    private var ringtone: Ringtone? = null
+    private var ringHandler: Handler? = null
     private var galleryReadResult: MethodChannel.Result? = null
     private var folderStageResult: MethodChannel.Result? = null
 
@@ -414,6 +425,12 @@ class MainActivity : FlutterActivity() {
                     "ringCancel" -> {
                         val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
                         nm.cancel(CallGuardService.NOTIF_ID + 1)
+                        stopRingtone()
+                        result.success(true)
+                    }
+                    "ringStart" -> result.success(startRingtone())
+                    "ringStop" -> {
+                        stopRingtone()
                         result.success(true)
                     }
                     "requestIgnoreBattery" -> {
@@ -875,12 +892,105 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    // ------------------------------------------------- #৮২ ইনকামিং রিংটোন
+    /**
+     * রিংটোন + ভাইব্রেশন চালু — **অ্যাপ সামনে থাকলে** নোটিফিকেশন-চ্যানেল বাজে না
+     * (`CallRingPolicy.shouldRing`), তাই এটিই শব্দের একমাত্র উৎস; ব্যাকগ্রাউন্ডে
+     * নোটিফিকেশন বাজে, আর Dart সেখানে এটি ডাকে না → দ্বৈত শব্দ হয় না।
+     *
+     * API ২৮+ `Ringtone.isLooping`; তার নিচে ৩.২ সে. পরপর আবার বাজানো হয়।
+     * ৪৫ সেকেন্ডে নিজেই থামে (সার্ভারের রিং-টাইমআউটের সমান) — Dart/প্রসেস মরে
+     * গেলেও ফোন চিরকাল বাজতে থাকবে না।
+     */
+    private fun startRingtone(): Boolean = try {
+        stopRingtone()
+        val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
+        val r: Ringtone? = RingtoneManager.getRingtone(applicationContext, uri)
+        if (r == null) Log.w(TAG, "ringStart: ডিফল্ট রিংটোন নেই — শুধু ভাইব্রেশন")
+        else {
+            if (Build.VERSION.SDK_INT >= 26) {
+                r.audioAttributes = AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build()
+            }
+            if (Build.VERSION.SDK_INT >= 28) r.isLooping = true
+            r.play()
+            ringtone = r
+        }
+        ringVibrate(true)
+        val h = Handler(Looper.getMainLooper())
+        ringHandler = h
+        // লুপ-সাপোর্ট (API ২৮+) না-থাকলে ৩.২ সে. পরপর আবার বাজানো হয়
+        if (r != null && Build.VERSION.SDK_INT < 28) {
+            h.postDelayed(object : Runnable {
+                override fun run() {
+                    val tone = ringtone ?: return
+                    try {
+                        tone.stop()
+                        tone.play()
+                    } catch (_: Exception) {}
+                    h.postDelayed(this, 3200)
+                }
+            }, 3200)
+        }
+        h.postDelayed({ stopRingtone() }, 45_000)   // সময়-ক্যাপ
+        true
+    } catch (e: Exception) {
+        Log.w(TAG, "ringStart failed: ${e.message}")
+        false
+    }
+
+    private fun stopRingtone() {
+        try {
+            ringHandler?.removeCallbacksAndMessages(null)
+        } catch (_: Exception) {}
+        ringHandler = null
+        try {
+            ringtone?.stop()
+        } catch (_: Exception) {}
+        ringtone = null
+        ringVibrate(false)
+    }
+
+    /** [on] হলে প্যাটার্নে লুপ-ভাইব্রেশন, না-হলে বাতিল। */
+    private fun ringVibrate(on: Boolean) {
+        try {
+            val vm = if (Build.VERSION.SDK_INT >= 31) {
+                (getSystemService(VIBRATOR_MANAGER_SERVICE) as? android.os.VibratorManager)?.defaultVibrator
+            } else {
+                @Suppress("DEPRECATION")
+                getSystemService(VIBRATOR_SERVICE) as? Vibrator
+            } ?: return
+            if (!vm.hasVibrator()) return
+            if (!on) {
+                vm.cancel()
+                return
+            }
+            val pattern = longArrayOf(0, 400, 250, 400, 250, 400)
+            if (Build.VERSION.SDK_INT >= 26) {
+                vm.vibrate(VibrationEffect.createWaveform(pattern, 1))
+            } else {
+                @Suppress("DEPRECATION")
+                vm.vibrate(pattern, 1)
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "ringVibrate failed: ${e.message}")
+        }
+    }
+
+    override fun onDestroy() {
+        // স্ক্রিন/Activity মরে গেলেও টোন বেজে চললে ব্যবহারকারী চাইছেন না সেটি
+        stopRingtone()
+        super.onDestroy()
+    }
+
     // ------------------------------------------------- P৫ ব্যাকগ্রাউন্ড কল-গার্ড
     /**
      * Doze ব্যাটারি-অপ্টিমাইজেশন থেকে এই অ্যাপ বাদ পড়েছে কি না।
      *
      * কেন এত কাণ্ড: স্ক্রিন অফ করার ~১-২ মিনিট পর Doze নেটওয়ার্ক-অ্যাক্সেস
-     * জাম করে রাখে — ws সকেট মরে, `ring` পৌঁছায় না (ম্যাপা: `/health`-এ
+     * জাম করে রাখে — ws সকেট মরে, `ring` পৌঁছায় না (মেপা: `/health`-এ
      * `sockets` ২→০)। রিডায়ারেস/ফোরগ্রাউন্ড-সার্ভিস দুটোই সাশ্রয়ী মোডে
      * দুর্বল; এই এক্সেম্পশন-টাই আসল প্রতিরোধ (ব্যবহারকারীর সম্মতিতে ডায়ালগ)।
      */

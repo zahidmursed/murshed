@@ -82,9 +82,22 @@ class FakeEngine implements RtcPeerEngine {
 
 class FakeApi extends SyncApi {
   final List<Map<String, dynamic>> posts = <Map<String, dynamic>>[];
+
+  /// #৮৩ — `chatGet` কল (সিগন্যাল-পোলিং) ও স্ক্রিপ্টেড ফেরত
+  final List<Map<String, dynamic>> gets = <Map<String, dynamic>>[];
+  final List<Map<String, dynamic>> getReplies = <Map<String, dynamic>>[];
+
   String callId = 'CALL-1';
 
   FakeApi() : super(baseUrl: 'http://127.0.0.1/Jamiatussunnah_apps');
+
+  @override
+  Future<Map<String, dynamic>> chatGet(String file,
+      [Map<String, String>? query, int timeoutMs = 20000]) async {
+    gets.add(<String, dynamic>{'file': file, ...?query});
+    if (getReplies.isNotEmpty) return getReplies.removeAt(0);
+    return <String, dynamic>{'ok': true};
+  }
 
   @override
   Future<Map<String, dynamic>> chatPost(
@@ -96,6 +109,9 @@ class FakeApi extends SyncApi {
 
   List<Map<String, dynamic>> to(String file) =>
       posts.where((p) => p['file'] == file).toList();
+
+  List<Map<String, dynamic>> getTo(String file) =>
+      gets.where((p) => p['file'] == file).toList();
 }
 
 class FakeSource extends MessageSource {

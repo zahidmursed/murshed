@@ -38,6 +38,20 @@ class CallRingPolicy {
   static bool isForeground(AppLifecycleState s) =>
       s == AppLifecycleState.resumed;
 
+  /// নেটিভ **রিংটোন/ভাইব্রেশন** চলবে কি না (#৮২)।
+  ///
+  ///  * অ্যাপ সামনে + ইনকামিং রিং → হ্যাঁ: এই অবস্থায় নোটিফিকেশন-চ্যানেল বাজে
+  ///    না (নীতিতে `showInApp`), তাই শব্দের একমাত্র উৎস এটিই — আগে টোন-ই
+  ///    ছিল না, ফলে "কলের স্ক্রিন এলো, শব্দ হলো না" রিপোর্ট আসত
+  ///  * অ্যাপ পেছনে/স্ক্রিন অফ → না: সেটি নোটিফিকেশন চ্যানেলই করে (একসঙ্গে
+  ///    দুটো চললে দ্বৈত-শব্দ)
+  ///  * Accept/Decline/টাইমআউট/আউটগোয়িং → কখনো না (নিজের ডাকের জন্য টোন নয়)
+  static bool shouldRing({
+    required AppLifecycleState lifecycle,
+    required CallPhase phase,
+  }) =>
+      isForeground(lifecycle) && phase == CallPhase.incomingRinging;
+
   /// [lifecycle] — অ্যাপের অবস্থা; [phase] — কল-স্টেট-মেশিনের পর্যায়।
   static RingAction actionFor({
     required AppLifecycleState lifecycle,

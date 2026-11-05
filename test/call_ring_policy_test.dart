@@ -36,6 +36,43 @@ void main() {
     }
   });
 
+  group('নেটিভ রিংটোন (#৮২)', () {
+    test('অ্যাপ সামনে + ইনকামিং রিং → টোন চলবে (নোটিফিকেশন তখন চুপ)', () {
+      expect(
+        CallRingPolicy.shouldRing(
+            lifecycle: AppLifecycleState.resumed,
+            phase: CallPhase.incomingRinging),
+        isTrue,
+      );
+    });
+
+    for (final b in back) {
+      test('$b → টোন নয়, নোটিফিকেশন-চ্যানেলই বাজে (দ্বৈত শব্দ এড়াতে)', () {
+        expect(
+          CallRingPolicy.shouldRing(
+              lifecycle: b, phase: CallPhase.incomingRinging),
+          isFalse,
+        );
+      });
+    }
+
+    test('নিজের ডাক, চলমান কল আর শেষ — কোনো টোন নয়', () {
+      for (final p in [
+        CallPhase.outgoingRinging,
+        CallPhase.active,
+        CallPhase.ended,
+        CallPhase.idle,
+      ]) {
+        expect(
+          CallRingPolicy.shouldRing(
+              lifecycle: AppLifecycleState.resumed, phase: p),
+          isFalse,
+          reason: '$p অবস্থায় টোন চললে নিজেই নিজের কলে শব্দ',
+        );
+      }
+    });
+  });
+
   group('আউটগোয়িং রিং ও চলমান কল', () {
     test('ডায়াল আউট সামনে — নোটিফিকেশন নয় (স্ক্রিন তো দেখাচ্ছেই)', () {
       expect(

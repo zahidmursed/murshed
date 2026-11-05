@@ -8,7 +8,9 @@
  * মাপা হয়: 401 / 403 NOT_MEMBER / গ্রুপ-কল 400 / ringing→active→ended ক্রম /
  * ডুপ-ইভেন্ট dedupe / অবৈধ রূপান্তর 400 / চূড়ান্ত-পরে 409 / BUSY 409 /
  * রিং-টাইমআউট এক্সপায়ার (SQL-সময় পিছিয়ে) / সর্বোচ্চ-মেয়াদ এক্সপায়ার /
- * duration_s সার্ভার-ঘড়িতে / call_events-অডিট সংখ্যা / ক্লিনআপ।
+ * duration_s সার্ভার-ঘড়িতে / call_events-অডিট সংখ্যা / **K21–K22: সিগন্যাল-
+ * পোলিং এন্ডপয়েন্ট** (নিজের-সারি-সীমা, ws-ফ্রেম আকৃতি, কার্সর, read-only) /
+ * ক্লিনআপ।
  *
  *   php tool/call-check.php
  *
@@ -232,6 +234,58 @@ if ($mkId !== '') {   // গেট নিজের সেশন শেষ কর
 $gate('K20', 'ফোনের মতো peer বেছে কল → selfcallee নয়, HTTP 200', $pickedOk && $mk['code'] === 200,
     'picked=' . substr($picked, 0, 8) . ' (আমি=' . substr($A['id'], 0, 8) . ')'
     . ' HTTP ' . $mk['code'] . ' error=' . ($mk['json']['error'] ?? '-'));
+
+// ---- K21/K22: সিগন্যাল-পোলিং এন্ডপয়েন্ট (#৮৩) ------------------------
+// ws বিচ্ছিন্ন থাকলে ফোন `call_signals_pull.php`-এর `hangup`/`cancel` টানে।
+// এখানে মাপা হয় **পড়ার অর্ধ** (নিজের-সারি-সীমা, কার্সর, read-only); লেখার অর্ধ
+// B17/B18 (অ্যাডমিন ফোর্স-এন্ড → আউটবক্স → টেইল) আগেই প্রমাণিত।
+$pullUrl = $BASE . '/call_signals_pull.php';
+$getSig = function (string $qs, string $token = '') use ($pullUrl): array {
+    $ch = curl_init($pullUrl . $qs);
+    curl_setopt_array($ch, [
+        CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 20,
+        CURLOPT_HTTPHEADER => $token === '' ? [] : ['Authorization: Bearer ' . $token],
+    ]);
+    $b = curl_exec($ch); $c = curl_getinfo($ch, CURLINFO_HTTP_CODE); curl_close($ch);
+    return ['code' => $c, 'json' => json_decode((string)$b, true)];
+};
+// সাময়িক আউটবক্স-সারি: B-র উদ্দেশ্যে একটি `hangup`
+$sigRes = $m->query("SELECT id FROM call_sessions WHERE id='" . $m->real_escape_string($mkId) . "'");
+$sigRow = $sigRes ? $sigRes->fetch_assoc() : null;
+$sigId  = (string)($sigRow['id'] ?? '');
+if ($sigId !== '') {
+    $ins = $m->prepare("INSERT INTO call_signals (call_id, conversation_id, to_user_id, event, actor_user_id, created_at)
+                        VALUES (?, ?, ?, 'hangup', ?, NOW())");
+    $ins->bind_param('ssss', $sigId, $conv, $B['id'], $A['id']);
+    $ins->execute();
+    $ins->close();
+}
+$noAuth = $getSig('?after_id=0');
+$asB    = $getSig('?after_id=0', $B['token']);
+$asA    = $getSig('?after_id=0', $A['token']);
+$sigsB  = $asB['json']['signals'] ?? [];
+$evB    = (string)($sigsB[0]['event'] ?? '');
+$shapeOk = $evB === 'hangup'
+    && (($sigsB[0]['type'] ?? '') === 'signal')
+    && (($sigsB[0]['call_id'] ?? '') === $sigId)
+    && (($sigsB[0]['from'] ?? '') === $A['id'])
+    && (($sigsB[0]['to'] ?? '') === $B['id']);
+$gate('K21', 'call_signals_pull: টোকেন-ছাড়া ৪০১, নিজের সারি ws-ফ্রেম আকৃতিতে, '
+        . 'অন্যের টোকেনে ০ সারি',
+    $noAuth['code'] === 401 && $asB['code'] === 200 && $shapeOk
+        && count($asA['json']['signals'] ?? []) === 0,
+    'noauth=' . $noAuth['code'] . ' asB=' . $asB['code'] . ' event=' . ($evB ?: '-')
+        . ' asA_rows=' . count($asA['json']['signals'] ?? []));
+
+$maxSig = (int)($asB['json']['max_id'] ?? 0);
+$again  = $getSig('?after_id=' . $maxSig, $B['token']);
+$stillThere = (int)$m->query("SELECT COUNT(*) c FROM call_signals WHERE id=" . $maxSig)->fetch_assoc()['c'];
+$gate('K22', 'কার্সর `max_id`-এর পরে ০ সারি, আর পড়া সত্ত্বেও আউটবক্স-সারি অক্ষত '
+        . '(Node-র `since_sig` ভোটা অক্ষুণ্ণ)',
+    $again['code'] === 200 && count($again['json']['signals'] ?? []) === 0
+        && (int)($again['json']['max_id'] ?? 0) === $maxSig && $stillThere === 1,
+    'after=' . $maxSig . ' rows=' . count($again['json']['signals'] ?? [])
+        . ' max_id=' . (int)($again['json']['max_id'] ?? -1) . ' row_kept=' . $stillThere);
 
 // এই পিসিতে আসল ফিল্ড-ডেটা আছে, তাই "সব ০" দাবি নয় — **এই রানের** সারি গেল কি না তাই দেখা
 $testIdRows = $m->query("SELECT id FROM call_sessions WHERE caller_user_id IN

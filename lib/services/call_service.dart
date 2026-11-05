@@ -88,6 +88,49 @@ class CallService extends ChangeNotifier {
     _source = source;
   }
 
+  // ───────────────────────── সিগন্যাল-পোলিং ফলব্যাক (টাস্ক #৮৩)
+  /// ws বিচ্ছিন্ন/ডিগ্রেডেড অবস্থায় **নিজের** কল-সিগন্যাল টানার টাইমার।
+  Timer? _sigTimer;
+  int _sigCursor = 0;
+
+  /// পোলিং চলছে কি না (টেস্ট/ডিবাগের জন্য)।
+  bool get signalPolling => _sigTimer != null;
+
+  /// কল চলতে/রিং হতে থাকলে আর ট্রান্সপোর্ট ws না-হলে এটি চালু — না-চালু থাকলে
+  /// ওপাশ কাটলে/বাতিল করলেও এই পাশের স্ক্রিন ৪৫ সেকেন্ড পর্যন্ত "রিং হচ্ছে…"
+  /// দেখাতেই থাকত (মাপা: পোলিং-পথে আগে সিগন্যালই আসত না)।
+  void startSignalPolling({Duration every = const Duration(seconds: 5)}) {
+    if (_sigTimer != null) return;
+    unawaited(pollSignals());
+    _sigTimer = Timer.periodic(every, (_) => unawaited(pollSignals()));
+  }
+
+  void stopSignalPolling() {
+    _sigTimer?.cancel();
+    _sigTimer = null;
+  }
+
+  /// একবার টানা। ব্যর্থতা নীরব — পরের টিকে আবার চেষ্টা, আর কার্সর এগোয় **শুধু
+  /// সফল উত্তরে**, তাই মাঝপথে ব্যর্থ হলে ইভেন্ট হারায় না।
+  Future<void> pollSignals() async {
+    try {
+      final r = await _api.chatGet(
+          'call_signals_pull.php', {'after_id': '$_sigCursor'});
+      final list = r['signals'];
+      if (list is List) {
+        for (final s in list) {
+          if (s is Map) await handleSignal(s);
+        }
+      }
+      final max = (r['max_id'] as num?)?.toInt() ?? _sigCursor;
+      if (max > _sigCursor) _sigCursor = max;
+    } on SyncApiException catch (e) {
+      debugPrint('signal poll failed: ${e.code} ${e.message}');
+    } catch (e) {
+      debugPrint('signal poll failed: $e');
+    }
+  }
+
   bool get canSignal => _source != null && _source!.connected;
   bool get busy => machine.busy;
 

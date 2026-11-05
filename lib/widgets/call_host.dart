@@ -54,6 +54,11 @@ class _CallHostState extends State<CallHost> with WidgetsBindingObserver {
   bool _notifShown = false;
   String _notifFor = '';
 
+  /// নেটিভ রিংটোন/ভাইব্রেশন এখন চলছে কি না (#৮২) — প্রতি `notifyListeners()`-এ
+  /// অন/অফ ডুপ কল এড়াতে এই ফ্ল্যাগই দরকার (অ্যাপ সামনে-থাকা রিং-এ ১ সে.-পর্যায়ী
+  /// টিকার আসে)।
+  bool _toneOn = false;
+
   /// সেটিংস-টগল ChatProvider-এ (`keepAliveInBackground`) — এই স্টেট নিজের
   /// প্রিফারেন্স ধরে না, কারণ সেটিংস-শিট প্রোভাইডারের মাধ্যমেই বদলায় এবং
   /// `notifyListeners()` → এখানকার `_syncGuard()` চালু/বন্ধ দুটোই ঘুরিয়ে দেয়।
@@ -84,6 +89,13 @@ class _CallHostState extends State<CallHost> with WidgetsBindingObserver {
     _calls?.removeListener(_onCallChanged);
     final h = _handler;
     if (h != null) _chat?.removeSignalHandler(h);
+    // হোস্ট বিদায় মানে রিং-স্ক্রিনও বিদায় — টোন চালু থাকলে থামবে (নেটিভ
+    // ৪৫-সেকেন্ড ক্যাপ শেষ পর্যন্ত ভরসা নয়), আর সিগন্যাল-টানও বন্ধ
+    if (_toneOn) {
+      _toneOn = false;
+      CallGuard.ringStop();
+    }
+    _calls?.stopSignalPolling();
     super.dispose();
   }
 
@@ -115,10 +127,13 @@ class _CallHostState extends State<CallHost> with WidgetsBindingObserver {
     if (chat.meId.isNotEmpty) calls.meId = chat.meId;
   }
 
-  /// প্রোভাইডার বদলালে (টগল/লগইন/ট্রান্সপোর্ট) — কিপ-অ্যালাইভ সিদ্ধান্তও নতুন করে
+  /// প্রোভাইডার বদলালে (টগল/লগইন/ট্রান্সপোর্ট) — কিপ-অ্যালাইভ সিদ্ধান্ত নতুন করে,
+  /// আর সিগন্যাল-টানও: ws→পোলিং হলে চালু, ws ফিরলে বন্ধ। রিং/স্ক্রিন সিদ্ধান্ত
+  /// এখান থেকে ছোঁয়া হয় না (ডুপ-পুশ এড়াতে)।
   void _onChatChanged() {
     _wire();
     _syncGuard();
+    _syncSignalPolling();
   }
 
   void _onCallChanged() {
@@ -132,6 +147,10 @@ class _CallHostState extends State<CallHost> with WidgetsBindingObserver {
     final calls = _calls;
     if (calls == null) return;
     final phase = calls.phase;
+
+    // টোন ও সিগন্যাল-পোলিং দুটোই নীতি অনুযায়ী (early-return শাখাগুলোতেও বন্ধ হতে হবে)
+    _syncTone(phase);
+    _syncSignalPolling();
 
     if (CallRingPolicy.shouldClearNotification(phase)) {
       _ringShown = false;
@@ -163,6 +182,35 @@ class _CallHostState extends State<CallHost> with WidgetsBindingObserver {
         ? GroupCallScreen(conversation: conv, outgoing: false)
         : CallScreen(conversation: conv, outgoing: false);
     pushRoot<void>((_) => screen).then((_) => _ringShown = false);
+  }
+
+  /// সিগন্যাল-পোলিং ফলব্যাক (#৮৩): **কল বিদ্যমান** অবস্থায় আর ট্রান্সপোর্ট ws
+  /// না-হলে (পোলিং/ডিগ্রেডেড) নিজের কল-সিগন্যাল টানা হয় — নাহলে ওপাশ কাটলেও
+  /// এই স্ক্রিন "রিং হচ্ছে…" দেখাতেই থাকত। টান হয় শুধু রিং/ডায়াল/চলমান
+  /// অবস্থায়, তাই স্বাভাবিক ব্যবহারে অতিরিক্ত রিকোয়েস্ট বা ব্যাটারি খরচ নেই।
+  void _syncSignalPolling() {
+    final calls = _calls, chat = _chat;
+    if (calls == null || chat == null) return;
+    final need = CallRingPolicy.isInCall(calls.phase) && chat.polling != null;
+    if (need) {
+      calls.startSignalPolling();
+    } else {
+      calls.stopSignalPolling();
+    }
+  }
+
+  /// নেটিভ টোন চালু/বন্ধ — **অ্যাপ সামনে থাকলেই** (#৮২); পেছনে থাকলে
+  /// নোটিফিকেশন-চ্যানেল বাজে, তাই এটি চুপ থাকে (দ্বৈত শব্দ এড়াতে)।
+  Future<void> _syncTone(CallPhase phase) async {
+    final want = CallRingPolicy.shouldRing(lifecycle: _lifecycle, phase: phase);
+    if (want == _toneOn) return;
+    _toneOn = want;
+    if (want) {
+      final ok = await CallGuard.ringStart();
+      if (!ok) guardLog('ringStart ব্যর্থ (ROM/অডিও ফোকাস) — শুধু রিং UI দেখাবে');
+    } else {
+      await CallGuard.ringStop();
+    }
   }
 
   /// অ্যাপ পেছনে — নেটিভ full-screen-intent নোটিফিকেশন (লক-স্ক্রিনে রিং UI)।
