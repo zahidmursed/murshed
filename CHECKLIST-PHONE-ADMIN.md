@@ -126,14 +126,18 @@
 
 ## ৬) মাপা-হিসাব (এই রাউন্ডে যা সবুজ)
 
-**যা `bash tool/gate-chain.sh`-এর ভেতর আছে** (এক রানে; মাপা ১৬:১৫ →
-`GATE_CHAIN_ALL_GREEN`, প্রকৃত নির্গমন `CHAIN_EXIT=0`): প্রিফ্লাইট (সার্ভড API 401 + realtime `/health`) → লেখার গেট →
-টেস্ট-ইউজার → `realtime-check` **R0–R28b** → `browser-call-check` **B1–B19** →
-`message-controls-check` **ME1–ME14** → `admin-inbox-check` **A1–A29** →
-`call-check` **K0–K20** → `pull-cursor-check` **C1–C6** → `chat-smoke` →
+**যা `bash tool/gate-chain.sh`-এর ভেতর আছে** (এক রানে; মাপা ১৭:৩০ →
+`GATE_CHAIN_ALL_GREEN`, **১৪ স্যুট**, প্রকৃত নির্গমন `CHAIN_EXIT=0`): প্রিফ্লাইট (সার্ভড API 401 + realtime `/health`) → লেখার গেট →
+টেস্ট-ইউজার → `realtime-check` **R0–R28b** → টেস্ট-ইউজার → `ws-origin-check`
+**O1–O13 · L0b–L5** → `realtime-sweep-check` **S1–S4** → `browser-call-check`
+**B1–B19** → `message-controls-check` **ME1–ME14** → `admin-inbox-check`
+**A1–A29** → `file-check` **A1–A26c** → `teachers-panel-check` **TP1–TP8** →
+`call-check` **K0–K20** → `group-call-check` **G1–G17** →
+`registration-check` **G0–G10** → `pull-cursor-check` **C1–C6** → `chat-smoke` →
 ক্লিনআপ `test_users_বাকি = 0`। লাল স্যুট এলে এখন পুরো আউটপুট
 `tool/.gate-fail-<label>.log`-এ থাকে (আগে কেবল শেষ টিকিট ছাপা হত — ১৪:০৫-এর
-রানে ME-এর কোন গেটটি লাল ছিল ধরা যায়নি, পরে চার রানে সবুজ)।
+রানে ME-এর কোন গেটটি লাল ছিল ধরা যায়নি, পরে চার রানে সবুজ)। আর `ws-origin`
+ক্রমভুলে ৪টি `401 BAD_TOKEN` লালের বদলে এখন **এক লাইনে** কারণ বলে (L0b)।
 
 **যা চেইনে নেই — আলাদা কমান্ডে মাপা (এই রাউন্ডে সবুজ):**
 

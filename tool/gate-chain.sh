@@ -9,10 +9,21 @@
 #   * `chat-test-users.php extra` ছাড়া গ্রুপ-গেট (G1–G17) অর্ধেক কাজ করে না।
 #   * নোটিফিকেশন-আউটবক্সের গেট ME12 লাইভ Node টেইল চেয়ে থাকে → /health আগে
 #     দেখে না-নিলে `--no-tail`-এ নামিয়ে দেয় (লাল নয়, বাদ — আর তা ছাপে)।
+#   * `ws-origin`-এর L1–L5 লাইভ টোকেন চায় → অবশ্যই `mkusers`-এর পরে (আলাদা
+#     দৌড়ে টোকেন বাতিল থাকলে ৪টি লাইন `401 BAD_TOKEN`-এ লাল হত; L0b সেটি
+#     এখন এক লাইনে বলে)।
+#
+# ক্রম (১৪ স্যুট): প্রিফ্লাইট → লেখার গেট → টেস্ট-ইউজার → realtime (R0–R28b) →
+# টেস্ট-ইউজার → ws-origin (O · L0b–L5) + realtime-sweep (S1–S4) → browser-call
+# (B1–B19) → message-controls (ME1–ME14) → admin-inbox (A1–A29) → file-check
+# (A1–A26c) → teachers-panel (TP1–TP8) → call-check (K0–K20) → group-call
+# (G1–G17) → registration (G0–G10) → pull-cursor (C1–C6) → টেস্ট-ইউজার →
+# chat-smoke → ক্লিনআপ (`test_users_বাকি = 0`)।
 #
 # চালানো:  bash tool/gate-chain.sh          (রুট থেকে)
 #          NO_TAIL=1 bash tool/gate-chain.sh  (Node বন্ধ থাকলে ME12 বাদ)
-# নির্গমন: সবুজ ০; যে-কোনো লালে ১ (প্রতিটি লাইনের শেষ টিকিট ছাপা হয়)।
+# নির্গমন: সবুজ ০; যে-কোনো লালে ১ (প্রতিটি লাইনের শেষ টিকিট ছাপা হয়, আর লাল
+# স্যুটের **পুরো** আউটপুট `tool/.gate-fail-<label>.log`-এ থাকে)।
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
 fails=0
@@ -73,7 +84,18 @@ fi
 note 'টেস্ট-ইউজার (আবার — আগের স্যুট মোছে ফেলে)'
 mkusers
 
-note 'ব্রাউজার-কল (B1–B18)'
+# `ws-origin`-এর L1–L5 লাইভ টোকেন চায় → **অবশ্যই mkusers-এর পরে** (আগে অন্য
+# গেট ইউজার মোছার পর আলাদা চালালে ৪টি লাইন `401 BAD_TOKEN`-এ লাল হত; এখন
+# লাইনের ভেতরের L0b প্রিফ্লাইট সেটি এক লাইনে বলে দেয়)।
+note 'Origin + সুইপ (O1–O13 · L0b–L5 · S1–S4)'
+run 'ws-origin' php tool/ws-origin-check.php
+if [ "$node_up" = "1" ]; then
+  run 'realtime-sweep' php tool/realtime-sweep-check.php
+else
+  note 'realtime-sweep — বাদ (Node চালু নয়)'
+fi
+
+note 'ব্রাউজার-কল (B1–B19)'
 run 'browser-call' php tool/browser-call-check.php
 
 note 'বার্তা-কন্ট্রোল (ME1–ME14)'
@@ -86,8 +108,25 @@ fi
 note 'অ্যাডমিন ইনবক্স (A1–A29)'
 run 'admin-inbox' php tool/admin-inbox-check.php
 
+# ফাইল-লাইফসাইকেল ও শিক্ষক-প্যানেল দুটোই নিজের সাময়িক ইউজার বানায়/মোছে →
+# ক্রম-নিরপেক্ষ; চেইনের বাইরে রাখলে "সবুজ" দাবি অসম্পূর্ণ হত (এই রাউন্ডে যুক্ত)।
+note 'ফাইল আদান-প্রদান (A1–A26c)'
+run 'file-check' php tool/file-check.php
+
+note 'শিক্ষক প্যানেল (TP1–TP8)'
+run 'teachers-panel' php tool/teachers-panel-check.php
+
 note 'কল-স্টেট (K0–K20)'
 run 'call-check' php tool/call-check.php
+
+# mesh-এর সার্ভার-পক্ষ (আলাদা ৫ সাময়িক ইউজার বানায়, নিজেই মোছে) — `call_peer.php`
+# বা `_call_lib.php` ছুঁলে এই স্যুটটিই প্রমাণ। নোট: registration-গেটও নিজের
+# লাইনগুলোতে G-প্রিফিক্স ব্যবহার করে (সংখ্যা মিলিয়ে পড়ুন)।
+note 'গ্রুপ কল mesh (G1–G17)'
+run 'group-call' php tool/group-call-check.php
+
+note 'রেজিস্ট্রেশন/লগইন (G0–G10)'
+run 'registration' php tool/registration-check.php
 
 note 'পুল-কার্সর (C1–C6)'
 run 'pull-cursor' php tool/pull-cursor-check.php
