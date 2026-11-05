@@ -31,6 +31,10 @@ class _ChatThreadScreenState extends State<ChatThreadScreen> {
   final _scroll = ScrollController();
   List<ChatMessage> _messages = const [];
 
+  /// `serverSeq → বার্তা` — উত্তরের উদ্ধৃতি-লাইন এই লোড-থাকা তালিকা থেকেই
+  /// লেখাটা নেয় (#৭২); খোঁজা না-গেল স্পষ্ট fallback দেখায়, অনুমান নয়।
+  Map<int, ChatMessage> _bySeq = const {};
+
   ChatProvider? _chat;
   int _seenVersion = -1;
 
@@ -90,6 +94,10 @@ class _ChatThreadScreenState extends State<ChatThreadScreen> {
     final added = msgs.length - before;
     setState(() {
       _messages = msgs;
+      _bySeq = {
+        for (final m in msgs)
+          if (m.serverSeq > 0) m.serverSeq: m
+      };
       if (added > 0) {
         if (_atBottom) {
           _newWhileUp = 0;     // নিচে ছিলেন — নতুন বার্তা সঙ্গে সঙ্গে দেখানো হয়
@@ -515,6 +523,9 @@ class _ChatThreadScreenState extends State<ChatThreadScreen> {
                         fontWeight: FontWeight.w600,
                         color: Colors.blueGrey.shade700)),
               ),
+            // #৭২: উত্তর দিলে উদ্ধৃত লেখাটি বাবলের **ভেতরেই** দেখানো হয় — আগে
+            // শুধু কম্পোজারের চিপে থাকত, গন্তব্যে কী-সঙ্গে যুক্ত তা বোঝা যেত না।
+            if (m.replyTo != null) _replyQuote(m.replyTo!),
             // রি-কল (সবার-থেকে ফিরিয়ে নিন): সার্ভারে সারি থাকে (soft), পুলে
             // `deleted=true` আসে, লোকাল কপিতেও `deleted=1` বসে — কিন্তু **লেখা
             // দেখানো হবে না** (টাস্ক #৭৫: আগে বাবল `m.body` অটুট রাখত, ফলে
@@ -848,6 +859,27 @@ class _ChatThreadScreenState extends State<ChatThreadScreen> {
   }
 
   /// ফাইল-বার্তার ফুল-উপযোগী বাবল (নাম, সাইজ, প্রগ্রেস/ডাউনলোড-অবস্থা)।
+  /// উত্তরের উদ্ধৃতি-লাইন (বাবলের ভেতরে, বাঁ-প্রান্তে হালকা বর্ডার)।
+  /// লেখাটি `replyPreviewOf`-এ — ফিরিয়ে নেওয়া বার্তার লেখা এখানেও বের হয় না।
+  Widget _replyQuote(int seq) {
+    final label = replyPreviewOf(_bySeq[seq], seq);
+    return Container(
+      margin: const EdgeInsets.only(bottom: 4),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        border: Border(left: BorderSide(color: Colors.blueGrey.shade300, width: 3)),
+        color: Colors.black.withValues(alpha: 0.04),
+        borderRadius: const BorderRadius.all(Radius.circular(4)),
+      ),
+      child: Text(
+        label,
+        maxLines: 2,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(fontSize: 11.5, color: Colors.blueGrey.shade800),
+      ),
+    );
+  }
+
   Widget _attachmentTile(ChatMessage m, ChatProvider provider, bool mine) {
     final a = m.attachment!;
     final up = provider.uploadProgressOf(m.clientId);

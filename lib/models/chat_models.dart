@@ -162,6 +162,24 @@ class ChatAttachment {
       );
 }
 
+/// **#৭২ — উত্তরের (Reply) উদ্ধৃতি-লাইনের লেখা।**
+///
+/// [target] = উদ্ধৃত বার্তা (লোড-থাকা তালিকা থেকে), না-পেলে কেবল seq দেখানো হয়।
+/// নীতি: উদ্ধৃতি সবসময় **সংক্ষিপ্ত ও অ-প্রকৃত-উৎস** — ফিরিয়ে নেওয়া বার্তার
+/// লেখা এখানেও যায় না (#৭৫-এর নীতির সঙ্গে এক), ফাইল-বার্তায় নাম দেখায়।
+String replyPreviewOf(ChatMessage? target, int quotedSeq) {
+  if (target == null) {
+    return 'উত্তর: বার্তা #$quotedSeq (এই ফোনে খোঁজা যায়নি)';
+  }
+  if (target.deleted) return 'উত্তর: ফিরিয়ে নেওয়া বার্তা';
+  final what = target.kind == 'attachment'
+      ? '📎 ${(target.attachment?.name ?? 'ফাইল')}'
+      : target.body.trim();
+  final short = what.length > 80 ? '${what.substring(0, 80)}…' : what;
+  final who = target.authorName.trim();
+  return who.isEmpty ? 'উত্তর: $short' : 'উত্তর: $who — $short';
+}
+
 class ChatMessage {
   /// লোকাল পরিচয় — সার্ভারে `client_msg_id` ইউনিক, তাই রিট্রাই ডুপ হয় না।
   final String clientId;
