@@ -145,6 +145,7 @@ void main() {
       PingResult? ping,
       String? pingError,
       bool storageOk = true,
+      bool onMobile = false,
     }) {
       return SyncDiagnostics.run(
         serverUrl: url,
@@ -160,6 +161,7 @@ void main() {
         ping: ping,
         pingError: pingError,
         storageOk: storageOk,
+        onMobile: onMobile,
       );
     }
 
@@ -232,6 +234,74 @@ void main() {
       final r = await run(pingError: 'সংযোগ ব্যর্থ');
       final c = r.checks.firstWhere((e) => e.detail.contains('সংযোগ ব্যর্থ'));
       expect(c.fix, SyncFix.editServer);
+    });
+
+    // ── মাপা বাগ (২০২৬-১১-০৪, ফোনের স্ক্রিনশট): একই নেটওয়ার্ক ব্যর্থতাই
+    //    "২ টি সমস্যা" দেখাত, কারণ TCP প্রোব ও HTTP ping দুটোই
+    //    `DiagId.serverPing`-এ বসত। ──
+    test('TCP+HTTP দুটোই ব্যর্থ → **একটাই** সমস্যা (ডাবল-কাউন্ট নয়)', () async {
+      final r = await run(
+        reachable: false,
+        pingError: 'সার্ভার সাড়া দিচ্ছে না',
+        total: 5,
+      );
+      expect(r.checks.length, 1);
+      expect(r.checks.single.id, DiagId.serverPing);
+      expect(r.checks.map((e) => e.id), isNot(contains(DiagId.serverHttp)));
+      expect(r.summary, '1 টি সমস্যা');
+    });
+
+    test('প্রোব আটকালে কিন্তু HTTP সাড়া মিললে → লাল নয় (ফল-নেগেটিভ)', () async {
+      final r = await run(
+        reachable: false,
+        ping: const PingResult(
+            ok: true, dbOk: true, students: 42, time: 'x'),
+      );
+      expect(r.allOk, isTrue);
+      final c = r.passed.firstWhere((e) => e.id == DiagId.serverPing);
+      expect(c.detail, contains('পোর্ট-প্রোব'));
+    });
+
+    test('মোবাইল ডেটা চালু থাকলে বার্তা সেই কারণটি বলে (IP দোষ দেয় না)',
+        () async {
+      final r = await run(
+        reachable: false,
+        pingError: 'সার্ভার সাড়া দিচ্ছে না',
+        onMobile: true,
+      );
+      expect(r.checks.length, 1);
+      final c = r.checks.single;
+      expect(c.detail, contains('মোবাইল ডেটা'));
+      expect(c.detail, contains('192.168.100.119'));
+      expect(c.detail, isNot(contains('IP বদলে গেছে')));
+      expect(c.fix, SyncFix.none);
+    });
+
+    test('ওয়াইফাই না-থাকলে পরামর্শ = একই ওয়াইফাইয়ে আসা', () async {
+      final r = await run(
+        reachable: false,
+        onWifi: false,
+        pingError: 'সার্ভার সাড়া দিচ্ছে না',
+      );
+      // `network` সতর্কতা + একটাই নেটওয়ার্ক-ব্যর্থতা (ডাবল-কাউন্ট নয়)
+      final fails = r.checks.where((e) => e.isFail).toList();
+      expect(fails.length, 1);
+      expect(fails.single.id, DiagId.serverPing);
+      expect(fails.single.detail, contains('একই ওয়াইফাই'));
+      expect(r.checks.map((e) => e.id), contains(DiagId.network));
+    });
+
+    test('পোর্ট খোলা অথচ HTTP ভাঙলে → আলাদা `serverHttp` + Apache পরামর্শ',
+        () async {
+      final r = await run(
+        reachable: true,
+        pingError: 'সার্ভার সাড়া দিচ্ছে না',
+      );
+      expect(r.checks.length, 1);
+      final c = r.checks.single;
+      expect(c.id, DiagId.serverHttp);
+      expect(c.detail, contains('Apache'));
+      expect(r.passed.map((e) => e.id), contains(DiagId.serverPing));
     });
 
     test('একটি ব্যর্থ হলেও বাকিগুলোর ফলও আসে', () async {

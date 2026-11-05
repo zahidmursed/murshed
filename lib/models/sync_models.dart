@@ -256,7 +256,12 @@ enum DiagStatus { ok, warn, fail }
 enum DiagId {
   serverUrl,
   network,
+
+  /// সোজা TCP প্রোব (হোস্ট:পোর্ট খোলা কি না)
   serverPing,
+
+  /// HTTP স্তরের সাড়া (`ping.php`) — প্রোব আলাদা জিনিস, তাই আইডিও আলাদা
+  serverHttp,
   serverDb,
   login,
   wifi,

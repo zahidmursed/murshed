@@ -206,15 +206,17 @@ class SyncService extends ChangeNotifier {
     final s = _settings;
     await refresh();
 
-    // ডিভাইস-পর্যায়ের দুটি পরীক্ষা সমান্তরালে — সময় বাঁচে
+    // ডিভাইস-পর্যায়ের পরীক্ষাগুলো সমান্তরালে — সময় বাঁচে
     final results = await Future.wait(<Future<Object?>>[
       onWifi(),
       serverReachable(),
       SyncDiagnostics.storageWritable(),
+      onMobileData(),
     ]);
     final wifi = results[0] as bool;
     final reachable = results[1] as bool;
     final storageOk = results[2] as bool;
+    final mobile = results[3] as bool;
 
     // সার্ভারের উত্তর (ping) — কেবল ঠিকানা থাকলে
     PingResult? ping;
@@ -244,6 +246,7 @@ class SyncService extends ChangeNotifier {
       ping: ping,
       pingError: pingError,
       storageOk: storageOk,
+      onMobile: mobile,
     );
     notifyListeners();
     return report;
@@ -421,6 +424,30 @@ class SyncService extends ChangeNotifier {
       final ifaces = await NetworkInterface.list(
           type: InternetAddressType.IPv4, includeLoopback: false);
       return ifaces.any((i) => i.name.toLowerCase().startsWith('wlan'));
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// মোবাইল ডেটা-ইন্টারফেসে ঠিকানা আছে কি না (Android: `rmnet*`, `ccmni*`,
+  /// `pdp*`, `mobile*`, `wwan*`)।
+  ///
+  /// **কেন দরকার:** ওয়াইফাই সংযুক্ত থাকা সত্ত্বেও ফোনে মোবাইল ডেটা চালু থাকলে
+  /// Android LAN ঠিকানা (`192.168.x.x`) মোবাইল রুটে পাঠাতে পারে — সেখানে সেই
+  /// ঠিকানা অর্থহীন, তাই TCP প্রোব ও HTTP দুটোই হ্যাং হয়, অথচ সার্ভার/Apache
+  /// ঠিক থাকে (মাপা ২০২৬-১১-০৪: ১১ মিনিট আগে ফোন একই ঠিকানায় 200 পেয়েছিল)।
+  /// ডায়াগনস্টিক এই পার্থক্যটি ব্যবহারকারীকে বলে দিতে পারে।
+  Future<bool> onMobileData() async {
+    try {
+      final ifaces = await NetworkInterface.list(
+          type: InternetAddressType.IPv4, includeLoopback: false);
+      const prefixes = [
+        'rmnet', 'r_rmnet', 'ccmni', 'ccnxi', 'pdp', 'mobile', 'wwan', 'gbr',
+      ];
+      return ifaces.any((i) {
+        final n = i.name.toLowerCase();
+        return prefixes.any((p) => n.startsWith(p));
+      });
     } catch (_) {
       return false;
     }

@@ -25,6 +25,24 @@ class SyncDiagnostics {
     }
   }
 
+  /// নেটওয়ার্ক-ব্যর্থতার বার্তা — কারণ অনুযায়ী, সাধারণ-সূত্রে নয়।
+  ///
+  /// মাপা (২০২৬-১১-০৪): ফোন ৪G+ওয়াইফাই দুইয়েই থাকলে `192.168.x` ঠিকানা
+  /// মোবাইল ডেটা দিয়ে বের হয়ে যায় → TCP প্রোব ও `ping.php` দুটোই হ্যাং, অথচ
+  /// Apache/IP/ফায়ারওয়াল সব ঠিক। আগে সেক্ষেত্রে "IP বদলে গেছে" দেখাত — ভুল।
+  static String _networkDetail(
+      {required bool onWifi, required bool onMobile, required String host}) {
+    if (!onWifi) {
+      return 'ফোন এই নেটওয়ার্কে নেই — PC-র সঙ্গে একই ওয়াইফাইয়ে আসুন';
+    }
+    if (onMobile) {
+      return 'মোবাইল ডেটাও চালু আছে — LAN ঠিকানা ($host) মোবাইল ডেটা দিয়ে '
+          'যায় না। মোবাইল ডেটা বন্ধ করে আবার চেষ্টা করুন।';
+    }
+    return 'সার্ভার-PC বন্ধ, IP বদলে গেছে, বা রাউটার ডিভাইস-থেকে-ডিভাইস ট্রাফিক '
+        'আটকে রেখেছে (AP isolation)।';
+  }
+
   /// পুরো ডায়াগনস্টিক চালায় (সব আলাদা আলাদা কাজ — একটি ব্যর্থ হলেও
   /// বাকিগুলো চলে, যাতে এক-ই ট্রুলেও অন্য সমস্যা লুকিয়ে না থাকে)।
   ///
@@ -44,6 +62,10 @@ class SyncDiagnostics {
     PingResult? ping,
     String? pingError,
     required bool storageOk,
+
+    /// মোবাইল ডেটা-ইন্টারফেসেও ঠিকানা আছে? (Android-এ `rmnet*`) — LAN IP-তে
+    /// ব্যর্থতার সবচেয়ে সাধারণ কারণ এটি, তাই বার্তায় সেটি আলাদা করে বলা হয়।
+    bool onMobile = false,
   }) async {
     final checks = <DiagCheck>[];
     final passed = <DiagCheck>[];
@@ -84,38 +106,60 @@ class SyncDiagnostics {
       ));
     }
 
-    // ---- ৩. সার্ভারে পৌঁছানো যায়? (ঠিকানা না থাকলে বাদ) ----
+    // ---- ৩+৪. সার্ভারে পৌঁছানো (TCP) ও সাড়া (HTTP) -------------------------
+    // ⚠️ আগে দুটোই `DiagId.serverPing` দিয়ে বসত, তাই **একটি নেটওয়ার্ক
+    // ব্যর্থতাই "২ টি সমস্যা" দেখাত** (মাপা ২০২৬-১১-০৪: ফোনে TCP প্রোব ৪ সে.-এ
+    // ফেল, `ping.php` ১২ সে.-এ TIMEOUT — অথচ ১১ মিনিট আগে ফোন একই ঠিকানায়
+    // 200 পেয়েছিল, সার্ভার/Apache/IP সব ঠিক)। এখন চারটি অবস্থা আলাদা, আর
+    // বার্তা কারণ অনুযায়ী ("IP বদলে গেছে" সবসময় সত্য নয়)।
+    final pingFailed = pingError != null && pingError.isNotEmpty;
+    final pingOk = ping != null;
+    final host = Uri.tryParse(serverUrl)?.host ?? '';
+
     if (serverUrl.trim().isNotEmpty) {
       if (reachable) {
         passed.add(const DiagCheck(
           id: DiagId.serverPing,
           status: DiagStatus.ok,
           label: 'সার্ভারে পৌঁছানো',
-          detail: 'সার্ভার চালু আছে',
+          detail: 'সার্ভার-কম্পিউটার চালু আছে',
+        ));
+      } else if (pingOk) {
+        // প্রোব ফল-নেগেটিভ: পোর্টে সোজা কানেক্ট আটকায় (ফায়ারওয়াল/অ্যান্টিভাইরাস),
+        // কিন্তু HTTP সাড়া পাওয়া গেছে — অর্থাৎ কাজ চলছে। লাল করা ভুল।
+        passed.add(const DiagCheck(
+          id: DiagId.serverPing,
+          status: DiagStatus.ok,
+          label: 'সার্ভারে পৌঁছানো',
+          detail: 'HTTP সাড়া পাওয়া গেছে (সোজা পোর্ট-প্রোব আটকেছে — সমস্যা নয়)',
         ));
       } else {
-        checks.add(const DiagCheck(
+        checks.add(DiagCheck(
           id: DiagId.serverPing,
           status: DiagStatus.fail,
           label: 'সার্ভারে পৌঁছানো',
-          detail: 'সার্ভার-কম্পিউটার বন্ধ, বা IP বদলে গেছে',
-          fix: SyncFix.tryOtherServer,
+          detail: _networkDetail(onWifi: onWifi, onMobile: onMobile, host: host),
+          fix: onWifi && !onMobile ? SyncFix.tryOtherServer : SyncFix.none,
           fixLabel: 'আগের ঠিকানা দেখুন',
+        ));
+      }
+
+      // পোর্ট খোলা অথচ HTTP সাড়া নেই → এটি **সার্ভার-পক্ষের** ব্যর্থতা,
+      // ফোনের নেটওয়ার্কের নয়; আলাদা আইডি, আলাদা পরামর্শ।
+      if (reachable && pingFailed) {
+        checks.add(DiagCheck(
+          id: DiagId.serverHttp,
+          status: DiagStatus.fail,
+          label: 'সার্ভারের উত্তর',
+          detail: '$pingError — পোর্ট খোলা আছে, কিন্তু Apache/PHP সাড়া দিচ্ছে না; '
+              'সার্ভারে XAMPP-র Apache চালু কি না দেখুন।',
+          fix: SyncFix.editServer,
+          fixLabel: 'ঠিকানা দেখুন',
         ));
       }
     }
 
-    // ---- ৪. সার্ভারের API ও ডাটাবেজ ----
-    if (pingError != null && pingError.isNotEmpty) {
-      checks.add(DiagCheck(
-        id: DiagId.serverPing,
-        status: DiagStatus.fail,
-        label: 'সার্ভারের উত্তর',
-        detail: pingError,
-        fix: SyncFix.editServer,
-        fixLabel: 'ঠিকানা দেখুন',
-      ));
-    } else if (ping != null) {
+    if (ping != null) {
       if (!ping.dbOk) {
         checks.add(const DiagCheck(
           id: DiagId.serverDb,
