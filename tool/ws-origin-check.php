@@ -9,6 +9,9 @@
  *   L1–L5   **লাইভ** Apache পথ — `api/ws_auth.php`-এ আসল POST (টোকেন
  *           `tool/.chat-tokens.json` থেকে; না থাকলে আগে
  *           `php tool/chat-test-users.php` → `… extra` → `… --dump-tokens`)।
+ *   L0b     প্রিফ্লাইট: টোকেন জীবিত কি না (`conversations_list.php` ২০০)। না-হলে
+ *           **একটাই লাল লাইন** + সমাধান, L1–L5 বাদ — আগে ক্রমভুলে ৪টি লাইন
+ *           `401 BAD_TOKEN`-এ লাল হত, Origin-ফিক্স ভাঙা বলে ভুল বোঝা যেত (মাপা)।
  *
  *   php tool/ws-origin-check.php
  *
@@ -51,6 +54,24 @@ foreach ($cases as $c) {
 }
 
 // ------------------------------------------------------------- B: লাইভ HTTP
+/** প্রিফ্লাইট: টোকেন দিয়ে একটি সহজ REST কল ২০০ দেয় কি না (HTTP কোড ফেরত)। */
+function rest200(string $token): int
+{
+    $ch = curl_init((getenv('BASE') ?: 'http://127.0.0.1/Jamiatussunnah_apps')
+        . '/api/conversations_list.php');
+    curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+    curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 8);
+    curl_setopt($ch, CURLOPT_TIMEOUT, 20);
+    curl_setopt($ch, CURLOPT_HTTPHEADER, [
+        'Accept: application/json',
+        'Authorization: Bearer ' . $token,
+    ]);
+    curl_exec($ch);
+    $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+    curl_close($ch);
+    return $code;
+}
+
 $tokFile = __DIR__ . '/.chat-tokens.json';
 $token = null;
 if (is_file($tokFile)) {
@@ -83,6 +104,19 @@ if ($token === null) {
         $json = is_string($out) ? json_decode($out, true) : null;
         return ['http' => $code, 'json' => is_array($json) ? $json : []];
     };
+
+    $alive = rest200($token);
+    if ($alive !== 200) {
+        // আগের ব্যর্থতা ৪টি লাইনে মিশে যেত (`401 BAD_TOKEN`) — অথচ কারণ ছিল
+        // ক্রম: অন্য গেট (`admin-inbox`/`chat-smoke`) টেস্ট-ইউজার মুছে ফেলে,
+        // `tool/.chat-tokens.json`-এ পুরোনো বাতিল টোকেন থেকে যায়। এখন একটিই
+        // স্পষ্ট লাল লাইন + সমাধান, L1–L5 বাদ (লাল নয়, যাচাই-অসম্পূর্ণ)।
+        $gate('L0b', 'টোকেন জীবিত? (`conversations_list.php` ২০০ প্রত্যাশিত)', false,
+            'http=' . $alive . ' — আগে: php tool/chat-test-users.php && php tool/chat-test-users.php extra'
+                . ' && php tool/chat-test-users.php --dump-tokens · L1–L5 বাদ');
+        echo "\n" . ($fails === 0 ? "WS_ORIGIN_GATES_PASS\n" : "WS_ORIGIN_GATE_FAILURES=" . $fails . "\n");
+        exit(1);
+    }
 
     $r = $post(['origin' => 'https://evil.example.com']);
     $gate('L1', 'পাবলিক ডোমেইনের Origin → ৪০৩ BAD_ORIGIN',
