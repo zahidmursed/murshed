@@ -11,7 +11,12 @@
 (মার্কার-প্রমাণ, arm64 ও armv7 দুই `libapp.so`-তে মাপা: `hidden_at`=৭, `serverHttp`=১,
 "সংশোধন করুন"/"সবার কাছ থেকে ফিরিয়ে নিন"/"মোবাইল ডেটাও চালু"=১, আর
 "এই বার্তাটি ফিরিয়ে নেওয়া হয়েছে"=১ — +75-এ শেষটি **০** ছিল)। ফোনে Settings →
-“আপডেট চেক করুন” থেকে **৭৬** দেখে নিন।
+**“আপডেট”** বোতামে চাপ দিন (Cloud Sync স্ক্রিনে একই কাজের বোতামের লেখা
+**“আপডেট যাচাই করুন”**) → নতুন বিল্ড থাকলে ডায়ালগে আসে
+**«সংস্করণ: v2.1.2 (বিল্ড 76)»**। ⚠️ ইতিমধ্যে ৭৬ চললে স্ন্যাকবার শুধু
+«সর্বশেষ সংস্করণ (2.1.2) চলছে ✓» দেখায় — **সেখানে বিল্ড নম্বর ছাপে না**
+(`update_flow.dart:62-67`), তাই ৭৬-এ আছেন কি না সে পথে মাপা যায় না; নিচের
+আচরণ-যাচাই (রি-কলের ছায়া-লেখা) বা PC-তে `php tool/apk-abi-check.php` ব্যবহার করুন।
 
 **শর্ত (না-হলে লাইভ অংশই চলবে না)**
 
@@ -29,7 +34,7 @@
 
 | ধাপ | লক্ষণ (পাস) | না-মিললে |
 |---|---|---|
-| অ্যাপ খুললে আপডেট-নোটিশ / Settings → “আপডেট চেক করুন” | সংস্করণ **2.1.2+76** দেখায়, APK ৩৭,৪২৩,০৬৫ বাইট (arm64) | `php tool/apk-abi-check.php` — B15/B16 দেখে বলবে কোন ভ্যারিয়েন্ট আটকে আছে |
+| অ্যাপ খুললে আপডেট-নোটিশ / Settings → **আপডেট** (Cloud Sync → **আপডেট যাচাই করুন**) | ডায়ালগে **«সংস্করণ: v2.1.2 (বিল্ড 76)»**, ডাউনলোড ~৩৭,৪২৩,০৬৫ বাইট (arm64) | `php tool/apk-abi-check.php` — B15/B16 দেখে বলবে কোন ভ্যারিয়েন্ট আটকে আছে |
 | চ্যাটে গিয়ে 📎 → একটি **ছবি** পাঠান, ওপাশের ফোনে ট্যাপ করুন | অ্যাপ খোলে (কালো স্ক্রিন/“খোলা যায়নি” নয়) | +72 ও আগের বিল্ডে এটি ভাঙা ছিল (FileProvider-রুট নেই) — +73 থেকে ঠিক; না-খুললে `php tool/apk-fileprovider-check.php` (P0–P4) |
 | একইভাবে **PDF**, **.docx**, **.xlsx**, **.txt** | প্রতিটি উপযুক্ত ভিউয়ার/অ্যাপে খোলে | খোলার অ্যাপ না-থাকলে সিস্টেম ডায়ালগ আসবে — সেটি বাগ নয় |
 | মাঝপথে ইন্টারনেট বন্ধ করে আবার চালু | আপলোড যেখান থেকে থেমেছিল **সেখান থেকে** চলবে (প্রগ্রেস শূন্য থেকে নয়) | `php tool/file-check.php` (A1–A26c) সার্ভার-পক্ষ মাপে |
@@ -90,19 +95,28 @@
 
 ## ৬) মাপা-হিসাব (এই রাউন্ডে যা সবুজ)
 
-`bash tool/gate-chain.sh` — এক রানে: `realtime-check` **R0–R28b** ·
-`browser-call-check` **B1–B18** · `message-controls-check` **ME1–ME14** ·
-`admin-inbox-check` **A1–A25** · `call-check` **K0–K17** · `chat-smoke` ·
-শেষে `test_users_বাকি = 0` ·
-`flutter analyze` **০ issue** · `flutter test` **৪৮৫ পাস / ২ স্কিপ / ০ ফেল**
-(নতুন `test/message_controls_test.dart` ৬টি · `test/sync_diagnostics_test.dart` **২৮টি**,
-সেতে নতুন ৫টি কেস · `test/recalled_notice_test.dart` ৬টি + `test/thread_recall_test.dart` ১টি) · `php tool/bangla-text-check.php --selftest` →
-`SELFTEST_PROVES_RULES_BITTEN` · `apk-fileprovider-check` **P0–P4** + `--selftest` ·
-`apk-abi-check` **B1–B16** (+76 লাইভ, বিল্ড ২০২৬-১১-০৫ ১০:৫৪; `latest.apk`↔arm64 ভ্যারিয়েন্ট
-equated sha256, `aapt versionCode='2076'`, সাইনিং-ফিঙ্গারপ্রিন্ট `8591E443…` = পুরোনো
-রিলিজের সঙ্গে এক → আপডেট-ইনস্টল হবে) · realtime `/health`
-`faults=0, tail_fails=0` · `tool/message-controls-migrate.php --verify`
-`MESSAGE_CONTROLS_SCHEMA_OK`।
+**যা `bash tool/gate-chain.sh`-এর ভেতর আছে** (এক রানে; মাপা ১১:০৫ →
+`GATE_CHAIN_ALL_GREEN`): প্রিফ্লাইট (সার্ভড API 401 + realtime `/health`) → লেখার গেট →
+টেস্ট-ইউজার → `realtime-check` **R0–R28b** → `browser-call-check` **B1–B18** →
+`message-controls-check` **ME1–ME14** → `admin-inbox-check` **A1–A25** →
+`call-check` **K0–K17** → `chat-smoke` → ক্লিনআপ `test_users_বাকি = 0`।
+
+**যা চেইনে নেই — আলাদা কমান্ডে মাপা (এই রাউন্ডে সবুজ):**
+
+| কমান্ড | ফল |
+|---|---|
+| `flutter analyze` · `flutter test` | **০ issue** · **৪৮৫ পাস / ২ স্কিপ / ০ ফেল** (নতুন `message_controls_test` ৬ · `sync_diagnostics_test` ২৮, সেতে ৫ কেস · `recalled_notice_test` ৬ · `thread_recall_test` ১) |
+| `php tool/apk-abi-check.php` | **B1–B16** সবুজ (+76 লাইভ, বিল্ড ২০২৬-১১-০৫ ১০:৫৪; `latest.apk`↔arm64 ভ্যারিয়েন্টের sha256 সমান, `aapt versionCode='2076'`, সাইনিং-ফিঙ্গারপ্রিন্ট `8591E443…` = পুরোনো রিলিজের সঙ্গে এক → আপডেট-ইনস্টল হবে) |
+| `php tool/apk-fileprovider-check.php` | **P0–P4** তিন ABI-তে + `--selftest` → S1 (ফাঁকা-পাস নয়) |
+| `php tool/message-controls-migrate.php --verify` | `MESSAGE_CONTROLS_SCHEMA_OK` |
+| `php tool/bangla-text-check.php --selftest` | `SELFTEST_PROVES_RULES_BITTEN` |
+| realtime `/health` | `faults=0, tail_fails=0, sweep_ok=63` |
+
+**বুট-পরের একটি নীরব জানালা (মাপা):** সার্ভার চালুর পর MySQL ওঠার আগে ~২ মিনিট
+(০৮:৫৫:৪২–০৮:৫৭:৪৬) `TAIL_FAIL DB_ERROR` ১৬ বার + `SWEEP_FAIL` ১ বার লগ হয়েছে,
+পরে স্বয়ংক্রিয় রিকভারি। `/health`-এর `sweep_fails=2` সেই কাউন্টার (`server.js:455`
+শুধু ১ম/১০ম বার ছাপে, তাই লগে একটিই লাইন)। ফোন সেই জানালাতে বার্তা দেরিতে পেত —
+বুট-ক্রম (MySQL → realtime) সাজানো মূল্যে প্রতিকার।
 
 **অ-যাচাই (আপনারা ছাড়া হবে না):** ফোনে 📎 খোলা, **২) ডায়াগনস্টিকের তিনটি ঘটি**
 (মোবাইল-ডেটা বার্তা / প্রোব ফল-নেগেটিভ / Apache-পরামর্শ), **৪) টেবিলের বার্তা-কন্ট্রোল**,
@@ -110,7 +124,7 @@ equated sha256, `aapt versionCode='2076'`, সাইনিং-ফিঙ্গা
 
 **জ্ঞাত-সীমা — বাগ বলবেন না, টাস্ক নম্বরসহ জানাবেন:** #৭১ খোলা প্যানেল-থ্রেডে
 এডিট/রি-কল নিজে থেকে বসে না (রিলোডে বসে) · #৭২ বাবলে উদ্ধৃতি-লাইন দেখানো হয় না ·
-#৭৩ সার্ভড কপি বনাম ট্র্যাকড সোর্স ৮ ফাইলে অমিল।
+#৭৩ সার্ভড কপি বনাম ট্র্যাকড সোর্স ৯ ফাইলে অমিল (মাপা ১১:১০): `api/call_create.php` সার্ভডে ১৭৯ লাইন/ফোর্স-এন্ড-কোড ২, সোর্সে ১৫৭ লাইন/০ — **সার্ভড-ই এগিয়ে**; `admin/registrations.php` সোর্সে আছে, লাইভে **404**; `admin/{users,attendance,student,_guard,_layout,style.css,assets/rtc.js}` differ; `admin/call_clean.php` ও `admin/teacher_sticker_report.php` শুধু-সার্ভড।
 ✅ **#৭৫ (রি-কলের ছায়া-লেখা) এখন +76-এ** (মার্কার: libapp.so-তে «এই বার্তাটি ফিরিয়ে
 নেওয়া হয়েছে» UTF-16LE-এ ১ হিট; +75-এ ০) — সংস্করণ ৭৬ না-নেওয়া পর্যন্ত ফোনে পুরোনো
 আচরণই দেখাবে, সেটি তখন বাগ নয়।
