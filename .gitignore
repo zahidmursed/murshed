@@ -124,3 +124,9 @@ tool/.inband*.out
 tool/.run-inband*.sh
 tool/.restart-inband.out
 tool/.neg-probe-gates.out
+
+# Separate project (junction to ../nurehera.com); not part of this repo
+/nurehera.com/
+
+# Scratch commit-message files (gate-then-commit flow)
+tool/.msg-*.txt
