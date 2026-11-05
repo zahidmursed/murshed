@@ -82,6 +82,9 @@ run 'admin-inbox' php tool/admin-inbox-check.php
 note 'কল-স্টেট (K0–K20)'
 run 'call-check' php tool/call-check.php
 
+note 'পুল-কার্সর (C1–C6)'
+run 'pull-cursor' php tool/pull-cursor-check.php
+
 note 'টেস্ট-ইউজার (তৃতীয়বার — chat-smoke-এর আগে)'
 mkusers
 
