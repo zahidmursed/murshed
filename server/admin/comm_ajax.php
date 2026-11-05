@@ -16,7 +16,9 @@
  *     স্ক্রিপ্ট-ইনজেকশনের নতুন পথও খোলে না; পাতা দিকে `textContent` ব্যবহার হয়।
  *
  * অ্যাকশন: `overview` `people` `calls` `conversations` `thread`
- *           (`thread`-এ `conv` বাধ্যতামূলক, `after=<seq>` দিলে শুধু নতুন বার্তা)
+ *           (`thread`-এ `conv` বাধ্যতামূলক; `after=<seq>` দিলে শুধু নতুন বার্তা,
+ *            `since_evt=<message_events.id>` দিলে **ইন-প্লেস** বদলও — সংশোধন/
+ *            রি-কল `seq` বাড়ায় না, তাই আলাদা কার্সর; উত্তরে `max_evt`/`changes[]`)
  */
 declare(strict_types=1);
 
@@ -169,8 +171,63 @@ if ($action === 'thread') {
         $rw['deleted'] = !empty($rw['deleted_at']);
     }
     unset($rw);
+
+    // ---- ইন-প্লেস বদল (টাস্ক #৭১) -----------------------------------------
+    // এডিট/রি-কলে `seq` বাড়ে না, তাই `after=<seq>` কার্সর সেগুলো ফেরায় না —
+    // খোলা প্যানেল-থ্রেড রিলোড ছাড়া বদলাত না। `message_events`-এর নিজস্ব
+    // AUTO_INCREMENT id-ই এখানে কার্সর (`since_evt`), রিয়েলটাইম-টেইলের মতোই।
+    $sinceEvt = isset($_GET['since_evt']) ? max(0, (int)$_GET['since_evt']) : 0;
+    $changes = [];
+    $maxEvt = $sinceEvt;
+    if (!array_key_exists('since_evt', $_GET)) {
+        // প্রথম কল: কার্সরই শুধু ঠিক করা হয় (পুরোনো ইভেন্ট পুনরায় পাঠানো হয় না)
+        $mx = $db->prepare('SELECT COALESCE(MAX(id), 0) AS m FROM message_events
+                              WHERE conversation_id = ?');
+        $mx->bind_param('s', $convId);
+        $mx->execute();
+        $maxEvt = (int)$mx->get_result()->fetch_assoc()['m'];
+        $mx->close();
+    } else {
+        $ev = $db->prepare('SELECT id, message_seq, type FROM message_events
+                              WHERE conversation_id = ? AND id > ?
+                              ORDER BY id ASC LIMIT 200');
+        $ev->bind_param('si', $convId, $sinceEvt);
+        $ev->execute();
+        foreach ($ev->get_result() as $e) {
+            $maxEvt = max($maxEvt, (int)$e['id']);
+            $changes[(int)$e['message_seq']] = [
+                'id'    => (int)$e['id'],
+                'seq'   => (int)$e['message_seq'],
+                'type'  => (string)$e['type'],
+            ];
+        }
+        $ev->close();
+    }
+    if ($changes) {
+        // বদলানো সারির সাম্প্রতিক ছবি (group-এই লেখাসহ; direct-এ কেবল চিহ্ন)
+        $seqs = array_keys($changes);
+        $in = implode(',', array_fill(0, count($seqs), '?'));
+        $tt = str_repeat('i', count($seqs));
+        $ms = $db->prepare('SELECT m.seq, m.kind, m.body, m.deleted_at, m.edited_at'
+            . ' FROM messages m WHERE m.conversation_id = ? AND m.seq IN (' . $in . ')');
+        $args = array_merge([$convId], $seqs);
+        $ms->bind_param('s' . $tt, ...$args);
+        $ms->execute();
+        foreach ($ms->get_result() as $r2) {
+            $sq = (int)$r2['seq'];
+            $changes[$sq]['deleted'] = !empty($r2['deleted_at']);
+            $changes[$sq]['edited']  = !empty($r2['edited_at']);
+            $changes[$sq]['kind']    = (string)$r2['kind'];
+            // 🔒 N-১৩: direct হলে `body` কী-ই থাকবে না (কুয়েরিতেই তোলা হয়নি)
+            if ($wantBody) { $changes[$sq]['body'] = (string)$r2['body']; }
+        }
+        $ms->close();
+        $changes = array_values($changes);
+    }
+
     out(['ok' => true, 'at' => date('c'), 'kind' => $conv['kind'], 'title' => $conv['title'],
          'last_seq' => (int)$conv['last_msg_seq'], 'privacy' => $wantBody ? 'group_content' : 'metadata_only',
+         'max_evt' => $maxEvt, 'changes' => $changes,
          'messages' => $rows]);
 }
 

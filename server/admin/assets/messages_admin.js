@@ -21,6 +21,10 @@
   var CONV = S.getAttribute('data-conv') || '';
   var LIST = S.getAttribute('data-list') || '';
   var MAX = parseInt(S.getAttribute('data-max') || '0', 10) || 0;
+  // `message_events.id` কার্সর — এডিট/রি-কল `seq` বাড়ায় না, তাই ইন-প্লেস বদল
+  // এই কার্সরেই আসে (টাস্ক #৭১)। null = এখনো initialized নয় (প্রথম কলে শুধু
+  // কার্সর নেওয়া হয়, পুরোনো ইভেন্ট পুনরায় প্রয়োগ হয় না)।
+  var EVT = null;
   var TICK = 8000;
   var auto = true;
   var timer = null;
@@ -192,10 +196,46 @@
     host.appendChild(b);
     return b;
   }
+  // ইন-প্লেস বদল (সংশোধন/রি-কল) বর্তমান বাবলে বসায় — নতুন বার্তা নয়, তাই
+  // `after=<seq>` ডেল্টায় এসব আসে না (টাস্ক #৭১)।
+  function applyChanges(changes, privacy) {
+    var host = $('threadBubbles');
+    if (!host || !changes || !changes.length) { return 0; }
+    var touched = 0;
+    changes.forEach(function (c) {
+      var b = host.querySelector('.msg-bubble[data-seq="' + c.seq + '"]');
+      if (!b) { return; }                       // এই seq এখনো দেখানো হয় না
+      touched++;
+      var isDel = c.type === 'deleted' || c.deleted === true;
+      if (isDel) { b.setAttribute('data-deleted', '1'); }
+      if (c.kind) { b.setAttribute('data-kind', String(c.kind)); }
+      if (privacy === 'group_content' && typeof c.body === 'string') {
+        var t = b.querySelector('.txt');
+        if (t) {
+          t.textContent = c.body;
+          if (isDel) { t.classList.add('muted'); }
+        }
+        b.setAttribute('data-search', c.body.toLowerCase());
+      }
+      var meta = b.querySelector('.meta-line');
+      if (!meta) { return; }
+      var label = isDel ? 'মোছা' : 'সংশোধিত';
+      var has = false;
+      $all('.tag', meta).forEach(function (s) {
+        if (String(s.textContent || '').indexOf(label) >= 0) { has = true; }
+      });
+      if (!has) { meta.appendChild(el('span', 'tag' + (isDel ? ' warn' : ''), label)); }
+      b.setAttribute('data-edited', (c.edited || c.type === 'edited') ? '1'
+        : (b.getAttribute('data-edited') || '0'));
+    });
+    return touched;
+  }
   function refreshThread() {
     if (!CONV || busy.thread) { return; }
     busy.thread = true;
-    get({ action: 'thread', conv: CONV, after: MAX }, function (j) {
+    var params = { action: 'thread', conv: CONV, after: MAX };
+    if (EVT !== null) { params.since_evt = EVT; }   // প্রথম কলে কার্সর-ইনিশিয়ালাইজ
+    get(params, function (j) {
       if (!j || !j.ok) { return; }
       var added = 0, stick = nearBottom();
       (j.messages || []).forEach(function (m) {
@@ -214,6 +254,9 @@
           toast('✉️ ' + added + ' টি নতুন বার্তা', 'ok');
         }
       }
+      var touched = applyChanges(j.changes || [], j.privacy);
+      if (touched > 0) { applyFilter(); }
+      if (typeof j.max_evt === 'number') { EVT = j.max_evt; }
       stamp();
     }, function () { busy.thread = false; });
   }

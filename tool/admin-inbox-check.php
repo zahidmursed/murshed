@@ -21,6 +21,8 @@
  *       comm.css/লাইভ-লেয়ার ওয়্যারিং ও CSS সার্ভ হওয়া
  *  A21/A22 **`chat_files.php?format=json`**: অ্যাডমিনকে বৈধ শুধু-পড়া JSON,
  *       শিক্ষক JSON মোডেও কিছু পায় না
+ *  A26–A29 **লাইভ ডেল্টায় ইন-প্লেস বদল** (`since_evt` → `changes[]`; #৭১):
+ *           সংশোধন/রি-কল বিনা-নতুন-seq-এ ফেরে, direct-এ লেখা নেই, JS কার্সর খরচ করে
  *  A23–A25 **বার্তা-কন্ট্রোল**: সংশোধিত বার্তায় API/পাতায় `edited`+«সংশোধিত»
  *       ব্যাজ, আর ১-to-১ বার্তা সংশোধনের পরও N-১৩ অক্ষুণ্ণ (লেখা ফেরে না)
  *
@@ -340,6 +342,80 @@ $gate('A25', 'N-১৩ এডিটের পরও অক্ষুণ্ণ (AP
       && json_decode($thrD2['body'], true)['privacy'] === 'metadata_only',
     'api_leak=' . var_export(strpos($thrD2['body'], 'এডিটের পরের') !== false, true) .
     ' page_leak=' . var_export(strpos($pageD2['body'], 'এডিটের পরের') !== false, true));
+
+// ---------------------------------------------------------------------------
+// A26–A29: লাইভ ডেল্টায় **ইন-প্লেস** বদল (সংশোধন/রি-কল) — টাস্ক #৭১
+// আগের সমস্যা: `thread` শুধু `seq > after` ফেরাত, অথচ এডিট/রি-কলে `seq` বাড়ে
+// না → খোলা প্যানেল-থ্রেডে ট্যাগ/লেখা রিলোড ছাড়া বদলাত না।
+// ---------------------------------------------------------------------------
+$liveTxt = 'A২৬ লাইভ-ডেল্টা';
+$lSend = apiPost("$BASE/api/messages_send.php",
+    ['conversation_id' => $group, 'client_msg_id' => uuid(), 'body' => $liveTxt . ' (মূল)'], $aTok);
+$lSeq = (int)($lSend['json']['seq'] ?? 0);
+apiPost("$BASE/api/messages_edit.php",
+    ['conversation_id' => $group, 'seq' => $lSeq, 'body' => $liveTxt . ' (সংশোধিত)'], $aTok);
+$lj = json_decode(req("$AJAX?action=thread&conv=" . rawurlencode($group)
+    . '&after=' . $lSeq . '&since_evt=0', null, $jarA)['body'], true);
+$lch = null;
+foreach ((array)($lj['changes'] ?? []) as $c) {
+    if ((int)($c['seq'] ?? 0) === $lSeq) { $lch = $c; }
+}
+$gate('A26', 'লাইভ ডেল্টা: seq না-বাড়লেও সংশোধন changes[]-এ (নতুন লেখাসহ)',
+    $lSeq > 0 && is_array($lch) && ($lch['type'] ?? '') === 'edited'
+      && strpos((string)($lch['body'] ?? ''), '(সংশোধিত)') !== false
+      && count((array)($lj['messages'] ?? [])) === 0
+      && (int)($lj['max_evt'] ?? 0) > 0,
+    'seq=' . $lSeq . ' changes=' . count((array)($lj['changes'] ?? []))
+    . ' messages=' . count((array)($lj['messages'] ?? []))
+    . ' max_evt=' . (int)($lj['max_evt'] ?? 0));
+
+// রি-কল (everyone): কার্সর এগোনো-পরে শুধু এই ইভেন্টটাই ফিরবে
+$lDelRaw = req("$AJAX?action=thread&conv=" . rawurlencode($group)
+    . '&after=' . $lSeq . '&since_evt=' . (int)($lj['max_evt'] ?? 0), null, $jarA);
+apiPost("$BASE/api/messages_delete.php",
+    ['conversation_id' => $group, 'seq' => $lSeq, 'mode' => 'everyone'], $aTok);
+$afterDel = json_decode(req("$AJAX?action=thread&conv=" . rawurlencode($group)
+    . '&after=' . $lSeq . '&since_evt=' . (int)($lj['max_evt'] ?? 0), null, $jarA)['body'], true);
+$dch = null;
+foreach ((array)($afterDel['changes'] ?? []) as $c) {
+    if ((int)($c['seq'] ?? 0) === $lSeq && ($c['type'] ?? '') === 'deleted') { $dch = $c; }
+}
+$fullAfter = json_decode(req("$AJAX?action=thread&conv=" . rawurlencode($group)
+    . '&after=0', null, $jarA)['body'], true);
+$softRow = null;
+foreach ((array)($fullAfter['messages'] ?? []) as $rw) {
+    if ((int)($rw['seq'] ?? 0) === $lSeq) { $softRow = $rw; }
+}
+$gate('A27', 'লাইভ ডেল্টা: রি-কল changes[]-এ deleted, সফট-সারি অক্ষত (row মুছে না)',
+    is_array($dch) && ($dch['deleted'] ?? null) === true
+      && is_array($softRow) && ($softRow['deleted'] ?? null) === true,
+    'changes=' . count((array)($afterDel['changes'] ?? []))
+    . ' সারি-অবস্থান=' . var_export(is_array($softRow), true)
+    . ' deleted=' . var_export($softRow['deleted'] ?? null, true));
+
+// 🔒 N-১৩: changes[]-ও লেখা ফেরাতে পারবে না — direct-এ body NULL/অনুপস্থিত
+apiPost("$BASE/api/messages_edit.php",
+    ['conversation_id' => $direct, 'seq' => 1, 'body' => 'লাইভ-ডেল্টার ১-to-১ লেখা'], $aTok);
+$ldRaw = req("$AJAX?action=thread&conv=" . rawurlencode($direct)
+    . '&after=0&since_evt=0', null, $jarA);
+$ldj = json_decode($ldRaw['body'], true);
+$bodyLeak = false;
+foreach ((array)($ldj['changes'] ?? []) as $c) {
+    if (array_key_exists('body', (array)$c) && (string)$c['body'] !== '') { $bodyLeak = true; }
+}
+$gate('A28', 'N-১৩ ডেল্টাতেই অক্ষুণ্ণ: direct changes[]-তে লেখা নেই',
+    ($ldj['privacy'] ?? '') === 'metadata_only' && !$bodyLeak
+      && strpos($ldRaw['body'], 'লাইভ-ডেল্টার') === false,
+    'privacy=' . ($ldj['privacy'] ?? '-') . ' changes=' . count((array)($ldj['changes'] ?? []))
+    . ' leak=' . var_export($bodyLeak, true));
+
+$admJs = req("$BASE/admin/assets/messages_admin.js");
+$gate('A29', 'লাইভ লেয়ার ডেল্টা-কার্সর খরচ করে (since_evt + applyChanges সার্ভ হয়)',
+    $admJs['code'] === 200 && strpos($admJs['body'], 'since_evt') !== false
+      && strpos($admJs['body'], 'applyChanges') !== false,
+    'HTTP ' . $admJs['code'] . ' since_evt='
+    . var_export(strpos($admJs['body'], 'since_evt') !== false, true)
+    . ' applyChanges=' . var_export(strpos($admJs['body'], 'applyChanges') !== false, true));
 
 // দুই পাতাতেই নতুন শেয়ার্ড লেয়ার + লাইভ পল যুক্ত — সেটি সার্ভ হচ্ছে কি না
 $msgPage = req("$BASE/admin/messages.php", null, $jarA);
