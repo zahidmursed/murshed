@@ -53,6 +53,15 @@ class CallService extends ChangeNotifier {
   bool speakerOn = false;
   bool muted = false;
 
+  /// ব্যবহারকারী নিজে টগল করেছেন কি না — করলে তাঁর ইচ্ছে-ই শেষ কথা, কোনো
+  /// ডিফল্ট আর ওপর থেকে লেখে না (গ্রুপে ডিফল্ট চালু, ১-to-১-এ বন্ধ)।
+  bool? _speakerUserChoice;
+
+  /// গ্রুপ-রিং "ধরুন" চাপা **ব্যর্থ** হয়েছে কেন — `permission_denied` /
+  /// `media_error`, না-থাকলে null। সার্ভারে `end_reason`-এ যায়, তাই পরেরবার
+  /// প্যানেল/DB থেকেই বোঝা যায় "যোগ দেয়নি" না "দিয়েও শোনেনি" (টাস্ক #৮১)।
+  String? joinBlocked;
+
   /// UI-তে দেখানো: সংযুক্ত পিয়ারের নাম (যে কোনো দিক থেকে দেখানো)
   String peerName = '';
   String convId = '';
@@ -343,6 +352,7 @@ class CallService extends ChangeNotifier {
     final mic = await PermissionHelper.requestMicrophone();
     if (mic != MicResult.granted) {
       lastError = PermissionHelper.message(mic);
+      joinBlocked = 'permission_denied';
       await decline();
       return;
     }
@@ -367,18 +377,20 @@ class CallService extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// ক্যালি: অস্বীকার
-  Future<void> decline() async {
+  /// ক্যালি: অস্বীকার। [reason] দিলে সেটি, না-দিলে আগে-ধরা `joinBlocked`
+  /// সার্ভারে `end_reason`-এ লেখে — "ধরেনি" আর "দিয়েও মিডিয়া খোলেনি" আলাদা
+  /// করার জন্য (টাস্ক #৮১); প্যানেল/DB থেকেই দেখা যায়।
+  Future<void> decline({String? reason}) async {
     if (machine.phase != CallPhase.incomingRinging) return;
     if (machine.isGroup) {
-      await declineGroup();
+      await declineGroup(reason: reason);
       return;
     }
     final id = machine.callId;
     machine.end(CallEndReason.declined);
     _sendSignalTo(machine.peerId ?? '', {'event': 'hangup', 'call_id': id ?? ''});
     await _teardown();
-    await _reportState('declined');
+    await _reportState('declined', endReason: reason ?? joinBlocked);
     notifyListeners();
   }
 
@@ -421,9 +433,31 @@ class CallService extends ChangeNotifier {
 
   Future<void> toggleSpeaker() async {
     speakerOn = !speakerOn;
-    try {
-      await Helper.setSpeakerphoneOn(speakerOn);
-    } catch (_) {/* পুরোনো ডিভাইসে না চললেও কল চলবে */}
+    _speakerUserChoice = speakerOn;
+    await _setSpeakerRoute();
+  }
+
+  /// অডিও রাউটিং বসানো — **গ্রুপ কলে ডিফল্ট স্পিকার চালু**।
+  ///
+  /// কেন দরকার: গ্রুপ-পথে (`_ensureGroupLocalStream` + প্রতি-পিয়ার লিংক) স্পিকার
+  /// কখনোই সেট হতো না, আর `speakerOn`-এর ডিফল্ট `false` = ইয়ারপিস। ফোনে
+  /// "কল রিসিভ হয় কিন্তু কথা শোনা যায় না" রিপোর্টের সঙ্গে এটিই মেলে (টাস্ক #৮১);
+  /// ১-to-১-এ ইয়ারপিস-ডিফল্ট রাখা হয়েছে, কারণ দুই ফোন এক ঘরে স্পিকারে থাকলে
+  /// প্রতিধ্বনি + AEC-চার্ন হয়।
+  Future<void> _applySpeaker({required bool defaultOn}) async {
+    speakerOn = _speakerUserChoice ?? defaultOn;
+    await _setSpeakerRoute();
+  }
+
+  /// নেটিভ রাউটিং ডাক। ফেক-ইঞ্জিন বসানো টেস্টে প্লাগিন ছোঁয়া হয় না — `Helper`-এর
+  /// EventChannel binding-ছাড়া VM-তে আনক্যাচড-এরর দেয় (মাপা: পিওর-ডার্ট
+  /// `group_call_service_test.dart`), আর `_ensureGroupLocalStream`-ও একই নিয়ম মানে।
+  Future<void> _setSpeakerRoute() async {
+    if (peerEngineFactory == null) {
+      try {
+        await Helper.setSpeakerphoneOn(speakerOn);
+      } catch (_) {/* পুরোনো ডিভাইসে না চললেও কল চলবে */}
+    }
     notifyListeners();
   }
 
@@ -498,6 +532,11 @@ class CallService extends ChangeNotifier {
   @visibleForTesting
   bool skipPermissions = false;
 
+  /// টেস্টে পারমিশন **ব্যর্থ** দেখানোর ছিটকিনি (টাস্ক #৮১: "ধরুন" চাপলেও
+  /// চুপচাপ অস্বীকৃত হয়ে যাওয়ার পথটি মাপার জন্য)।
+  @visibleForTesting
+  bool denyPermissionsForTest = false;
+
   bool get isGroup => machine.isGroup;
   List<CallPeer> get groupPeers => machine.peers.values.toList();
 
@@ -534,7 +573,10 @@ class CallService extends ChangeNotifier {
       notifyListeners();
       return false;
     }
-    if (!await _ensurePermissions(mode)) return false;
+    if (!await _ensurePermissions(mode)) {
+      joinBlocked = 'permission_denied';
+      return false;
+    }
 
     final String callId;
     try {
@@ -581,6 +623,7 @@ class CallService extends ChangeNotifier {
       await _ensureGroupLocalStream(mode);
     } catch (e) {
       lastError = 'মাইক/ক্যামেরা তৈরি করা যায়নি: $e';
+      joinBlocked = 'media_error';
       for (final uid in invitees.keys) {
         _sendGroupSignal(uid, {'event': 'cancel'});
       }
@@ -588,14 +631,23 @@ class CallService extends ChangeNotifier {
       notifyListeners();
       return false;
     }
+    // গ্রুপ কলে স্পিকার ডিফল্ট চালু (#৮১) — ইয়ারপিসে ৩–৪ জনের কল প্রায়
+    // শোনা যায় না, আর গ্রুপ-পথে আগে কখনোই রাউটিং সেট হতো না।
+    await _applySpeaker(defaultOn: true);
     return true;
   }
 
   /// গ্রুপ রিং ধরা (আমন্ত্রিত পক্ষ)। offer-গুলো এর পর `roster` এলে নিজেই শুরু করি।
+  ///
+  /// 🔴 আগের আচরণ: পারমিশন/মিডিয়া ব্যর্থ হলে চুপচাপ `declineGroup()` → স্ক্রিন
+  /// বন্ধ হয়ে যেত, ক্যালি **কারণই দেখত না**, ওপাশের প্যানেলেও "অনুমতি আটকেছে"
+  /// ধরত না (টাস্ক #৮১)। এখন রিং-এই থাকে, `lastError`-এ কারণ দেখায়, "ধরুন"
+  /// আবার চাপা যায়; ব্যবহারকারী নিজে অস্বীকার করলে কারণটি `end_reason`-এ যায়।
   Future<void> acceptGroup() async {
     if (machine.phase != CallPhase.incomingRinging || !machine.isGroup) return;
     if (!await _ensurePermissions(machine.mode)) {
-      await declineGroup();
+      joinBlocked = 'permission_denied';
+      notifyListeners();
       return;
     }
     final now = DateTime.now();
@@ -603,21 +655,27 @@ class CallService extends ChangeNotifier {
       await _ensureGroupLocalStream(machine.mode);
     } catch (e) {
       lastError = 'মাইক/ক্যামেরা খোলা যায়নি: $e';
-      await declineGroup();
+      joinBlocked = 'media_error';
+      notifyListeners();
       return;
     }
+    joinBlocked = null;
     machine.selfJoined(now);
     _sendGroupSignal(creatorId, {'event': 'accept'});
     await _reportPeer('active');
+    // গ্রুপে স্পিকার ডিফল্ট চালু (#৮১) — যোগ দেওয়ার মুহূর্তেই রাউটিং সেট হয়
+    await _applySpeaker(defaultOn: true);
     notifyListeners();
   }
 
-  /// গ্রুপ রিং অস্বীকার
-  Future<void> declineGroup() async {
+  /// গ্রুপ রিং অস্বীকার। [reason] দিলে সেটি, না-দিলে আগে-ধরা `joinBlocked`
+  /// সার্ভারে `end_reason`-এ লেখে — যাতে "যোগ দেয়নি" আর "দিয়েও মিডিয়া খোলেনি"
+  /// প্যানেল/DB থেকেই আলাদা করা যায়।
+  Future<void> declineGroup({String? reason}) async {
     if (machine.phase != CallPhase.incomingRinging) return;
     _sendGroupSignal(creatorId, {'event': 'decline'});
     machine.end(CallEndReason.declined);
-    await _reportPeer('declined');
+    await _reportPeer('declined', endReason: reason ?? joinBlocked);
     await _teardownGroup();
     notifyListeners();
   }
@@ -715,6 +773,12 @@ class CallService extends ChangeNotifier {
   }
 
   Future<bool> _ensurePermissions(CallMode mode) async {
+    // টেস্ট-সিম: "অনুমতি আটকেছে" পথটি আসল প্লাগিন ছাড়াই মাপা যায় (#৮১)
+    if (denyPermissionsForTest) {
+      lastError = PermissionHelper.message(MicResult.permanentlyDenied);
+      notifyListeners();
+      return false;
+    }
     if (skipPermissions) return true;
     final mic = await PermissionHelper.requestMicrophone();
     if (mic != MicResult.granted) {
@@ -733,12 +797,16 @@ class CallService extends ChangeNotifier {
     return true;
   }
 
-  Future<void> _reportPeer(String state) async {
+  Future<void> _reportPeer(String state, {String? endReason}) async {
     final id = machine.callId;
     if (id == null || id.isEmpty) return;
     if (_peerReported == state) return; // ডুপ-লেখা সার্ভারে 200 deduped, তবু কমাই
     try {
-      await _api.chatPost('call_peer.php', {'call_id': id, 'state': state});
+      final body = <String, dynamic>{'call_id': id, 'state': state};
+      // কারণ ছাড়া লেখা পুরোনো সার্ভারও অস্বীকার করে না (`end_reason` ঐচ্ছিক)
+      final why = (endReason ?? joinBlocked)?.trim();
+      if (why != null && why.isNotEmpty) body['end_reason'] = why;
+      await _api.chatPost('call_peer.php', body);
       _peerReported = state;
     } on SyncApiException catch (e) {
       debugPrint('call_peer failed: ${e.code} ${e.message}');
@@ -754,6 +822,8 @@ class CallService extends ChangeNotifier {
     _groupLocal = null;
     creatorId = '';
     _peerReported = '';
+    _speakerUserChoice = null;
+    joinBlocked = null;
     try {
       await ls?.dispose();
     } catch (_) {}
@@ -980,10 +1050,8 @@ class CallService extends ChangeNotifier {
         _fail();
       }
     };
-    try {
-      await Helper.setSpeakerphoneOn(mode == CallMode.video ? true : speakerOn);
-      if (mode == CallMode.video) speakerOn = true;
-    } catch (_) {}
+    // ভিডিওতে স্পিকার-ডিফল্ট চালু (দৃশ্যমান মুখ), অডিও ১-to-১-এ ইয়ারপিস
+    await _applySpeaker(defaultOn: mode == CallMode.video);
   }
 
   /// রিমোট SDP বসানো + আগে ধরা ICE প্রার্থী ছাড়া।
@@ -1161,6 +1229,10 @@ class CallService extends ChangeNotifier {
     localRenderer = null;
     remoteRenderer = null;
     videoOn = false;
+    // স্পিকার-টগল **ঐ কলের** জন্য — পরের কলে মোড-ডিফল্ট থেকে আবার শুরু
+    // (গ্রুপে চালু, ১-to-১-এ ইয়ারপিস), না-হলে একবারের টগল চিরকলে লেগে থাকত
+    _speakerUserChoice = null;
+    joinBlocked = null;
     // P৯: গ্রুপ লিংকগুলোও একই সঙ্গে বন্ধ (১-to-১-এ খালি → অক্ষুণ্ণ আচরণ)
     await _teardownGroup();
   }

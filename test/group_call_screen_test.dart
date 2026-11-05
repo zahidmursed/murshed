@@ -6,6 +6,8 @@
 ///  * অ্যাপ-স্তরের ওয়ারিং: কোনো স্ক্রিন খোলা না-থাকলেও ডাক ধরা পড়ে (P৪-সংস্কার
 ///    ও P৫-এর নীতি mesh-েও বহাল)
 ///  * টাইলে প্রতি-ব্যক্তির অবস্থা (রিং/কথায়/ছেড়েছে) ও "ধরুন/অস্বীকার" বোতাম
+///  * মাইক আটকালে **স্ক্রিন খোলা থাকে + কারণ দেখায়** (#৮১) — চুপচাপ অস্বীকৃত
+///    হওয়া বাগের প্রতিরোধ; `call_peer.php`-এ তখন কিছুই লেখে না
 ///
 /// ⚠️ এখানে **আসল অডিও মাপা হয় না** (প্লাগিন VM-তে চলে না) — ৩+ ফোনে
 /// একসাথে কথা/প্রতিধ্বনি/CPU এখনো অ-যাচাই, `PLAN-GROUP-CALL-MESH.md` §৬।
@@ -94,6 +96,23 @@ void main() {
     expect(api.to('call_peer.php').last['state'], 'active');
     expect(calls.machine.phase, CallPhase.active);
     expect(find.text('কথায় আছে'), findsWidgets);
+  });
+
+  testWidgets('মাইক আটকালে স্ক্রিন খোলা থাকে + কারণ দেখায় (চুপচাপ অস্বীকার নয়)',
+      (tester) async {
+    // #৮১: আগের আচরণে `acceptGroup()` ব্যর্থ হলে `declineGroup()` ডাকত →
+    // স্ক্রিন পপ, কারণ অদৃশ্য, ওপাশের প্যানেলে শুধু "অস্বীকার" ধরা দিত
+    await ringAndSettle(tester);
+    calls.denyPermissionsForTest = true;
+
+    await tester.tap(find.text('ধরুন'));
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(find.byType(GroupCallScreen), findsOneWidget);
+    expect(find.textContaining('আবার চেষ্টা করুন'), findsOneWidget);
+    expect(find.byType(SnackBar), findsOneWidget);
+    expect(api.to('call_peer.php'), isEmpty); // 'declined' লেখা হয়নি
+    expect(calls.machine.phase, CallPhase.incomingRinging);
   });
 
   testWidgets('roster → টাইলে বাকিরা; একজন `bye` দিলে শুধু তার টাইল বদলায়',

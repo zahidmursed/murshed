@@ -135,7 +135,10 @@ class _GroupCallScreenState extends State<GroupCallScreen> {
     final active = c.machine.othersActive;
     switch (c.phase) {
       case CallPhase.incomingRinging:
-        return '${c.peerName} আপনাকে ডেকেছেন';
+        // #৮১: "ধরুন" ব্যর্থ হলে রিং থাকে — রি-ট্রাই সম্ভব বলে স্ক্রিনেই লেখা
+        return c.joinBlocked == null
+            ? '${c.peerName} আপনাকে ডেকেছেন'
+            : '${c.peerName} আপনাকে ডেকেছেন · আবার চেষ্টা করুন';
       case CallPhase.outgoingRinging:
         return active == 0
             ? 'ডাকা হচ্ছে… · $ringing জনের ফোনে'
@@ -284,7 +287,16 @@ class _GroupCallScreenState extends State<GroupCallScreen> {
             FloatingActionButton.extended(
               heroTag: 'group-accept',
               backgroundColor: Colors.green.shade700,
-              onPressed: () => calls.acceptGroup(),
+              onPressed: () async {
+                await calls.acceptGroup();
+                // ব্যর্থ হলে (পারমিশন/মিডিয়া) রিং-এই থাকে — কারণ স্ন্যাকবারেও
+                // দেখাতে হবে, নইলে উপরের সরু ব্যানার নজর এড়ায় (#৮১)
+                if (!mounted) return;
+                if (calls.joinBlocked != null) {
+                  _say(calls.lastError ??
+                      'মাইক চালু করা যায়নি — অনুমতি দিয়ে আবার চাপুন');
+                }
+              },
               icon: const Icon(Icons.call),
               label: const Text('ধরুন'),
             ),
