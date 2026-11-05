@@ -52,8 +52,12 @@ if ($res[0] === false) {
 $fresh = call_resolve_session($callId, $me);
 $peers = [];
 foreach (call_participants($callId) as $p) {
-    $peers[] = ['user_id' => (string)$p['user_id'], 'role' => (string)$p['role'],
-                'state'   => (string)$p['state']];
+    // `end_reason` = কেন ছেড়েছে/কেন যোগ দেয়নি (টাস্ক #৮১: ফোনে "ধরুন" ব্যর্থ
+    // হলে কারণটি এখানেই লেখে, তাই প্যানেল/DB থেকেই আলাদা করা যায়)
+    $peers[] = ['user_id'    => (string)$p['user_id'],
+                'role'       => (string)$p['role'],
+                'state'      => (string)$p['state'],
+                'end_reason' => $p['end_reason'] !== null ? (string)$p['end_reason'] : null];
 }
 json_out([
     'ok'            => true,

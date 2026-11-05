@@ -168,6 +168,12 @@
           to.appendChild(el('span', 'badge b-wait', 'গ্রুপ ' + (c.peer_count || 0) + ' জন'));
           to.appendChild(el('br'));
           to.appendChild(el('small', 'muted', (c.peer_names || '').slice(0, 60)));
+          // #৮১: প্রতি-ব্যক্তির অবস্থা + কারণ (`end_reason`) — «কে যোগ দেয়নি»
+          // বনাম «যোগ দিয়েও মিডিয়া খোলেনি» এখান থেকেই PC-তে দেখা যায়
+          if (c.peer_states) {
+            to.appendChild(el('br'));
+            to.appendChild(el('small', 'muted', String(c.peer_states).slice(0, 120)));
+          }
         } else {
           to.textContent = c.callee_name || '—';
         }

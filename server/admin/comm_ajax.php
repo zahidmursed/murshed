@@ -117,7 +117,16 @@ if ($action === 'calls') {
                                 WHERE p.call_id = c.id AND p.state <> 'declined') peer_count,
                               (SELECT GROUP_CONCAT(u3.full_name ORDER BY p2.joined_at SEPARATOR ', ')
                                  FROM call_participants p2 JOIN users u3 ON u3.id = p2.user_id
-                                WHERE p2.call_id = c.id AND p2.state <> 'declined') peer_names
+                                WHERE p2.call_id = c.id AND p2.state <> 'declined') peer_names,
+                              -- #৮১: **সবার** অবস্থা + কারণ (declined/missed-ও) —
+                              -- «কে যোগ দেয়নি» বনাম «যোগ দিয়েও মিডিয়া খোলেনি» এখানেই
+                              -- আলাদা হয়; নাম+অবস্থাই, ইমেইল/ফোন নয় (N-৪-সঙ্গত)
+                              (SELECT GROUP_CONCAT(
+                                     CONCAT(u4.full_name, ':', p3.state,
+                                            IFNULL(CONCAT('/', p3.end_reason), ''))
+                                     ORDER BY p3.role DESC, u4.full_name SEPARATOR ' · ')
+                                 FROM call_participants p3 JOIN users u4 ON u4.id = p3.user_id
+                                WHERE p3.call_id = c.id) peer_states
                          FROM call_sessions c
                          JOIN users u1 ON u1.id = c.caller_user_id
                          LEFT JOIN users u2 ON u2.id = c.callee_user_id

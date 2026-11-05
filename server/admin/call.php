@@ -87,7 +87,15 @@ $histRes = db()->query("SELECT c.id, c.mode, c.state, c.duration_s, c.end_reason
                                  WHERE p.call_id = c.id AND p.state <> 'declined') AS peer_count,
                                (SELECT GROUP_CONCAT(u3.full_name ORDER BY p2.joined_at SEPARATOR ', ')
                                   FROM call_participants p2 JOIN users u3 ON u3.id = p2.user_id
-                                 WHERE p2.call_id = c.id AND p2.state <> 'declined') AS peer_names
+                                 WHERE p2.call_id = c.id AND p2.state <> 'declined') AS peer_names,
+                               -- #৮১: সবার অবস্থা+কারণ (declined/missed-ও) — «যোগ দেয়নি»
+                               -- বনাম «মাইক/পারমিশন আটকেছে» এখান থেকেই আলাদা হয়
+                               (SELECT GROUP_CONCAT(
+                                      CONCAT(u4.full_name, ':', p3.state,
+                                             IFNULL(CONCAT('/', p3.end_reason), ''))
+                                      ORDER BY p3.role DESC, u4.full_name SEPARATOR ' · ')
+                                  FROM call_participants p3 JOIN users u4 ON u4.id = p3.user_id
+                                 WHERE p3.call_id = c.id) AS peer_states
                           FROM call_sessions c
                           JOIN users u1 ON u1.id = c.caller_user_id
                           LEFT JOIN users u2 ON u2.id = c.callee_user_id
@@ -354,6 +362,9 @@ layout_header('লাইভ অডিও কল (ব্রাউজার ↔ �
                 <?php if ($c['callee_user_id'] === null): ?>
                   <span class="badge b-wait">গ্রুপ <?= (int)$c['peer_count'] ?> জন</span><br>
                   <small style="color:var(--mut);"><?= h(mb_substr((string)$c['peer_names'], 0, 60)) ?></small>
+                  <?php if (!empty($c['peer_states'])): ?>
+                    <br><small style="color:var(--mut);"><?= h(mb_substr((string)$c['peer_states'], 0, 120)) ?></small>
+                  <?php endif; ?>
                 <?php else: ?>
                   <?= h($c['callee_name']) ?>
                 <?php endif; ?>

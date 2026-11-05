@@ -25,6 +25,8 @@
  *  B17 অ্যাডমিন «জোর করে শেষ» (call_force_end): রাজ্য+end_reason, সিগন্যাল
  *      আউটবক্স, ডেডাপ/নন-এক্সিস্টেন্ট নিরাপদ, ফর্মে CSRF
  *  B18 tail: call_signals → `signals[]` (ফোনে hangup পৌঁছানোর পথ)
+ *  B19 প্রতি-অংশগ্রহণকারীর `end_reason` → `call_peer.php`-এর `peers[]` +
+ *      প্যানেলের `calls`-কুয়েরির `peer_states` (#৮১; SQL ফাইল থেকে বেছে নেওয়া)
  *
  * ⚠️ B10 **পাতার আসল SQL-ই** `server/admin/call.php` থেকে বেছে নিয়ে চালায় —
  * কপিকৃত কুয়েরি পরীক্ষা করলে গেট নিজের ভুলে সবুজ থাকতে পারে (এই প্যাটার্ন
@@ -219,6 +221,36 @@ $gate('B10', 'গ্রুপ সেশন অ্যাডমিন ইতিহ
     'create=' . $grpCreate['code'] . ' null_callee=' . ($grpIsGroup ? 'yes' : 'no') .
     ' rows=' . count($histRows) . ' matched=' . ($found !== null ? 'yes' : 'no') .
     ' peers=' . (int)($found['peer_count'] ?? 0) . ' names=' . mb_substr((string)($found['peer_names'] ?? '-'), 0, 34));
+// B19: প্রতি-অংশগ্রহণকারীর **কারণ** (`end_reason`) API-তে ফেরে কি না, আর
+// প্যানেলের `calls`-কুয়েরি সেটি `peer_states`-এ দেখায় কি না — গ্রুপ কলে
+// «কে যোগ দেয়নি» বনাম «যোগ দিয়েও মিডিয়া খোলেনি» এদিয়েই আলাদা হবে (#৮১)।
+// কুয়েরিটি `server/admin/comm_ajax.php` থেকে বেছে নেওয়া (কপি পরীক্ষা নয়)।
+$grpPeer = $grpId === '' ? ['code' => 0, 'json' => []] : api('call_peer.php',
+    ['call_id' => $grpId, 'state' => 'declined', 'end_reason' => 'permission_denied'],
+    $teacherToken);
+$apiReason = null;
+foreach (($grpPeer['json']['peers'] ?? []) as $pRow) {
+    if ((string)($pRow['user_id'] ?? '') === $teacherId) {
+        $apiReason = $pRow['end_reason'] ?? null;
+    }
+}
+$ajaxSrc = (string)file_get_contents(__DIR__ . '/../server/admin/comm_ajax.php');
+$callsSql = '';
+if (preg_match('/\$res = \$db->query\("(SELECT c\.id, c\.mode.*?)"\);/s', $ajaxSrc, $mA)) {
+    $callsSql = $mA[1];
+}
+$callsRows = $callsSql === '' ? [] : db()->query($callsSql)->fetch_all(MYSQLI_ASSOC);
+$grpStates = '';
+foreach ($callsRows as $r) {
+    if ((string)($r['id'] ?? '') === $grpId) { $grpStates = (string)($r['peer_states'] ?? ''); }
+}
+$gate('B19', 'peer `end_reason` → API + প্যানেলের `peer_states`-এ কারণ',
+    ($grpPeer['code'] === 200) && $apiReason === 'permission_denied'
+        && strpos($grpStates, 'declined/permission_denied') !== false
+        && strpos($grpStates, 'active') !== false,
+    'HTTP ' . $grpPeer['code'] . ' api_reason=' . var_export($apiReason, true)
+        . ' panel=' . ($grpStates === '' ? '—' : mb_substr($grpStates, 0, 60)));
+
 // গ্রুপ সেশন বন্ধ করা (সারি থাকে, ইতিহাসে দেখানোর জন্য; B14-এ CASCADE-তে যাবে)
 if ($grpId !== '') {
     api('call_state.php', ['call_id' => $grpId, 'state' => 'ended', 'end_reason' => 'hangup'], $adminToken);
