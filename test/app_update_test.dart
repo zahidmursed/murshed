@@ -167,6 +167,31 @@ void main() {
     });
   });
 
+  group('AppUpdateInfo.upToDateMessage — “সর্বশেষ” বার্তায় বিল্ড নম্বর', () {
+    test('arm64-এর কাঁচা versionCode 2076 → “বিল্ড 76” দেখায়', () {
+      final m = AppUpdateInfo.upToDateMessage(
+          {'versionName': '2.1.2', 'versionCode': 2076});
+      expect(m, contains('2.1.2'));
+      expect(m, contains('বিল্ড 76'));
+    });
+
+    test('armv7 (1032) ও x86_64 (3032) অফসেটেও ভিত্তি-নম্বর 32', () {
+      expect(AppUpdateInfo.upToDateMessage(
+              {'versionName': '2.1.1', 'versionCode': 1032}),
+          contains('বিল্ড 32'));
+      expect(AppUpdateInfo.upToDateMessage(
+              {'versionName': '2.1.1', 'versionCode': 3032}),
+          contains('বিল্ড 32'));
+    });
+
+    test('versionCode না-মিললে বিল্ড-অংশ বাদ, তবু ক্র্যাশ নয়', () {
+      expect(
+          AppUpdateInfo.upToDateMessage({'versionName': '2.1.2'}),
+          'সর্বশেষ সংস্করণ (v2.1.2) চলছে ✓');
+      expect(AppUpdateInfo.upToDateMessage({}), contains('—'));
+    });
+  });
+
   group('SyncSettings — অটো-ফিল পরিচয় (Keystore-এনক্রিপ্ট করা)', () {
     test('সেভ → লোড রাউন্ডট্রিপ', () async {
       SharedPreferences.setMockInitialValues({});

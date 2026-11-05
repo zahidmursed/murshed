@@ -59,11 +59,8 @@ Future<void> runAppUpdateFlow(BuildContext context) async {
   if (update == null) {
     // চ্যানেল অথবা সার্ভার কোনো নতুন বিল্ড দেয়নি
     final current = await sync.currentAppVersion();
-    final name = '${current['versionName'] ?? ''}';
     messenger.showSnackBar(SnackBar(
-      content: Text(name.isEmpty
-          ? 'আপনার অ্যাপ সর্বশেষ সংস্করণ চলছে ✓'
-          : 'সর্বশেষ সংস্করণ ($name) চলছে ✓'),
+      content: Text(AppUpdateInfo.upToDateMessage(current)),
     ));
     return;
   }

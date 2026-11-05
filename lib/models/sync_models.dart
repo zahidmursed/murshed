@@ -413,6 +413,21 @@ class AppUpdateInfo {
   /// প্রকল্পে সর্বোচ্চ কয়েকশোর মধ্যেই থাকে)।
   static int normalizeBuildCode(int versionCode) =>
       ((versionCode % 1000) + 1000) % 1000;
+
+  /// **“সর্বশেষ সংস্করণ” বার্তা — বিল্ড নম্বরসহ।**
+  ///
+  /// আগে শুধু `versionName` ছাপত, ফলে ফোনে “আমি ৭৬-এ আছি কি না” এই পথে
+  /// মাপাই যেত না (চেকলিস্ট #৭০-এ মাপা; বিল্ড দেখাত কেবল *নতুন* বিল্ড থাকলে)।
+  /// কাঁচা `versionCode`-তে ABI-অফসেট মিশে থাকে (2076 = arm64-এর ৭৬), তাই
+  /// [normalizeBuildCode] দিয়ে ভিত্তি-নম্বর ছাপা হয়।
+  static String upToDateMessage(Map<String, dynamic> current) {
+    final name = '${current['versionName'] ?? ''}';
+    final build = normalizeBuildCode(_toInt(current['versionCode']));
+    final shown = name.isEmpty ? '—' : name;
+    return build > 0
+        ? 'সর্বশেষ সংস্করণ (v$shown, বিল্ড $build) চলছে ✓'
+        : 'সর্বশেষ সংস্করণ (v$shown) চলছে ✓';
+  }
 }
 
 /// login.php-এর রেসপন্স।

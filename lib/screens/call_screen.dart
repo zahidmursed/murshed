@@ -60,11 +60,11 @@ class _CallScreenState extends State<CallScreen> {
       if (mounted) setState(() {});
     });
     if (widget.outgoing) {
-      final peer = widget.conversation.peers.firstWhere(
-          (p) => !p.isMe,
-          orElse: () => const ChatPeer(id: '', name: ''));
+      // `is_me` ভুল/অনুপস্থিত থাকলেও `meId` দিয়ে নিজেকে বাদ পড়ে (মাপা: গেট K20)
+      final peer =
+          widget.conversation.calleeFor(chat.meId) ?? const ChatPeer(id: '', name: '');
       if (peer.id.isEmpty) {
-        _say('প্রতিপক্ষ পাওয়া যায়নি');
+        _say('প্রতিপক্ষ খুঁজে পাওয়া যায়নি — বার্তা-তালিকা টেনে আবার চেষ্টা করুন');
         return;
       }
       final ok = await calls.place(widget.conversation.id, peer.id, peer.name);
@@ -295,9 +295,11 @@ class _CallScreenState extends State<CallScreen> {
           label: const Text('আবার ডাকুন'),
           onPressed: () async {
             calls.startFresh();
-            final peer = widget.conversation.peers.firstWhere((p) => !p.isMe,
-                orElse: () => const ChatPeer(id: '', name: ''));
-            if (peer.id.isEmpty) return;
+            final peer = widget.conversation.calleeFor(_chat?.meId ?? '');
+            if (peer == null) {
+              _say('প্রতিপক্ষ খুঁজে পাওয়া যায়নি — বার্তা-তালিকা টেনে আবার চেষ্টা করুন');
+              return;
+            }
             final ok = await calls.place(
                 widget.conversation.id, peer.id, peer.name);
             if (!ok && mounted && calls.lastError != null) _say(calls.lastError!);

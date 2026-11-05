@@ -429,6 +429,23 @@ class ChatConversation {
 
   bool get anyOnline => online.any((id) => peers.any((p) => p.id == id && !p.isMe));
 
+  /// **কলের প্রতিপক্ষ** — `is_me` ছাড়াও [meId] দিয়ে নিজেকে বাদ দেয়।
+  ///
+  /// কারণ-গ্যাপ: `conversations_open.php`/`group_create.php` আগে peers-এ `is_me`
+  /// দিত না → `!p.isMe` **সবার জন্যই** সত্য → প্রথম সারি (=owner, প্রায়ই নিজেকেই)
+  /// প্রতিপক্ষ ধরা → কলে 403 «এই ব্যক্তি এই কথোপকথনে নেই» (মাপা: গেট K20)।
+  /// সার্ভার এখন `is_me` দেয়; এটি তার **দ্বিতীয় স্তর** — ফোনে জমা পুরোনো
+  /// conversation-sারি (`is_me=false`) থাকলেও যাতে ঠিক প্রতিপক্ষ পাওয়া যায়।
+  ChatPeer? calleeFor(String meId) {
+    for (final p in peers) {
+      if (p.id.isEmpty) continue;
+      if (p.id == meId) continue;      // আসল পরিচয় দিয়েই নিজেকে বাদ
+      if (p.isMe) continue;            // সার্ভার-দেওয়া ফিল্ড
+      return p;
+    }
+    return null;
+  }
+
   factory ChatConversation.fromMap(Map<String, dynamic> m) {
     List<ChatPeer> decodePeers(Object? raw) {
       if (raw is! String || raw.isEmpty) return const [];
