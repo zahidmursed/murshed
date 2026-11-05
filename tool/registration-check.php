@@ -11,6 +11,12 @@
  *
  * চালান:  php tool/registration-check.php
  *
+ * শেষ দুই গেট (#৭৩): **G11** = লাইভে «অ্যাপ আবেদন» পাতাটি আছে কি না
+ * (লগইন-বিহীন 302 → `login.php`; 404 মানে রুটের `admin/`-এ ফাইল নেই),
+ * **G12** = অ্যাডমিন সেশনে রেন্ডার হয় কি না (প্রসেস-বিচ্ছিন্ন হারনেস,
+ * `browser-call`-এর B15-এর ধাঁচে) — শিরোনাম + খালি-তালিকা + `_layout.php`
+ * -এর মেনু-এন্ট্রি।
+ *
  * নিরাপত্তা: কোনো আসল ইউজারের পাসওয়ার্ড এখানে ব্যবহার হয় না (সব টেস্ট-ইউজার,
  * এলোমেলো হ্যাশ); গেট নিজের সব সারি শেষে মোছে ও আসল হিসাব অক্ষত দাবি করে।
  */
@@ -178,6 +184,65 @@ $usersAfter = $one('SELECT COUNT(*) FROM users');
 $note('G10', 'টেস্ট-সারি মোছা (ইউজার ' . $usersBefore . '→' . $usersAfter . ', আবেদন=' . $requestsLeft . ', থ্রোটল=' . $attemptsLeft . ')',
     $leftover === 0 && $requestsLeft === 0 && $attemptsLeft === 0 && $usersAfter === $usersBefore,
     'probe_left=' . $leftover . ' users=' . $usersBefore . '→' . $usersAfter);
+
+// --- ৬) লাইভ অ্যাডমিন পাতা «অ্যাপ আবেদন» (#৭৩-এর শেষ অংশ) ---------------
+// কেন: `server/admin/registrations.php` কোডে ছিল, রুটের `admin/`-এ ফাইলই
+// ছিল না → লাইভে **404** (মাপা ০৫/Nov)। গেট দুটি মাপে: (ক) পাতাটি লাইভে
+// আছে কি না (লগইন-বিহীন 302, 404 নয়), (খ) অ্যাডমিন সেশনে রেন্ডার হয়ে
+// শিরোনাম+খালি-অবস্থার লেখা+মেনু-এন্ট্রি আসে কি না (B15-এর প্রসেস-বিচ্ছিন্ন
+// হারনেসই — একই প্রসেসে `server/api/config.php` ও `api/config.php` দ্বৈত-
+// ডিক্লেয়ারে Fatal দেয়)।
+$webBase = getenv('WEB_BASE') ?: 'http://127.0.0.1/Jamiatussunnah_apps';
+$pageUrl = $webBase . '/admin/registrations.php';
+$ch = curl_init($pageUrl);
+curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_FOLLOWLOCATION => false,
+    CURLOPT_CONNECTTIMEOUT => 8, CURLOPT_TIMEOUT => 20]);
+curl_exec($ch);
+$pageCode = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+$loc = (string)curl_getinfo($ch, CURLINFO_REDIRECT_URL);
+curl_close($ch);
+$note('G11', 'লাইভে পাতা আছে (লগইন-বিহীন 302 → login.php; 404 মানে ডেপ্লয় হয়নি)',
+    $pageCode === 302 && strpos($loc, 'login.php') !== false,
+    'http=' . $pageCode . ' redirect=' . ($loc === '' ? '—' : basename($loc)));
+
+$adminUid = (string)($m->query("SELECT id FROM users WHERE role = 'admin' LIMIT 1")->fetch_row()[0] ?? '');
+$renderPhp = dirname(__DIR__) . '/admin/registrations.php';
+$harness = <<<'PHP'
+<?php
+// টেম্পোরারি রেন্ডার-হারনেস: অ্যাডমিন সেশন বসিয়ে admin/registrations.php CLI-এ রেন্ডার
+$page = $argv[1] ?? '';
+$uid  = $argv[2] ?? '';
+if (!is_file($page)) { fwrite(STDERR, "harness: page not found\n"); exit(2); }
+if (session_status() !== PHP_SESSION_ACTIVE) { session_start(); }
+$_SESSION['uid'] = $uid;
+$_SERVER['REQUEST_METHOD'] = 'GET';
+$_SERVER['REMOTE_ADDR'] = '127.0.0.1';
+chdir(dirname($page));
+ob_start();
+include $page;
+fwrite(STDOUT, (string)ob_get_clean());
+PHP;
+$hb = sys_get_temp_dir() . '/reg_render.php';
+$he = sys_get_temp_dir() . '/reg_render.err';
+file_put_contents($hb, $harness);
+$html = (string)shell_exec('php ' . escapeshellarg($hb) . ' ' . escapeshellarg($renderPhp)
+    . ' ' . escapeshellarg($adminUid) . ' 2>' . escapeshellarg($he));
+$htmlErr = trim((string)@file_get_contents($he));
+@unlink($hb); @unlink($he);
+// আসল PHP-এরর = "... in <file> on line <n>"; বাংলা-পাতায় সাধারণ substring
+// ফল-পজিটিভ দেয় (B13/B15-তে দেখা) → প্যাটার্ন-নির্দিষ্ট
+$bad = [];
+if (preg_match('/(Fatal error|Parse error|Warning|Notice|Deprecated):.* on line \d+/i', $html, $mm)) { $bad[] = 'html:' . $mm[1]; }
+if (preg_match('/(Fatal error|Parse error|Warning|Notice|Deprecated):.* on line \d+/i', $htmlErr, $mm)) { $bad[] = 'stderr:' . $mm[1]; }
+$hasHead  = strpos($html, 'নতুন অ্যাপ আবেদন') !== false;
+$hasEmpty = strpos($html, 'এখন কোনো আবেদন নেই') !== false;
+$hasMenu  = substr_count($html, 'অ্যাপ আবেদন') >= 2; // শিরোনাম + সাইডবার-মেনু (`_layout.php`)
+$note('G12', 'অ্যাডমিন সেশনে রেন্ডার: ০ PHP-issue + শিরোনাম + খালি-তালিকা + মেনু-এন্ট্রি',
+    $adminUid !== '' && strlen($html) > 800 && count($bad) === 0 && $hasHead && $hasEmpty && $hasMenu,
+    'bytes=' . strlen($html) . ' issues=' . (count($bad) ? implode(',', $bad) : '0')
+        . ' head=' . var_export($hasHead, true) . ' empty=' . var_export($hasEmpty, true)
+        . ' menu=' . var_export($hasMenu, true)
+        . ($htmlErr === '' ? '' : ' stderr=' . mb_substr(preg_replace('/\s+/u', ' ', $htmlErr), 0, 60)));
 
 echo PHP_EOL . ($fail === 0 ? "REGISTRATION_GATES_PASS\n" : "REGISTRATION_GATE_FAILURES=$fail\n");
 exit($fail === 0 ? 0 : 1);
