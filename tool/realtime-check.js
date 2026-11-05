@@ -445,9 +445,16 @@ function getJson(pathname) {
     .catch(() => null);
   for (let i = 0; i < 200; i++) fl.send({ type: 'ping', t: i });
   const rl = await rlP;
-  await sleep(400);                       // সার্ভারের ১৫০ মি.সে.-এর বন্ধ-টাইমার
-  gate('R18', 'inbound ফ্লাড → RATE_LIMITED + সকেট বন্ধ', !!rl && flClosed,
-    'limit=' + (rl ? rl.limit_per_min : 'নেই') + ' closed=' + flClosed);
+  // সার্ভারের বন্ধ-টাইমার ১৫০ মি.সে., কিন্তু চেইনের লোডে Node-এর ইভেন্ট-লুপ দেরি
+  // করায় স্থির ৪০০ মি.সে. অপেক্ষা **মিথ্যা-লাল** দিত (মাপা ০৫/Nov ২০:১৩-এর
+  // চেইন-রান: `limit=120 closed=false`, অথচ একই স্যুট আলাদা দুই রানে সবুজ)।
+  // তাই ৩ সেকেন্ড পর্যন্ত মাপা — বন্ধ হলেই থামে, দেরি কত তা ডিটেইলে ছাপে।
+  const closeT0 = Date.now();
+  while (!flClosed && Date.now() - closeT0 < 3000) await sleep(50);
+  const closeMs = flClosed ? Date.now() - closeT0 : -1;
+  gate('R18', 'inbound ফ্লাড → RATE_LIMITED + সকেট বন্ধ (≤৩সে.)', !!rl && flClosed,
+    'limit=' + (rl ? rl.limit_per_min : 'নেই') + ' closed=' + flClosed +
+    ' close_ms=' + closeMs + ' [টাইমার ১৫০মি.সে.]');
 
   // R19 — ব্রাউজারের `Origin` টানেল-সহ Node→ws_auth.php পর্যন্ত পৌঁছায়; খারাপ → ব্লক
   let badErr = null;

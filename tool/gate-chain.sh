@@ -16,8 +16,8 @@
 # ক্রম (১৪ স্যুট): প্রিফ্লাইট → লেখার গেট → টেস্ট-ইউজার → realtime (R0–R28b) →
 # টেস্ট-ইউজার → ws-origin (O · L0b–L5) + realtime-sweep (S1–S4) → browser-call
 # (B1–B19) → message-controls (ME1–ME14) → admin-inbox (A1–A29) → file-check
-# (A1–A26c) → teachers-panel (TP1–TP8) → call-check (K0–K20) → group-call
-# (G1–G17) → registration (G0–G10) → pull-cursor (C1–C6) → টেস্ট-ইউজার →
+# (A1–A26c) → teachers-panel (TP1–TP8) → call-check (K0–K22) → group-call
+# (G1–G17) → registration (G0–G12) → pull-cursor (C1–C6) → টেস্ট-ইউজার →
 # chat-smoke → ক্লিনআপ (`test_users_বাকি = 0`)।
 #
 # চালানো:  bash tool/gate-chain.sh          (রুট থেকে)
@@ -116,7 +116,7 @@ run 'file-check' php tool/file-check.php
 note 'শিক্ষক প্যানেল (TP1–TP8)'
 run 'teachers-panel' php tool/teachers-panel-check.php
 
-note 'কল-স্টেট (K0–K20)'
+note 'কল-স্টেট (K0–K22)'
 run 'call-check' php tool/call-check.php
 
 # mesh-এর সার্ভার-পক্ষ (আলাদা ৫ সাময়িক ইউজার বানায়, নিজেই মোছে) — `call_peer.php`
@@ -125,7 +125,7 @@ run 'call-check' php tool/call-check.php
 note 'গ্রুপ কল mesh (G1–G17)'
 run 'group-call' php tool/group-call-check.php
 
-note 'রেজিস্ট্রেশন/লগইন (G0–G10)'
+note 'রেজিস্ট্রেশন/লগইন (G0–G12)'
 run 'registration' php tool/registration-check.php
 
 note 'পুল-কার্সর (C1–C6)'
