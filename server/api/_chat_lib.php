@@ -109,7 +109,11 @@ function chat_membership(array $user, string $convId): array
     $row = $st->get_result()->fetch_assoc();
     $st->close();
     if (!$row) {
-        fail('NOT_MEMBER', 'আপনি এই কথোপকথনে নাইন', 403);
+        // আগের বার্তায় বানান-ভুল ছিল, আর সেটি তিনটি আলাদা কারণ
+        // (কথোপকথন-সারি নেই / সদস্যপদ নেই / সদস্য-সারি মুছে গেছে) একটিতেই গুঁজে দিত।
+        fail('NOT_MEMBER',
+            'আপনি এই কথোপকথনের সদস্য নন — বা থ্রেডটি এখনো সার্ভারে তৈরি হয়নি। '
+            . 'বার্তা-তালিকা টেনে তাজা করে আবার চেষ্টা করুন', 403);
     }
     if (!empty($row['left_at'])) {
         fail('LEFT_CONVERSATION',
@@ -390,8 +394,16 @@ function chat_add_system_message(string $convId, string $authorId, string $text)
     return $seq;
 }
 
-/** কথোপকথনের সব সক্রিয় সদস্য (আইডি → নাম/রোল/রোল-নাম প্রিভিউয়ের জন্য)। */
-function chat_members(string $convId): array
+/**
+ * কথোপকথনের সব সক্রিয় সদস্য (আইডি → নাম/রোল/রোল-নাম প্রিভিউয়ের জন্য)।
+ *
+ * ⚠️ `$meId` দিলে প্রতি-সারিতে `is_me` বসে। অ্যাপ সেটি **আক্ষরিকভাবেই পড়ে**
+ * (`chat_models.dart`: `isMe: m['is_me'] == true`) এবং তারপর
+ * `peers.firstWhere((p) => !p.isMe)` দিয়ে প্রতিপক্ষ বেছে নেয়। ফিল্ডটি না-দিলে
+ * সবাই "আমি নই" হয় → প্রথম সারি (=owner, প্রায়ই নিজেকেই) প্রতিপক্ষ ধরা হয় →
+ * কলে 403 «এই ব্যক্তি এই কথোপকথনে নেই» (মাপা: গেট K20-এর নেগেটিভ কন্ট্রোল)।
+ */
+function chat_members(string $convId, ?string $meId = null): array
 {
     $st = db()->prepare(
         'SELECT u.id, u.full_name, u.role, m.member_role, m.joined_at
@@ -408,6 +420,7 @@ function chat_members(string $convId): array
             'name'    => $r['full_name'],
             'role'    => $r['role'],
             'm_role'  => $r['member_role'],
+            'is_me'   => $meId !== null && $r['id'] === $meId,
         ];
     }
     $st->close();

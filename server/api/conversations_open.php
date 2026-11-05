@@ -22,7 +22,7 @@ if ($convId !== '') {
             'id'    => $m['conversation']['id'],
             'kind'  => $m['conversation']['kind'],
             'title' => $m['conversation']['title'],
-            'peers' => chat_members($convId),
+            'peers' => chat_members($convId, $user['id']),
         ],
     ]);
 }
@@ -51,6 +51,6 @@ json_out([
         'id'    => $conv['id'],
         'kind'  => $conv['kind'],
         'title' => $conv['title'] ?? null,
-        'peers' => chat_members($conv['id']),
+        'peers' => chat_members($conv['id'], $user['id']),
     ],
 ]);

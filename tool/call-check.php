@@ -76,6 +76,25 @@ $gConv = (string)($grp['json']['conversation']['id'] ?? '');
 $gate('K0', 'সেটআপ: ৩ ইউজার + direct ও গ্রুপ conv', $conv !== '' && $gConv !== '',
     'conv=' . substr($conv, 0, 8) . ' group=' . substr($gConv, 0, 8));
 
+// ---- K18: conversations_open.php-এর peers-এ `is_me` আছে কি না (মূল-কারণ-গেট) ----
+// অনুমান-বাগ: `chat_members()` আউটপুটে `is_me` না-থাকলে অ্যাপ
+// `peers.firstWhere((p) => !p.isMe)` দিয়ে **নিজেকেই** প্রতিপক্ষ ধরে →
+// কল চাপলে 403 «এই ব্যক্তি এই কথোপকথনে নেই»। অ্যাপ ঠিক সেই ফিল্ডটিই পড়ে।
+$openPeers = $open['json']['conversation']['peers'] ?? [];
+$meTrue = array_values(array_filter($openPeers, fn($p) => ($p['is_me'] ?? null) === true));
+$meNames = array_map(fn($p) => (string)($p['id'] ?? '-'), $meTrue);
+$gate('K18', 'conversations_open: peers-এ ঠিক ১ জন is_me=true (আমি)',
+    count($openPeers) >= 2 && count($meTrue) === 1 && (string)($meTrue[0]['id'] ?? '') === $A['id'],
+    'peers=' . count($openPeers) . ' is_me_সত্য=' . count($meTrue)
+    . ' [' . implode(',', array_map(fn($p) => substr((string)($p['id'] ?? ''), 0, 4)
+        . ':' . var_export($p['is_me'] ?? '(নেই)', true), $openPeers)) . ']');
+
+// ---- K19: গ্রুপ তৈরির উত্তরেও `is_me` (একই ফাংশন-ফাঁক) ----
+$grpPeers = $grp['json']['conversation']['peers'] ?? [];
+$grpMe = count(array_filter($grpPeers, fn($p) => ($p['is_me'] ?? null) === true));
+$gate('K19', 'group_create: peers-এ ঠিক ১ জন is_me=true', $grpMe === 1,
+    'peers=' . count($grpPeers) . ' is_me_সত্য=' . $grpMe);
+
 // ---- K1: call_create → ringing ----
 $r = api('call_create.php', ['conversation_id' => $conv, 'callee_user_id' => $B['id']], $A['token']);
 $callId = (string)($r['json']['call_id'] ?? '');
@@ -194,8 +213,26 @@ $gate('K17', 'কল কোয়ালিটি মেট্রিক্স ক
     (int)($qRow['avg_rtt_ms'] ?? 0) === 45 && (int)($qRow['max_jitter_ms'] ?? 0) === 12 && (int)($qRow['packet_loss'] ?? 0) === 3,
     'rtt=' . ($qRow['avg_rtt_ms'] ?? '-') . ' jitter=' . ($qRow['max_jitter_ms'] ?? '-') . ' loss=' . ($qRow['packet_loss'] ?? '-'));
 
+// ---- K20: ফোনের অ্যালগরিদম হুবহু নকল করে কল → ভুল-প্রতিপক্ষ 403 হলেই ফেল ----
+// `call_screen.dart`: `peers.firstWhere((p) => !p.isMe)` — অর্থাৎ is_me ভুল-থাকলে
+// selfcallee। আশা: বেছে-নেওয়া ব্যক্তি A নন, এবং call_create 200 দেয়।
+$re = api('conversations_open.php', ['conversation_id' => $conv], $A['token']);
+$peers = $re['json']['conversation']['peers'] ?? [];
+$picked = '';
+foreach ($peers as $p) {
+    if (($p['is_me'] ?? null) !== true) { $picked = (string)($p['id'] ?? ''); break; }
+}
+$pickedOk = ($picked !== '' && $picked !== $A['id']);
+$mk = api('call_create.php', ['conversation_id' => $conv, 'callee_user_id' => $picked], $A['token']);
+$mkId = (string)($mk['json']['call_id'] ?? '');
+if ($mkId !== '') {   // গেট নিজের সেশন শেষ করে রাখে (K16-এর আসল-ডেটা-অক্ষত দাবির জন্য)
+    api('call_state.php', ['call_id' => $mkId, 'state' => 'active'], $B['token']);
+    api('call_state.php', ['call_id' => $mkId, 'state' => 'ended', 'end_reason' => 'hangup'], $A['token']);
+}
+$gate('K20', 'ফোনের মতো peer বেছে কল → selfcallee নয়, HTTP 200', $pickedOk && $mk['code'] === 200,
+    'picked=' . substr($picked, 0, 8) . ' (আমি=' . substr($A['id'], 0, 8) . ')'
+    . ' HTTP ' . $mk['code'] . ' error=' . ($mk['json']['error'] ?? '-'));
 
-// ---- ক্লিনআপ (F12 CASCADE + F11 এতিম-পার্জ) ----
 // এই পিসিতে আসল ফিল্ড-ডেটা আছে, তাই "সব ০" দাবি নয় — **এই রানের** সারি গেল কি না তাই দেখা
 $testIdRows = $m->query("SELECT id FROM call_sessions WHERE caller_user_id IN
     (SELECT id FROM users WHERE email LIKE 'call\\_%test@invalid.local')

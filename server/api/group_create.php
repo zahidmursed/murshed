@@ -98,6 +98,6 @@ json_out([
         'id'    => $convId,
         'kind'  => 'group',
         'title' => $title,
-        'peers' => chat_members($convId),
+        'peers' => chat_members($convId, $me),
     ],
 ]);

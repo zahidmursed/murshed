@@ -67,7 +67,7 @@ $st->close();
 
 if ($action === 'add' && $cur && empty($cur['left_at'])) {
     json_out(['ok' => true, 'conversation_id' => $convId,
-              'members' => chat_members($convId), 'already' => true]);
+              'members' => chat_members($convId, $me), 'already' => true]);
 }
 if ($action === 'remove' && (!$cur || !empty($cur['left_at']))) {
     fail('NOT_MEMBER', 'এই ব্যক্তি ইতিমধ্যেই গ্রুপে নাইন', 400);
@@ -127,5 +127,5 @@ json_out([
     'ok'              => true,
     'conversation_id' => $convId,
     'system_seq'      => $seq,
-    'members'         => chat_members($convId),
+    'members'         => chat_members($convId, $me),
 ]);
