@@ -159,7 +159,6 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
         }
         redirect('student.php?dakhila=' . urlencode($dakhila));
     }
-
     redirect('student.php?dakhila=' . urlencode($dakhila));
 }
 
@@ -485,7 +484,7 @@ foreach (['PHOTO', 'BIRTH', 'FORM'] as $t) {
     source.addEventListener('input', function () {
       if (timers[key]) clearTimeout(timers[key]);
       var id = (seq[key] || 0) + 1;
-      seq[key] = id;
+      seq[key] = id; // অপেক্ষার সময়েও আগের প্রতিক্রিয়াকে অকার্যকর করি
       sourceStatus(key, source.value.trim() ? 'টাইপ শেষ হলে প্রস্তাব আসবে…' : '', false);
       if (!source.value.trim()) return;
       timers[key] = setTimeout(function () {
@@ -629,7 +628,6 @@ foreach ($labels as $type => $label):
         <button class="tiny" type="submit">আপলোড/বদলে দিন</button>
       </form>
       <?php endif; ?>
-
     <?php endif; ?>
   </div>
 <?php endforeach; ?>

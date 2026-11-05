@@ -105,6 +105,14 @@ form.filters select[name="dist"], form.filters select[name="ps"] { max-width: 22
 
 .doc img { max-width: 100%; border-radius: 8px; border: 1px solid var(--line); background: #fff; }
 .doc .meta { color: var(--mut); font-size: 13px; }
+/* ডকুমেন্ট আপলোড ফর্ম */
+.doc input[type="file"] {
+  padding: 5px 8px; border: 1px solid var(--line); border-radius: 8px;
+  background: #fff; font: inherit; font-size: 13px; }
+.doc form[enctype="multipart/form-data"] {
+  margin-top: 8px; display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.doc form[enctype="multipart/form-data"] button.tiny {
+  padding: 5px 11px; font-size: 13px; }
 dl.kv { display: grid; grid-template-columns: 150px 1fr; gap: 4px 10px; margin: 0 0 14px; }
 dl.kv dt { color: var(--mut); }
 dl.kv dd { margin: 0; }

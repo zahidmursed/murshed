@@ -179,6 +179,11 @@ $dayName = $dayNames[date('l', strtotime($f['date']))] ?? '';
 
 layout_header('হাজিরা', $user);
 ?>
+<div class="toolbar" style="margin-bottom:12px">
+  <a class="btn" href="teacher_sticker_report.php<?= h('?' . http_build_query(array_filter([
+      'class' => $f['class'], 'forik' => $f['forik']])) ) ?>">🏷️ শিক্ষক স্টিকার রিপোর্ট</a>
+  <span class="muted" style="font-size:13px">জামাত/ফরীক্ব, শিক্ষকের নাম ও মোবাইল নম্বর প্রিন্ট করুন</span>
+</div>
 <div class="cards">
   <div class="card"><div class="k">তারিখ</div>
     <div class="v" style="font-size:18px"><?= h($f['date']) ?></div>

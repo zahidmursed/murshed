@@ -281,6 +281,7 @@ function refresh_student_doc_counts(string $dakhila): void
     $stmt->execute();
 }
 
+// ------------------------------------------------------- ডকুমেন্ট আপলোড ------
 /** ডকুমেন্টের জন্য ডিরেক্টরি নিশ্চিত করে (uploads/docs/<dakhila>/)। */
 function ensure_doc_dir(string $dakhila): string {
     $root = realpath(UPLOAD_DIR);
@@ -313,13 +314,13 @@ function save_uploaded_doc(array $file, string $dakhila, string $docType): array
         switch ($err) {
             case UPLOAD_ERR_INI_SIZE:
             case UPLOAD_ERR_FORM_SIZE:
-                $msg = 'ফাইলটি খুব বড়।'; break;
+                $msg = 'ফাইলটি খুব বড়।'; break;
             case UPLOAD_ERR_PARTIAL:
-                $msg = 'আপলোড আধফে বন্ধ হয়ে গেল।'; break;
+                $msg = 'আপলোড আধফে বন্ধ হয়ে গেল।'; break;
             case UPLOAD_ERR_NO_FILE:
-                $msg = 'কোনো ফাইল পাওয়া যায়নি।'; break;
+                $msg = 'কোনো ফাইল পাওয়া যায়নি।'; break;
             case UPLOAD_ERR_NO_TMP_DIR:
-                $msg = 'সার্ভারের অস্থায়ী ফোল্ডার নেই।'; break;
+                $msg = 'সার্ভারের অস্থায়ী ফোল্ডার নেই।'; break;
             case UPLOAD_ERR_CANT_WRITE:
                 $msg = 'ফাইল লেখা গেল না।'; break;
             case UPLOAD_ERR_EXTENSION:
@@ -336,7 +337,7 @@ function save_uploaded_doc(array $file, string $dakhila, string $docType): array
     $finfo = new \finfo(\FILEINFO_MIME_TYPE);
     $mime = $finfo->file($tmp);
     if (!array_key_exists($mime, $allowed)) {
-        throw new Exception('শুধু JPG, PNG বা PDF আপলোড করা যাবে। পাওয়া গেছে: ' . h($mime));
+        throw new Exception('শুধু JPG, PNG বা PDF আপলোড করা যাবে। পাওয়া গেছে: ' . h($mime));
     }
     $size = (int)filesize($tmp);
     if ($size === 0 || $size > $maxSize) {
@@ -347,7 +348,7 @@ function save_uploaded_doc(array $file, string $dakhila, string $docType): array
     $dir = ensure_doc_dir($dakhila);
     $abs = $dir . '/' . $docType . '.' . $ext;
     if (!move_uploaded_file($tmp, $abs)) {
-        throw new Exception('ফাইল ডিস্কে সেভ করা যায়নি।');
+        throw new Exception('ফাইল ডিস্কে সেভ করা যায়নি।');
     }
     $rel = 'docs/' . $dakhila . '/' . $docType . '.' . $ext;
     return [
@@ -358,7 +359,6 @@ function save_uploaded_doc(array $file, string $dakhila, string $docType): array
         'ext'          => $ext,
     ];
 }
-
 
 /** CSV ঘরে ফর্মুলা-ইনজেকশন এড়ানো (=, +, -, @ দিয়ে শুরু হলে ' দিয়ে এগিয়ে দিই)। */
 function csv_safe($v): string
