@@ -10,7 +10,8 @@
  * রিং-টাইমআউট এক্সপায়ার (SQL-সময় পিছিয়ে) / সর্বোচ্চ-মেয়াদ এক্সপায়ার /
  * duration_s সার্ভার-ঘড়িতে / call_events-অডিট সংখ্যা / **K21–K22: সিগন্যাল-
  * পোলিং এন্ডপয়েন্ট** (নিজের-সারি-সীমা, ws-ফ্রেম আকৃতি, কার্সর, read-only) /
- * ক্লিনআপ।
+ * **K25–K26: গুণমানের মাপ** (অবস্থা-অপরিবর্তিত পোস্টেও বসে, অডিট-সারি বাড়ে না,
+ * আংশিক মাপ আগের মান রাখে, চূড়ান্ত-রেকর্ড আর নড়ে না) / ক্লিনআপ।
  *
  *   php tool/call-check.php
  *
@@ -373,6 +374,72 @@ $gate('K24', 'শেষ-হওয়া কলে offer → 409 SIGNAL_CLOSED; �
     'late=' . $lateP['code'] . '/' . ($lateP['json']['error'] ?? '-')
         . ' tail_rows=' . $tailRows . ' tail_mode=' . ($tailRing['mode'] ?? '-')
         . ' tail_to=' . substr((string)($tailRing['to'] ?? '-'), 0, 8));
+
+// ---- K25/K26: গুণমানের মাপ সার্ভারে বসে (টাস্ক #৯০) ----------------
+// মাপা পুরোনো আচরণ দুটি: (১) অ্যাপের `sampleQuality()` কখনো POST করত না
+// (লেখার একমাত্র পথ ছিল `hangup()`-এর ট্যাপ), (২) অবস্থা একই থাকলে
+// `call_state.php` স্ট্যাটস উপেক্ষা করে `deduped` ফেরত দিত। ফল: প্যানেলের
+// বিলম্ব/জিটার/হারানো মিটার সর্বদা ফাঁকা — মাপা `call_sessions.avg_rtt_ms`
+// ৯৮/৯৮ NULL।
+$kq = api('call_create.php', ['conversation_id' => $conv, 'callee_user_id' => $B['id']], $A['token']);
+$kqId = (string)($kq['json']['call_id'] ?? '');
+api('call_state.php', ['call_id' => $kqId, 'state' => 'active'], $B['token']);
+
+$statRow = function (string $id) use ($m): array {
+    return $m->query("SELECT state, end_reason, duration_s, avg_rtt_ms, max_jitter_ms, packet_loss"
+        . " FROM call_sessions WHERE id='" . $m->real_escape_string($id) . "'")
+        ->fetch_assoc() ?: [];
+};
+$evCount = function (string $id) use ($m): int {
+    return (int)$m->query("SELECT COUNT(*) c FROM call_events WHERE call_id='"
+        . $m->real_escape_string($id) . "'")->fetch_assoc()['c'];
+};
+
+// অ্যাপের প্রতি-৫-সেকেন্ডের পোস্ট: `state` অপরিবর্তিত, শুধু মাপ
+$evBefore = $evCount($kqId);
+$s1 = api('call_state.php', ['call_id' => $kqId, 'state' => 'active',
+                             'avg_rtt_ms' => 180, 'max_jitter_ms' => 24,
+                             'packet_loss' => 7], $A['token']);
+$r1 = $statRow($kqId);
+$evAfter = $evCount($kqId);
+$gate('K25', 'মাপ-পোস্ট (`state` একই) রেকর্ডে বসে, তবু deduped + অডিট-সারি বাড়ে না',
+    $kqId !== '' && $s1['code'] === 200
+        && ($s1['json']['deduped'] ?? false) === true
+        && ($s1['json']['stats_updated'] ?? false) === true
+        && (string)($r1['state'] ?? '') === 'active'
+        && (int)($r1['avg_rtt_ms'] ?? -1) === 180
+        && (int)($r1['max_jitter_ms'] ?? -1) === 24
+        && (int)($r1['packet_loss'] ?? -1) === 7
+        && $evAfter === $evBefore,
+    'HTTP=' . $s1['code'] . ' deduped=' . var_export($s1['json']['deduped'] ?? null, true)
+        . ' stats=' . var_export($s1['json']['stats_updated'] ?? null, true)
+        . ' rtt/jit/loss=' . ($r1['avg_rtt_ms'] ?? '-') . '/' . ($r1['max_jitter_ms'] ?? '-')
+        . '/' . ($r1['packet_loss'] ?? '-') . ' events=' . $evBefore . '→' . $evAfter);
+
+// আংশিক মাপ (জিটার-মাত্র): বাকি দুটি আগের মানই থাকবে — COALESCE, মোছা নয়
+api('call_state.php', ['call_id' => $kqId, 'state' => 'active', 'max_jitter_ms' => 31], $A['token']);
+$r2 = $statRow($kqId);
+// শেষ-পথ (`ended`) মাপসহ; তারপর চূড়ান্ত-রেকর্ডে মাপ বসে কি না (দুই পথই)
+$s3 = api('call_state.php', ['call_id' => $kqId, 'state' => 'ended',
+                             'end_reason' => 'remote_hangup', 'avg_rtt_ms' => 500], $B['token']);
+$s4 = api('call_state.php', ['call_id' => $kqId, 'state' => 'ended', 'avg_rtt_ms' => 9999], $A['token']);
+$s5 = api('call_state.php', ['call_id' => $kqId, 'state' => 'missed', 'packet_loss' => 9999], $A['token']);
+$r3 = $statRow($kqId);
+$gate('K26', 'আংশিক মাপ আগের মান রাখে; শেষ-পথের মাপ বসে; চূড়ান্ত-রেকর্ড নড়ে না '
+        . '(একই অবস্থা → 200 ও stats_updated:false, অন্য অবস্থা → 409)',
+    (int)($r2['avg_rtt_ms'] ?? -1) === 180 && (int)($r2['max_jitter_ms'] ?? -1) === 31
+        && (int)($r2['packet_loss'] ?? -1) === 7
+        && $s3['code'] === 200 && (int)($r3['avg_rtt_ms'] ?? -1) === 500
+        && (string)($r3['end_reason'] ?? '') === 'remote_hangup'
+        && $s4['code'] === 200 && ($s4['json']['stats_updated'] ?? true) === false
+        && $s5['code'] === 409
+        && (int)($r3['avg_rtt_ms'] ?? -1) === 500 && (int)($r3['packet_loss'] ?? -1) === 7,
+    'partial=' . ($r2['avg_rtt_ms'] ?? '-') . '/' . ($r2['max_jitter_ms'] ?? '-')
+        . '/' . ($r2['packet_loss'] ?? '-')
+        . ' ended=' . $s3['code'] . '→rtt' . ($r3['avg_rtt_ms'] ?? '-')
+        . ' same_state_after_final=' . $s4['code'] . '/'
+        . var_export($s4['json']['stats_updated'] ?? null, true)
+        . ' other_state=' . $s5['code'] . '/' . ($s5['json']['error'] ?? '-'));
 
 $m->query("DELETE FROM call_signals WHERE call_id=\x27" . $m->real_escape_string($hId) . "\x27");
 // এই পিসিতে আসল ফিল্ড-ডেটা আছে, তাই "সব ০" দাবি নয় — **এই রানের** সারি গেল কি না তাই দেখা

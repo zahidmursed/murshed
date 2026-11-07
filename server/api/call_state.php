@@ -6,9 +6,12 @@
  *
  * বুলেটপ্রুফ-অর্ডারিং: ফোন নেট ছেড়ে দিয়ে একই ইভেন্ট দুবার পাঠাতে পারে, অথবা
  * 'active'-এর পরে বিলম্বে 'ringing' আসতে পারে। নিয়ম:
- *  * একই অবস্থা আবার → 200 `{deduped:true}` (কোনো লেখা হয় না)
+ *  * একই অবস্থা আবার → 200 `{deduped:true}` (অবস্থা-লেখা হয় না)
+ *  * **টাস্ক #৯০:** সেই `deduped` পথেও `avg_rtt_ms`/`max_jitter_ms`/`packet_loss`
+ *    আসলে সেগুলো লেখা হয় (`call_stats_write()`), উত্তরে `stats_updated:true` —
+ *    এটি **অবস্থা-ইভেন্ট নয়**, `call_events`-এ সারি বাড়ে না
  *  * অবস্থা **চূড়ান্ত** (ended/missed/declined/canceled/failed) হয়ে গেলে পরে
- *    অন্য কিছু → 409 ENDED (রেকর্ড আর নড়াতে দেওয়া হয় না)
+ *    অন্য কিছু → 409 ENDED (রেকর্ড আর নড়াতে দেওয়া হয় না; মাপও না)
  *  * মানচিত্রে-না-থাকা রূপান্তর → 400 BAD_TRANSITION
  *  * `duration_s` সার্ভার-ঘড়িতে (`connected_at → NOW()`), ফোনের ঘড়ি নয়
  */
@@ -52,8 +55,14 @@ $row  = call_row($callId) ?? $row;
 $from = (string)$row['state'];
 
 if ($from === $to) {
+    // টাস্ক #৯০: অবস্থা একই থাকলেও **মাপ** বসাতে দেওয়া (`call_stats_write`)।
+    // আগে এখানে একবারে ফেরত আসত, তাই কল-চলাকালীন প্রতি-৫-সেকেন্ডের
+    // গুণমান-পোস্ট (`state:'active'` আবার) কিছুই লিখত না — মাপা: avg_rtt_ms
+    // ৯৮/৯৮ NULL, প্যানেলের বিলম্ব/জিটার/হারানো মিটার সবসময় ফাঁকা।
+    $statsUpdated = call_stats_write($callId, $avgRtt, $maxJitter, $pktLoss);
     json_out(['ok' => true, 'state' => $from,
-              'duration_s' => (int)$row['duration_s'], 'deduped' => true]);
+              'duration_s' => (int)$row['duration_s'], 'deduped' => true,
+              'stats_updated' => $statsUpdated]);
 }
 if (call_is_final($from)) {
     fail('ENDED', 'এই কল আগেই শেষ হয়েছে (' . $from . ')', 409);
@@ -68,10 +77,13 @@ $st->execute();
 $changed = $st->affected_rows;
 $st->close();
 if ($changed === 0) {
-    // কেউই আগেই বদলে ফেলেছে (দুই পাশ একই সাথে) — বর্তমানটিই ফেরত
+    // কেউই আগেই বদলে ফেলেছে (দুই পাশ একই সাথে) — বর্তমানটিই ফেরত। মাপ তবু
+    // লেখা যায় (অবস্থা চূড়ান্ত না-হলে), নাহলে সেই নমুনাটি হারিয়ে যায়।
+    $statsUpdated = call_stats_write($callId, $avgRtt, $maxJitter, $pktLoss);
     $now = call_row($callId);
     json_out(['ok' => true, 'state' => $now['state'],
-              'duration_s' => (int)$now['duration_s'], 'deduped' => true]);
+              'duration_s' => (int)$now['duration_s'], 'deduped' => true,
+              'stats_updated' => $statsUpdated]);
 }
 
 // সময়-স্ট্যাম্প ও দৈর্ঘ্য (সব prepared statement — SQL কনক্যাট নয়)
@@ -80,6 +92,12 @@ if ($to === 'active') {
     $ac->bind_param('s', $callId);
     $ac->execute();
     $ac->close();
+}
+if (!call_is_final($to) && ($avgRtt !== null || $maxJitter !== null || $pktLoss !== null)) {
+    // #৯০: প্রথমবার-ঠিক-মাপ (ধরা-মুহূর্তেই `state:'active'`-এর সঙ্গে পাঠালে)
+    // চূড়ান্ত-লেখার ব্লকে ঢোকে না — সেটি শুধু শেষ-অবস্থার জন্য। এখানে বসানো
+    // না-করলে সেই নমুনাটি পুরো কল জুড়ে হারিয়ে যেত।
+    call_stats_write($callId, $avgRtt, $maxJitter, $pktLoss);
 }
 if (call_is_final($to)) {
     $auto = $to;          // কারণ হিসেবে অবস্থাই বসে, কিছু না দিলে

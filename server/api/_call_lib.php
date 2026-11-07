@@ -504,3 +504,45 @@ function call_force_end(string $callId, string $actorId): array
     return ['ok' => true, 'from' => $from, 'state' => $to, 'signalled' => $n,
             'participants' => count($targets)];
 }
+
+/**
+ * গুণমান-পরিসংখ্যান লেখা (টাস্ক #৯০) — অবস্থা-পরিবর্তন ছাড়াই, তাই আলাদা ফাংশন।
+ *
+ * কেন দরকার: `call_state.php`-এর ডিডিউপ শাখা (`$from === $to`) একবারে ফেরত
+ * দিত, স্ট্যাটস উপেক্ষা করে। ফলে কল-চলাকালীন প্রতি-৫-সেকেন্ডের মাপ
+ * (`state:'active'` আবার পাঠানো) কখনোই বসত না — মাপা ফল:
+ * `call_sessions.avg_rtt_ms` ৯৮/৯৮ NULL, প্যানেলের বিলম্ব/জিটার/হারানো মিটার
+ * সর্বদা ফাঁকা (একমাত্র লেখা পথ ছিল `hangup()`, আর তা ফোনে ট্যাপ না-করা পর্যন্ত
+ * চলেই না)।
+ *
+ * নিয়ম তিনটি:
+ *  ১) অবস্থা **চূড়ান্ত** হলে কিছু লেখা হয় না — শেষ-হওয়া রেকর্ড অখণ্ড থাকে।
+ *     (`call_state.php` চূড়ান্ত-অবস্থায় অন্য অবস্থার পোস্ট 409 ENDED দেয়;
+ *     একই চূড়ান্ত অবস্থা আবার পাঠালে 200 `deduped`, তবু এটি `false` ফেরত দেয়,
+ *     কারণ রেকর্ড আর নড়ানো হয় না)
+ *  ২) তিন মানের যেকোনো একটি দিলেই লেখা হয়; `COALESCE` দিয়ে যা-দেওয়া হয়নি
+ *     তা আগের মানই রাখে (ফাঁকা পাঠিয়ে পুরোনো মাপ মোছা যায় না)।
+ *  ৩) `call_events`-এ সারি যোগ হয় না — এটি অবস্থা-ইভেন্ট নয়, মাপ; নাহলে
+ *     প্রতি ৫ সে.-এ অডিট-টেবিল ফুলে যেত।
+ *
+ * @return bool লেখা স্বীকৃত কি না (চূড়ান্ত নয় + অন্তত একটি মান আছে)
+ */
+function call_stats_write(string $callId, ?int $avgRtt, ?int $maxJitter, ?int $pktLoss): bool
+{
+    if ($avgRtt === null && $maxJitter === null && $pktLoss === null) {
+        return false;
+    }
+    $row = call_row($callId);
+    if (!$row || call_is_final((string)$row['state'])) {
+        return false;
+    }
+    $st = db()->prepare('UPDATE call_sessions
+                            SET avg_rtt_ms    = COALESCE(?, avg_rtt_ms),
+                                max_jitter_ms = COALESCE(?, max_jitter_ms),
+                                packet_loss   = COALESCE(?, packet_loss)
+                          WHERE id = ?');
+    $st->bind_param('iiis', $avgRtt, $maxJitter, $pktLoss, $callId);
+    $st->execute();
+    $st->close();
+    return true;
+}
