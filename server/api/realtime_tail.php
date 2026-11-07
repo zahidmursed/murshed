@@ -69,10 +69,15 @@ foreach ($es->get_result() as $e) {
 }
 $es->close();
 
-/* --- সার্ভার-পাঠানো কল-সিগন্যাল (অ্যাডমিনের «জোর করে শেষ») — তৃতীয় কার্সর --- */
+/* --- সার্ভার/অ্যাপ-পাঠানো কল-সিগন্যাল — তৃতীয় কার্সর ------------------------- */
+/* আগে এখানে শুধু অ্যাডমিনের «জোর করে শেষ» সারি আসত; `call_signal_send.php`
+ * (+৮২, টাস্ক #৮৭) সাধারণ ring/offer/answer/ice/hangup-ও এখানে লেখে, যাতে
+ * ws-বিহীন (পুলিং) ফোনের সিগন্যালও গন্তব্যে পৌঁছায়। `payload` কলামে **ফ্রেমের
+ * বাকি চাবি** JSON-এ থাকে (`mode` — যেমন {"mode":"video"} বা
+ * {"payload":{"sdp":…}}), তাই Node সেটি মার্জ করলে ফ্রেম ws-এর মতোই হয়। */
 $sinceSig = max(0, (int)($_GET['since_sig'] ?? 0));
 $ss = db()->prepare(
-    'SELECT id, call_id, conversation_id, to_user_id, event, actor_user_id
+    'SELECT id, call_id, conversation_id, to_user_id, event, actor_user_id, payload
        FROM call_signals WHERE id > ? ORDER BY id ASC LIMIT ' . $limit);
 $ss->bind_param('i', $sinceSig);
 $ss->execute();
@@ -80,13 +85,30 @@ $signals = [];
 $maxSig = $sinceSig;
 foreach ($ss->get_result() as $s) {
     $maxSig = max($maxSig, (int)$s['id']);
+    $extra = null;
+    if ($s['payload'] !== null && $s['payload'] !== '') {
+        $decoded = json_decode($s['payload'], true);
+        if (is_array($decoded)) { $extra = $decoded; }
+    }
+    $frame = array_merge([
+        'type'    => 'signal',
+        'event'   => (string)$s['event'],
+        'call_id' => (string)$s['call_id'],
+        'conv'    => (string)$s['conversation_id'],
+        'from'    => (string)$s['actor_user_id'],
+        'to'      => (string)$s['to_user_id'],
+    ], $extra ?? []);
     $signals[] = [
         'id'    => (int)$s['id'],
+        'to'    => (string)$s['to_user_id'],
+        // পুরোনো কী (`call`/`event`/`conv`/`from`) **রেখেই** `frame` যোগ করা হলো:
+        // Node এখন `frame` পাঠায় (তাই ws-ফ্রেম আর পুল-ফ্রেম একই), আর গেট B18
+        // পুরোনো কী-তেই দেখে — দুই ক্লায়েন্টই অক্ষুণ্ণ।
         'call'  => (string)$s['call_id'],
         'conv'  => (string)$s['conversation_id'],
-        'to'    => (string)$s['to_user_id'],
         'event' => (string)$s['event'],
         'from'  => (string)$s['actor_user_id'],
+        'frame' => $frame,
     ];
 }
 $ss->close();

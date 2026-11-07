@@ -421,10 +421,10 @@ async function tailOnce() {
     sigCursor = Math.max(sigCursor, s.id);
     const list = byUser.get(s.to) || new Set();
     for (const sk of list) {
-      send(sk, {
-        type: 'signal', conv: s.conv, from: s.from, to: null,
-        call_id: s.call, event: s.event, payload: { by: 'admin' },
-      });
+      // ফ্রেম PHP-ই সাজায় (`realtime_tail.php`): অ্যাডমিনের force-end-এর
+      // সারিতে শুধু `event`, আর `call_signal_send.php`-এর সারিতে `mode`/
+      // `payload` (SDP/ICE)ও থাকে —pul-করী ফোনের ফ্রেমের সঙ্গে হুবহু এক।
+      send(sk, Object.assign({}, s.frame || {}, { to: null }));
     }
   }
   if (sigs.length >= 200) setImmediate(tailOnce);

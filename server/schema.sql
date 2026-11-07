@@ -659,3 +659,72 @@ SET @callee_null := IF((SELECT COUNT(*) FROM information_schema.COLUMNS
   'ALTER TABLE call_sessions MODIFY COLUMN callee_user_id CHAR(36) NULL',
   'DO 0');
 PREPARE mig FROM @callee_null; EXECUTE mig; DEALLOCATE PREPARE mig;
+
+-- ---------------------------------------------------------------------------
+-- ২১. বার্তা-নিয়ন্ত্রণ ও কল-সিগন্যালের আউটবক্স (তিনটি টেবিল)
+--
+--   এই তিনটি টেবিল আগে শুধু মাইগ্রেশন-টুলে তৈরি হতো (`tool/message-controls-
+--   migrate.php`, `tool/signal-payload-migrate.php`),canonical স্কিমায় ছিল না —
+--   মানে নতুন সার্ভার `schema.sql` থেকে বানালে এডিট/রি-কল আর কল-সিগন্যাল
+--   নীরবে অচল হতো। এখন এখানেই সংজ্ঞা (লাইভ DB-এর SHOW CREATE TABLE থেকে হুবহু)।
+--
+--   নীতি তিনটিই এক: **আউটবক্স-সারি কার্সর-ভিত্তিক, পড়া মানে মোছা নয়**, এবং
+--   কনটেন্ট নয় শুধু কি বদলেছে/কাকে ডাকা হয়েছে।
+--     * `message_events` — সংশোধন/রি-কল (টাইপ: edited | deleted)
+--     * `message_hides`  — "শুধু এই ফোনে লুকান" (প্রতি-বার্তা প্রতি-ইউজার)
+--     * `call_signals`   — কল-সিগন্যালের আউটবক্স। আগে কেবল অ্যাডমিনের
+--       «জোর করে শেষ» এখানে লিখত; `payload` কলাম (+৮২, টাস্ক #৮৭) আসায়
+--       ws-বিহীন ফোনও এখন নিজের ring/offer/answer/ice/hangup HTTP-পথে পাঠাতে
+--       পারে (`api/call_signal_send.php`)। NULL মানে পেলোড-বিহিন ইভেন্ট
+--       (पुरোনো আচরণ অক্ষুণ্ণ)।
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS message_events (
+  id              BIGINT      NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  conversation_id CHAR(36)    NOT NULL,
+  message_seq     BIGINT      NOT NULL,
+  message_client  CHAR(36)    NULL,
+  type            ENUM('edited','deleted') NOT NULL,
+  actor_user_id   CHAR(36)    NOT NULL,
+  created_at      DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  KEY idx_evt_conv_seq (conversation_id, message_seq),
+  KEY idx_evt_author (actor_user_id),
+  CONSTRAINT fk_evt_conv  FOREIGN KEY (conversation_id) REFERENCES conversations(id) ON DELETE CASCADE,
+  CONSTRAINT fk_evt_actor FOREIGN KEY (actor_user_id)   REFERENCES users(id)          ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS message_hides (
+  message_id   BIGINT   NOT NULL,
+  user_id      CHAR(36) NOT NULL,
+  created_at   DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (message_id, user_id),
+  KEY idx_hides_user (user_id),
+  CONSTRAINT fk_hides_msg  FOREIGN KEY (message_id) REFERENCES messages(id) ON DELETE CASCADE,
+  CONSTRAINT fk_hides_user FOREIGN KEY (user_id)    REFERENCES users(id)    ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS call_signals (
+  id              BIGINT      NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  call_id         CHAR(36)    NOT NULL,
+  conversation_id CHAR(36)    NOT NULL,
+  to_user_id      CHAR(36)    NOT NULL,
+  event           VARCHAR(16) NOT NULL,
+  actor_user_id   CHAR(36)    NOT NULL,
+  created_at      DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  payload         MEDIUMTEXT  NULL,
+  KEY idx_sig_to (to_user_id, id),
+  KEY idx_sig_conv (conversation_id),
+  KEY fk_sig_actor (actor_user_id),
+  CONSTRAINT fk_sig_conv  FOREIGN KEY (conversation_id) REFERENCES conversations(id) ON DELETE CASCADE,
+  CONSTRAINT fk_sig_to    FOREIGN KEY (to_user_id)      REFERENCES users(id)         ON DELETE CASCADE,
+  CONSTRAINT fk_sig_actor FOREIGN KEY (actor_user_id)   REFERENCES users(id)         ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- পুরোনো ইনস্টল (টেবিল আছে, `payload` নেই) — ইডেম্পোটেন্ট, `IF NOT EXISTS` নয়
+-- বলে information_schema থেকে মপতে হয় (mesh-migrate-এর নমুনা অনুসরণ)।
+SET @sig_payload := IF((SELECT COUNT(*) FROM information_schema.COLUMNS
+                         WHERE TABLE_SCHEMA = DATABASE()
+                           AND TABLE_NAME = 'call_signals'
+                           AND COLUMN_NAME = 'payload') = 0,
+  'ALTER TABLE call_signals ADD COLUMN payload MEDIUMTEXT NULL',
+  'DO 0');
+PREPARE mig FROM @sig_payload; EXECUTE mig; DEALLOCATE PREPARE mig;

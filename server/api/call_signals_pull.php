@@ -34,7 +34,7 @@ $me    = $user['id'];
 $after = isset($_GET['after_id']) ? max(0, (int)$_GET['after_id']) : 0;
 
 $st = db()->prepare(
-    'SELECT id, call_id, conversation_id, event, actor_user_id
+    'SELECT id, call_id, conversation_id, event, actor_user_id, payload
        FROM call_signals
       WHERE to_user_id = ? AND id > ?
         AND created_at >= NOW() - INTERVAL 60 SECOND
@@ -48,14 +48,21 @@ $signals = [];
 foreach ($st->get_result() as $r) {
     $id = (int)$r['id'];
     if ($id > $maxId) { $maxId = $id; }
-    $signals[] = [
+    // `payload` = ফ্রেমের বাকি চাবি ({"mode":"video"} / {"payload":{"sdp":…}}),
+    // `call_signal_send.php` যা লেখে। খালি হলে পুরোনো আচরণ (শুধু ইভেন্ট)।
+    $extra = null;
+    if ($r['payload'] !== null && $r['payload'] !== '') {
+        $d = json_decode($r['payload'], true);
+        if (is_array($d)) { $extra = $d; }
+    }
+    $signals[] = array_merge([
         'type'    => 'signal',
         'event'   => (string)$r['event'],
         'call_id' => (string)$r['call_id'],
         'conv'    => (string)$r['conversation_id'],
         'from'    => (string)$r['actor_user_id'],
         'to'      => (string)$me,
-    ];
+    ], $extra ?? []);
 }
 $st->close();
 
