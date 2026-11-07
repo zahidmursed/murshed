@@ -11,7 +11,10 @@
  * duration_s সার্ভার-ঘড়িতে / call_events-অডিট সংখ্যা / **K21–K22: সিগন্যাল-
  * পোলিং এন্ডপয়েন্ট** (নিজের-সারি-সীমা, ws-ফ্রেম আকৃতি, কার্সর, read-only) /
  * **K25–K26: গুণমানের মাপ** (অবস্থা-অপরিবর্তিত পোস্টেও বসে, অডিট-সারি বাড়ে না,
- * আংশিক মাপ আগের মান রাখে, চূড়ান্ত-রেকর্ড আর নড়ে না) / ক্লিনআপ।
+ * আংশিক মাপ আগের মান রাখে, চূড়ান্ত-রেকর্ড আর নড়ে না) /
+ * **K27–K28: শেষ-লেখার নিয়ম** (ধরা-না-হওয়া কলে `missed`/`canceled` — `ringing`-এ
+ * `ended` সত্যিই 400; `failed`-এ কারণ `end_reason`-এ ৪০ অক্ষরে কাটা অবস্থায় বসে) /
+ * ক্লিনআপ।
  *
  *   php tool/call-check.php
  *
@@ -440,6 +443,74 @@ $gate('K26', 'আংশিক মাপ আগের মান রাখে; শ
         . ' same_state_after_final=' . $s4['code'] . '/'
         . var_export($s4['json']['stats_updated'] ?? null, true)
         . ' other_state=' . $s5['code'] . '/' . ($s5['json']['error'] ?? '-'));
+
+// ---- K27/K28: শেষ-লেখার নিয়ম (#৯৩ নয়েজ-ফিক্স + #৯৪ কারণ) ----------------
+// K27 অ্যাপের `CallMachine.endStateForReport()` লজিক হুবহু নকল করে চারটি পথ
+// চালায়। পুরোনো আচরণ সব জায়গায় `ended` পাঠাত, অথচ `CALL_TRANSITIONS`-এ
+// `ringing → ended` নেই → লগে `400 BAD_TRANSITION` (মাপা ০৭/Nov: ফোনের IP
+// থেকে `call_state.php`-এ ২৫ বার; ০৪/Nov ৫, ০৫/Nov ১৭)।
+$endStateFor = fn(bool $connected, bool $byCaller): string
+    => $connected ? 'ended' : ($byCaller ? 'canceled' : 'missed');
+$newCall = function () use ($conv, $A, $B): string {
+    $r = api('call_create.php',
+        ['conversation_id' => $conv, 'callee_user_id' => $B['id']], $A['token']);
+    return (string)($r['json']['call_id'] ?? '');
+};
+$readRow = function (string $id) use ($m): array {
+    return $m->query("SELECT state, end_reason, ended_at, duration_s, avg_rtt_ms"
+        . " FROM call_sessions WHERE id='" . $m->real_escape_string($id) . "'")
+        ->fetch_assoc() ?: [];
+};
+
+$k27a = $newCall();   // (ক) ক্যালি, ধরেনি → `missed`
+$r27a = api('call_state.php', ['call_id' => $k27a, 'state' => $endStateFor(false, false),
+                               'end_reason' => 'remote_hangup'], $B['token']);
+$k27b = $newCall();   // (খ) ডাকিনী নিজের ডাক বাতিল → `canceled`
+$r27b = api('call_state.php', ['call_id' => $k27b, 'state' => $endStateFor(false, true)], $A['token']);
+$k27c = $newCall();   // (গ) ধরার পর → `ended` (মাপসহ, #৯০-এর সঙ্গে সহ-অ্যালাইন)
+api('call_state.php', ['call_id' => $k27c, 'state' => 'active'], $B['token']);
+$r27c = api('call_state.php', ['call_id' => $k27c, 'state' => $endStateFor(true, true),
+                               'end_reason' => 'hangup', 'avg_rtt_ms' => 60], $A['token']);
+$k27d = $newCall();   // (ঘ) পুরোনো আচরণটিই ভুল ছিল — `ringing`-এ `ended` অস্বীকৃত
+$r27d = api('call_state.php', ['call_id' => $k27d, 'state' => 'ended',
+                               'end_reason' => 'remote_hangup'], $B['token']);
+api('call_state.php', ['call_id' => $k27d, 'state' => 'canceled'], $A['token']);
+$gate('K27', 'ফোনের state-বাছা (missed/canceled/ended) তিনটিই 200; `ringing`-এ '
+        . '`ended` সত্যিই 400 BAD_TRANSITION (নয়েজের কারণ প্রমাণিত)',
+    $k27a !== '' && $r27a['code'] === 200 && ($r27a['json']['state'] ?? '') === 'missed'
+        && $r27b['code'] === 200 && ($r27b['json']['state'] ?? '') === 'canceled'
+        && $r27c['code'] === 200 && ($r27c['json']['state'] ?? '') === 'ended'
+        && (int)($readRow($k27c)['avg_rtt_ms'] ?? -1) === 60
+        && $r27d['code'] === 400 && ($r27d['json']['error'] ?? '') === 'BAD_TRANSITION',
+    'missed=' . $r27a['code'] . ' canceled=' . $r27b['code']
+        . ' ended=' . $r27c['code'] . '/' . ($r27c['json']['state'] ?? '-')
+        . ' ringing+ended=' . $r27d['code'] . '/' . ($r27d['json']['error'] ?? '-'));
+
+// K28: `failed`-এ **কারণ** টিকে থাকে (#৯৪)। আগে সব `failed` কারণহীন যেত,
+// তাই ০৭/Nov-এর ৩টি ভিডিও কল «কেন ভাঙল» (মাইক/ক্যামেরা বনাম SDP বনাম ICE)
+// কোনো লগেই বোঝা যাছিল না — অ্যাপ এখন `ice_failed` / `media_init_failed` /
+// `sdp_failed:<type>` পাঠায়, সার্ভার ৪০ অক্ষরে কাটে।
+$k28 = $newCall();
+$r28 = api('call_state.php', ['call_id' => $k28, 'state' => 'failed',
+                              'end_reason' => 'ice_failed'], $B['token']);
+$row28 = $readRow($k28);
+api('call_state.php', ['call_id' => $k28, 'state' => 'failed',
+                       'end_reason' => 'media_init_failed'], $B['token']);
+$row28b = $readRow($k28);
+$k28c = $newCall();
+api('call_state.php', ['call_id' => $k28c, 'state' => 'failed',
+                       'end_reason' => str_repeat('x', 60)], $B['token']);
+$row28c = $readRow($k28c);
+api('call_state.php', ['call_id' => $k28c, 'state' => 'canceled'], $A['token']);
+$gate('K28', '`failed`-এ কারণ (`end_reason`) বসে; চূড়ান্ত-পরে আগের কারণই '
+        . 'থাকে; ৬০-অক্ষরের কারণ ৪০-এ কাটে',
+    $r28['code'] === 200 && ($row28['state'] ?? '') === 'failed'
+        && ($row28['end_reason'] ?? '') === 'ice_failed'
+        && ($row28b['end_reason'] ?? '') === 'ice_failed'
+        && $row28b['ended_at'] !== null
+        && strlen((string)($row28c['end_reason'] ?? '')) === 40,
+    'reason=' . ($row28['end_reason'] ?? '-') . ' re-post=' . ($row28b['end_reason'] ?? '-')
+        . ' long_len=' . strlen((string)($row28c['end_reason'] ?? '')));
 
 $m->query("DELETE FROM call_signals WHERE call_id=\x27" . $m->real_escape_string($hId) . "\x27");
 // এই পিসিতে আসল ফিল্ড-ডেটা আছে, তাই "সব ০" দাবি নয় — **এই রানের** সারি গেল কি না তাই দেখা

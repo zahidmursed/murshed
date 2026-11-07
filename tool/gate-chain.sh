@@ -16,7 +16,7 @@
 # ক্রম (১৪ স্যুট): প্রিফ্লাইট → লেখার গেট → টেস্ট-ইউজার → realtime (R0–R29b) →
 # টেস্ট-ইউজার → ws-origin (O · L0b–L5) + realtime-sweep (S1–S4) → browser-call
 # (B1–B19) → message-controls (ME1–ME14) → admin-inbox (A1–A29) → file-check
-# (A1–A26c) → teachers-panel (TP1–TP8) → call-check (K0–K26) → group-call
+# (A1–A26c) → teachers-panel (TP1–TP8) → call-check (K0–K28) → group-call
 # (G1–G17) → registration (G0–G12) → pull-cursor (C1–C6) → টেস্ট-ইউজার →
 # chat-smoke → ক্লিনআপ (`test_users_বাকি = 0`)।
 #
@@ -116,7 +116,7 @@ run 'file-check' php tool/file-check.php
 note 'শিক্ষক প্যানেল (TP1–TP8)'
 run 'teachers-panel' php tool/teachers-panel-check.php
 
-note 'কল-স্টেট (K0–K26)'
+note 'কল-স্টেট (K0–K28)'
 run 'call-check' php tool/call-check.php
 
 # mesh-এর সার্ভার-পক্ষ (আলাদা ৫ সাময়িক ইউজার বানায়, নিজেই মোছে) — `call_peer.php`
