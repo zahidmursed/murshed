@@ -10,6 +10,7 @@ import 'package:jamiatussunnah_apps/models/call_models.dart';
 import 'package:jamiatussunnah_apps/models/sync_models.dart';
 import 'package:jamiatussunnah_apps/providers/chat_provider.dart';
 import 'package:jamiatussunnah_apps/screens/call_screen.dart';
+import 'package:jamiatussunnah_apps/screens/video_call_screen.dart';
 import 'package:jamiatussunnah_apps/services/chat_service.dart';
 import 'package:jamiatussunnah_apps/services/call_service.dart';
 import 'package:jamiatussunnah_apps/utils/app_nav.dart';
@@ -48,7 +49,7 @@ void main() {
       );
 
   Map<dynamic, dynamic> ring({String conv = 'conv-1', String from = 'user-b',
-    String callId = 'call-1', String to = 'user-a'}) =>
+    String callId = 'call-1', String to = 'user-a', String? mode}) =>
       {
         'type': 'signal',
         'event': 'ring',
@@ -56,6 +57,7 @@ void main() {
         'from': from,
         'to': to,
         'call_id': callId,
+        if (mode != null) 'mode': mode,
       };
 
   testWidgets('CallScreen না-খোলা অবস্থাতেই ring → incomingRinging + রিং UI',
@@ -74,6 +76,41 @@ void main() {
     // রিং স্ক্রিন অ্যাপ-স্তর থেকেই উঠেছে (ক্যালি যে-পাতায়ই থাকুক)
     expect(find.byType(CallScreen), findsOneWidget);
     expect(find.text('ধরুন'), findsOneWidget);
+  });
+
+  // টাস্ক #৯৫ (ভিডিও দেখায় না — অর্ধ ১): `CallHost` ইনকামিং ডাকে `mode` দেখত
+  // না, তাই **ভিডিও ডাক ধরলেও অডিও-স্ক্রিনে** পৌঁছাত — সেখানে কোনো
+  // `RTCVideoView` নেই, ফলে কথা শোনা যেত কিন্তু ছবি দেখাত না।
+  testWidgets('ভিডিও রিং → VideoCallScreen ওঠে (অডিও স্ক্রিনে নয়) (#৯৫)',
+      (tester) async {
+    await tester.pumpWidget(host());
+    await tester.pump();
+
+    chat.emitSignalForTest(ring(mode: 'video'));
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump(const Duration(milliseconds: 400));
+
+    expect(calls.phase, CallPhase.incomingRinging);
+    expect(calls.machine.isVideo, isTrue, reason: 'ring-এর mode যন্ত্রে বসেনি');
+    expect(find.byType(VideoCallScreen), findsOneWidget);
+    expect(find.byType(CallScreen), findsNothing);
+    // এই লেখাটি ভিডিও-স্ক্রিনে দুই জায়গায় আসে (হেডারের স্ট্যাটাস + কালো
+    // ব্যাকগ্রাউন্ডের প্লেসহোল্ডার), তাই `findsWidgets` — দাবিটি স্ক্রিন-ধরনে,
+    // সেটি উপরে-ই মেপেছি
+    expect(find.text('📹 ভিডিও কল incoming'), findsWidgets);
+  });
+
+  testWidgets('অডিও রিং (mode বাদে/অন্য মান) → আগের মতোই CallScreen',
+      (tester) async {
+    await tester.pumpWidget(host());
+    await tester.pump();
+
+    chat.emitSignalForTest(ring(mode: 'audio'));
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump(const Duration(milliseconds: 400));
+
+    expect(find.byType(CallScreen), findsOneWidget);
+    expect(find.byType(VideoCallScreen), findsNothing);
   });
 
   testWidgets('নিজের রিলে-করা সিগন্যাল উপেক্ষা — meId provider থেকে বসে',

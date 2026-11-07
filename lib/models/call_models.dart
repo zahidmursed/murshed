@@ -72,6 +72,11 @@ class CallMachine {
   String? peerId;      // প্রতিপক্ষের user_id
   bool muted = false;
 
+  /// এই কলে আমরা **ডাকিনী (caller)** কি না — `_begin`-এ রাজ্য থেকেই ঠিক হয়ে
+  /// যায়। শেষ-লেখায় `call_state.php`-এ কোন `state` পাঠানো বৈধ তা এটির ওপর
+  /// নির্ভর করে (সার্ভারের `CALL_TRANSITIONS`: `ringing → ended` **নেই**)।
+  bool? outgoing;
+
   /// সিগন্যাল টাইমার (সার্ভার-ঘড়ি থেকে আসে না — elapsed শুধু UI-র জন্য)
   DateTime? startedAt;
   DateTime? connectedAt;
@@ -95,6 +100,23 @@ class CallMachine {
     final from = connectedAt;
     if (from == null) return Duration.zero;
     return now.difference(from);
+  }
+
+  /// শেষ-লেখার মুহূর্তে `call_state.php`-এ কোন `state` বৈধ তা ঠিক করে।
+  ///
+  /// কেন দরকার: সার্ভারের রূপান্তর-মানচিত্র (`_call_lib.php: CALL_TRANSITIONS`)
+  /// `ringing → ended` **রাখে না** (ended কেবল `active` থেকে)। আগে সব শেষ-পথেই
+  /// `ended` যেত, ফলে ধরা-না-হওয়া কলে প্রতিবার `400 BAD_TRANSITION` — মাপা
+  /// ০৭/Nov: ফোনের IP থেকে `call_state.php`-এ **২৫ বার 400** (০৪/Nov ৫,
+  /// ০৫/Nov ১৭), গেট K27 এটিই ম্যাপে।
+  ///
+  /// নিয়ম (তিনটিই মানচিত্রে বৈধ):
+  ///  • মিডিয়া একবারও চলেনি + আমরা ডাকিনী → `canceled` (নিজের ডাক বাতিল)
+  ///  • মিডিয়া একবারও চলেনি + আমরা ক্যালি  → `missed` (ডাক ধরা হয়নি)
+  ///  • মিডিয়া চলেছে (`connectedAt` আছে)     → `ended`
+  String endStateForReport() {
+    if (connectedAt != null) return 'ended';
+    return outgoing == true ? 'canceled' : 'missed';
   }
 
   /// ১) নিজে ডাকা শুরু
@@ -372,6 +394,7 @@ class CallMachine {
     muted = false;
     startedAt = now;
     connectedAt = null;
+    outgoing = p == CallPhase.outgoingRinging;
   }
 
   /// নতুন কলের জন্য পরিষ্কার অবস্থা (UI স্ক্রিন বন্ধ করার পর)
@@ -384,6 +407,7 @@ class CallMachine {
     connectedAt = null;
     startedAt = null;
     muted = false;
+    outgoing = null;
     // গ্রুপ-সারিও পরিষ্কার (`myId` পরিচয় — সেটি থাকে)
     peers.clear();
   }

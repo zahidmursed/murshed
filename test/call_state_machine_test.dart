@@ -163,4 +163,60 @@ void main() {
     // reset-এর পর আবার ডাকা যায়
     expect(m.startOutgoing('c2', 'u3', t0).accepted, isTrue);
   });
+
+  // টাস্ক #৯৩ (নয়েজ-ফিক্স): সার্ভারের `CALL_TRANSITIONS`-এ `ringing → ended`
+  // নেই, অথচ অ্যাপ সব শেষ-পথে `ended` পাঠাত → `call_state.php`-এ 400
+  // (মাপা ০৭/Nov: ফোনের IP থেকে ২৫ বার; গেট K27)। যা পাঠাতে হয় সেটি
+  // `endStateForReport()` ঠিক করে — এই কেসগুলো সেই চুক্তি ম্যাপে।
+  group('শেষ-লেখার মুহূর্তে বৈধ state (endStateForReport)', () {
+    test('ডাকিনী, ধরা হয়নি → canceled', () {
+      final m = CallMachine();
+      m.startOutgoing('c1', 'u2', t0);
+      expect(m.outgoing, isTrue);
+      expect(m.connectedAt, isNull);
+      expect(m.endStateForReport(), 'canceled');
+    });
+
+    test('ক্যালি, ধরেনি → missed', () {
+      final m = CallMachine();
+      m.receiveIncoming('c1', 'u1', t0);
+      expect(m.outgoing, isFalse);
+      expect(m.endStateForReport(), 'missed');
+    });
+
+    test('ক্যালি ধরার পর → ended', () {
+      final m = CallMachine();
+      m.receiveIncoming('c1', 'u1', t0);
+      m.accept(at(5));
+      expect(m.connectedAt, isNotNull);
+      expect(m.endStateForReport(), 'ended');
+    });
+
+    test('ডাকিনী: ওপাশ ধরার পর → ended', () {
+      final m = CallMachine();
+      m.startOutgoing('c1', 'u2', t0);
+      m.onAnswer('c1', at(7));
+      expect(m.endStateForReport(), 'ended');
+    });
+
+    test('`end()`-এর পরেও হিসাব ঠিক থাকে (phase gone, connectedAt stays)', () {
+      final m = CallMachine();
+      m.receiveIncoming('c1', 'u1', t0);
+      m.end(CallEndReason.remoteHangup, id: 'c1');
+      expect(m.phase, CallPhase.ended);
+      expect(m.endStateForReport(), 'missed');
+    });
+
+    test('reset → outgoing null; নতুন কলে ভুল দিকের লেখা হয় না', () {
+      final m = CallMachine();
+      m.receiveIncoming('c1', 'u1', t0);
+      m.reset();
+      expect(m.outgoing, isNull);
+      // reset-এর পর `outgoing == null` মানে এখনও দিক অজানা — ডাকা হলে
+      // `startOutgoing` সেটি `true` করে
+      m.startOutgoing('c2', 'u3', t0);
+      expect(m.outgoing, isTrue);
+      expect(m.endStateForReport(), 'canceled');
+    });
+  });
 }

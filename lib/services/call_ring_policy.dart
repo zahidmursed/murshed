@@ -99,6 +99,23 @@ class CallRingPolicy {
       isInCall(phase) || (enabled && loggedIn);
 
   /// রিং/ডায়াল/চলমান — "কল আছে" বলে গণ্য।
+  /// **#৯৪ — ক্যামেরা খোলা ব্যর্থ হলে আরেকবার চেষ্টা** (কতবার)।
+  ///
+  /// কেন: ০৭/Nov-এর ৩টি ব্যর্থ ভিডিও ডাকের ইভেন্ট-ক্রম মেপে দেখা যায়
+  /// `create → ringing`-এর **১ সেকেন্ডের মধ্যেই** `ringing → failed`, আর সেটি
+  /// লেখে **ডাকিনী** (ক্যালি কিছুই করে না) — অর্থাৎ ব্যর্থতা `getUserMedia`
+  /// (ভিডিও)-তে, ICE-তে নয়। সেই তিনটি ডাকের ঠিক আগে আগের কল শেষ হয়েছিল,
+  /// আর ১৫ সে. বিরতির পরের ভিডিও ডাকটি (cb3c1900) **৩৮ সেকেন্ড** চলেছিল —
+  /// অর্থাৎ Android-এ ক্যামেরা ছাড়তে ~১ সে. লেগে যায়, পরপর ডাকে সেটি ধরা
+  /// ছাড়াই ব্যর্থ হয়। তাই ভিডিওতে একটি বিলম্বিত পুনরায়-চেষ্টা; অডিওতে নয়
+  /// (সেটি ফোনে বারবার যাচাই-করা ও ব্যর্থ হলে দেরি করানোর দরকার নেই)।
+  static bool shouldRetryCameraOpen({
+    required CallMode mode,
+    required int attempt,
+    int maxAttempts = 1,
+  }) =>
+      mode == CallMode.video && attempt < maxAttempts;
+
   static bool isInCall(CallPhase phase) =>
       phase == CallPhase.incomingRinging ||
       phase == CallPhase.outgoingRinging ||

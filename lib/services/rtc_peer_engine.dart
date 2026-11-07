@@ -1,4 +1,7 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
+
+import 'remote_video_route.dart';
 
 /// গ্রুপ কলের (P৯ মেশ) **একটি পিয়ার-সংযোগের** ন্যূনতম চুক্তি।
 ///
@@ -94,6 +97,13 @@ class WebRtcPeerEngine implements RtcPeerEngine {
   RTCPeerConnection? _pc;
   RTCVideoRenderer? _renderer;
   MediaStream? _remoteStream;
+
+  /// #৯৫: `onTrack`-এ আসা স্ট্রিমগুলো (আইডি → স্ট্রিম) + কোনটিতে ভিডিও আছে
+  /// তার খাঁটি-Dart হিসাব। টাইল-রিফ্রেশে/পুনরায়-বাঁধায় (`bindRenderer`) এটিই
+  /// ঠিক করে কোন স্ট্রিমটি বসবে।
+  final Map<String, MediaStream> _streams = <String, MediaStream>{};
+  final RemoteStreamRouter _router = RemoteStreamRouter();
+
   void Function(RtcIce ice)? _onIce;
   void Function()? _onRemote;
   void Function()? _onFailed;
@@ -126,18 +136,43 @@ class WebRtcPeerEngine implements RtcPeerEngine {
     _pc!.onIceCandidate = (c) {
       _onIce?.call(RtcIce(c.candidate, c.sdpMid, c.sdpMLineIndex));
     };
-    _pc!.onAddStream = (s) {
-      _remoteStream = s;
-      final r = _renderer;
-      if (r != null) r.srcObject = s;
-      // ভিডিও-বিহীন গ্রুপ-টাইলেও রিমোট স্ট্রিম "ধরা পড়ে" — টাইলের স্ট্যাটাসের জন্য
-      _onRemote?.call();
+    // #৯৫: unified-plan-এ (Android/iOS) `onAddStream` ফায়ার হয় না — ট্র্যাক
+    // আসে `onTrack`-এ (অডিও আগে, ভিডিও পরে; দুটি আলাদা স্ট্রিমও হতে পারে)।
+    // গ্রুপের টাইল তাই কালো থাকত, আর `hasRemoteMedia`-ও ধরত না। `onAddStream`
+    // রাখা হয়েছে পুরোনো plan-B/ডেস্কটপ ফলব্যাক হিসেবে।
+    _pc!.onTrack = (RTCTrackEvent ev) {
+      if (ev.streams.isEmpty) {
+        debugPrint('engine onTrack without stream: kind=${ev.track.kind}');
+        return;
+      }
+      for (final s in ev.streams) {
+        _attach(s, trackKind: ev.track.kind);
+      }
     };
+    _pc!.onAddStream = (s) => _attach(s);
     _pc!.onIceConnectionState = (st) {
       if (st == RTCIceConnectionState.RTCIceConnectionStateFailed) {
         _onFailed?.call();
       }
     };
+  }
+
+  /// স্ট্রিম ম্যাপ + [RemoteStreamRouter]-এ ভিডিও-সহ স্ট্রিমটি বেছে নিয়ে
+  /// রেন্ডারারে বাঁধে; ভিডিও না-আসা পর্যন্ত অডিও-স্ট্রিমই বাঁধা থাকে (অডিও
+  /// প্লাগিন নিজেই চালায়, তাই শোনার ওপর এটির প্রভাব নেই)।
+  void _attach(MediaStream s, {String? trackKind}) {
+    _streams[s.id] = s;
+    _router.addStream(s.id, <String>[
+      if (s.getAudioTracks().isNotEmpty) 'audio',
+      if (s.getVideoTracks().isNotEmpty) 'video',
+      if (trackKind != null && trackKind.isNotEmpty) trackKind,
+    ]);
+    final pick = _streams[_router.videoStreamId ?? s.id] ?? s;
+    _remoteStream = pick;
+    final r = _renderer;
+    if (r != null) r.srcObject = pick;
+    // ভিডিও-বিহীন গ্রুপ-টাইলেও রিমোট স্ট্রিম "ধরা পড়ে" — টাইলের স্ট্যাটাসের জন্য
+    _onRemote?.call();
   }
 
   /// Opus ৪০ kbps + high priority — ১-to-১-এর টিউনিংেরই অনুরূপ (মাপা: LAN-এ স্পষ্ট কণ্ঠ)।
@@ -207,11 +242,12 @@ class WebRtcPeerEngine implements RtcPeerEngine {
   @override
   Future<void> bindRenderer(RTCVideoRenderer? renderer) async {
     // রেন্ডারারের জীবনচক্র টাইল-স্ক্রিনের (initialize/dispose এখানে নয়)।
-    // ক্রম যেকোনো হতে পারে — স্ট্রিম আগে এসে থাকলে এখনই বাঁধি, নাহলে
-    // onAddStream-এর সময় বাঁধবে।
+    // ক্রম যেকোনো হতে পারে — স্ট্রিম আগে এসে থাকলে **#৯৫-নিয়মে ভিডিও-সহ
+    // স্ট্রিমটি** এখনই বাঁধি (না-হলে অডিও-স্ট্রিম বেঁধে ভিডিও কালো থাকত),
+    // না-আসলে পরে onTrack-এ বাঁধবে।
     _renderer = renderer;
-    final s = _remoteStream;
-    if (renderer != null && s != null) renderer.srcObject = s;
+    final pick = _streams[_router.videoStreamId ?? ''] ?? _remoteStream;
+    if (renderer != null && pick != null) renderer.srcObject = pick;
   }
 
   @override
@@ -245,6 +281,11 @@ class WebRtcPeerEngine implements RtcPeerEngine {
   Future<void> close() async {
     final pc = _pc;
     _pc = null;
+    // #৯৫: লিংক বন্ধ হলে রিমোট স্ট্রিমের হিসাবও শেষ — নাহলে পরের লিংকে
+    // আগের পিয়ারের স্ট্রিম বেঁধে ভুল মুখ দেখাত
+    _streams.clear();
+    _router.clear();
+    _remoteStream = null;
     try {
       await pc?.close();
     } catch (_) {}

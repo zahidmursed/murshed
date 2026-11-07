@@ -210,4 +210,33 @@ void main() {
       expect(CallRingPolicy.isForeground(AppLifecycleState.paused), isFalse);
     });
   });
+
+  // টাস্ক #৯৪ — ভিডিও `getUserMedia` ব্যর্থতার পুনরায়-চেষ্টার নীতি।
+  // ঐতিহাসিক প্রমাণ (০৭/Nov, `call_events`-এর ক্রম মেপে): ৩টি ভিডিও ডাক
+  // `create → ringing`-এর ১ সেকেন্ডের মধ্যেই `ringing → failed` হয়েছে,
+  // লেখক **ডাকিনী** (মানে ক্যালি কিছুই করেনি → ব্যর্থতা `getUserMedia`-তে,
+  // ICE-তে নয়); আর ১৫ সে. বিরতির পরের ভিডিও ডাকটি ৩৮ সে. চলেছিল।
+  // অর্থাৎ আগের কলের ক্যামেরা ছাড়তে ~১ সে. লেগে যায় — তাই ভিডিতে ১ বার
+  // বিলম্বিত চেষ্টা, অডিওতে নয়।
+  group('ক্যামেরা পুনরায়-চেষ্টা (shouldRetryCameraOpen)', () {
+    test('ভিডিও, প্রথম ব্যর্থতা → হ্যাঁ (একবারই)', () {
+      expect(CallRingPolicy.shouldRetryCameraOpen(
+          mode: CallMode.video, attempt: 0), isTrue);
+      expect(CallRingPolicy.shouldRetryCameraOpen(
+          mode: CallMode.video, attempt: 1), isFalse,
+          reason: 'অনেক চেষ্টা = ব্যবহারকারী অপেক্ষা করে, আর কল ভাঙে');
+    });
+
+    test('অডিও → কখনো না (পথটি ফোনে যাচাই-করা, দেরি করানোর দরকার নেই)', () {
+      for (final a in [0, 1, 2]) {
+        expect(CallRingPolicy.shouldRetryCameraOpen(
+            mode: CallMode.audio, attempt: a), isFalse);
+      }
+    });
+
+    test('maxAttempts=0 দিলে পুরো পথ বন্ধ (ডিবাগ-কিল সুইচ)', () {
+      expect(CallRingPolicy.shouldRetryCameraOpen(
+          mode: CallMode.video, attempt: 0, maxAttempts: 0), isFalse);
+    });
+  });
 }

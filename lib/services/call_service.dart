@@ -6,7 +6,9 @@ import 'package:flutter_webrtc/flutter_webrtc.dart';
 import '../models/call_models.dart';
 import '../models/sync_models.dart';
 import 'call_peer_link.dart';
+import 'call_ring_policy.dart';
 import 'chat_service.dart';
+import 'remote_video_route.dart';
 import 'rtc_peer_engine.dart';
 import 'signal_outbox.dart';
 import 'sync_api.dart';
@@ -32,6 +34,11 @@ class CallService extends ChangeNotifier {
   RTCPeerConnection? _pc;
   MediaStream? _localStream;
   MediaStream? _remoteStream;
+
+  /// #৯৫ — `onTrack`-এ আসা রিমোট স্ট্রিমগুলো (আইডি → স্ট্রিম) এবং কোনটিতে
+  /// ভিডিও আছে তার খাঁটি-Dart হিসাব (`RemoteStreamRouter`)।
+  final Map<String, MediaStream> _remoteStreams = <String, MediaStream>{};
+  final RemoteStreamRouter _videoRouter = RemoteStreamRouter();
 
   /// P৬ ভিডিও রেন্ডারার — শুধু video মোডে ইনিশিয়ালাইজ হয়
   RTCVideoRenderer? localRenderer;
@@ -287,7 +294,7 @@ class CallService extends ChangeNotifier {
     } catch (e) {
       lastError ??= 'মাইক/ক্যামেরা তৈরি করা যায়নি: $e';
       _sendSignalTo(calleeId, {'event': 'cancel', 'call_id': callId});
-      await _fail();
+      await _fail(cause: 'media_init_failed');
       notifyListeners();
       return false;
     }
@@ -370,7 +377,8 @@ class CallService extends ChangeNotifier {
           await _applyRemote(desc);
         } catch (e) {
           lastError = 'মিডিয়া সেট করা যায়নি: $e';
-          await _fail();
+          // `end_reason`-এ কারণের ধরনও যায় (সার্ভার ৪০ অক্ষরে কাটে) — #৯৪
+          await _fail(cause: 'sdp_failed:${e.runtimeType}');
         }
         notifyListeners();
         break;
@@ -398,7 +406,11 @@ class CallService extends ChangeNotifier {
       case 'hangup':
         machine.end(CallEndReason.remoteHangup, id: s.callId);
         await _teardown();
-        await _reportState('ended', endReason: 'remote_hangup');
+        // #৯৩ (নয়েজ-ফিক্স): আগে সর্বদা `ended` যেত, কিন্তু ডাক **ধরা হয়নি**
+        // এমন কলে সার্ভারের মানচিত্র সেটি নেয় না (`ringing → ended` নেই) →
+        // `400 BAD_TRANSITION` (মাপা ০৭/Nov: ফোন থেকে ২৫ বার; গেট K27)।
+        await _reportState(machine.endStateForReport(),
+            endReason: 'remote_hangup');
         notifyListeners();
         break;
 
@@ -462,18 +474,38 @@ class CallService extends ChangeNotifier {
       final cam = await PermissionHelper.requestCamera();
       if (cam != CameraResult.granted) {
         lastError = PermissionHelper.cameraMessage(cam);
+        // #৮১-এর নিয়ম ১-to-১-এও: কারণটি সার্ভারে `end_reason`-এ লেখে, নাহলে
+        // প্যানেলে শুধু «অস্বীকার» দেখাত — «ক্যামেরা দেননি» বনাম «ধরেননি» এক
+        // জায়গায় পড়ত
+        joinBlocked = 'permission_denied';
         await decline();
         return;
       }
       videoOn = true;
     }
-    await _initPeer(mode: machine.mode);
-    machine.accept(DateTime.now());
-    if (_pendingOffer != null) {
-      await _applyRemote(_pendingOffer!);
-      _pendingOffer = null;
+    // #৯৪: ক্যামেরা-অনুমতি থাকলেও `getUserMedia`/SDP ব্যর্থ হতে পারে (ক্যামেরা
+    // অন্য অ্যাপ ধরে রেখেছে, কোডেক নেই)। আগে এই এক্সপ্লেশনটি `accept()`-এর
+    // বাইরে যেত — ফলে স্ক্রিন «রিং হচ্ছে…»-এ আটকে যেত আর সার্ভারে কোনো
+    // কারণই বসত না। এখন ধরা-ব্যর্থ = `failed` + ছোট কারণ।
+    try {
+      await _initPeer(mode: machine.mode);
+      machine.accept(DateTime.now());
+      if (_pendingOffer != null) {
+        await _applyRemote(_pendingOffer!);
+        _pendingOffer = null;
+      }
+      await _makeAnswer();
+    } catch (e) {
+      lastError = 'কল ধরা যায়নি: $e';
+      // ডাকিনীকে জানিয়ে দিই — নাহলে তার স্ক্রিন ৪৫ সেকেন্ড রিং-টাইমআউটের
+      // অপেক্ষায় বসে থাকত (এই রাউন্ডেই #৯০-এর নীতি: কারণ দেরিতে জানা মানে
+      // ব্যবহারকারীকে অপেক্ষা করানো)
+      _sendSignalTo(machine.peerId ?? '', {
+        'event': 'hangup', 'call_id': machine.callId ?? '',
+      });
+      await _fail(cause: 'callee_media_failed:${e.runtimeType}');
+      return;
     }
-    await _makeAnswer();
     await _reportState('active');
     notifyListeners();
   }
@@ -511,7 +543,9 @@ class CallService extends ChangeNotifier {
     await _teardown();
     // মাপ (`quality`) `_reportState`-এর স্বয়ংক্রিয় অংশ — এখানে আলাদা করে
     // পাঠানো পুরোনো পথ, দুই জায়গায় একই হিসাব রাখার দরকার নেই (#৯০)।
-    await _reportState('ended', endReason: 'hangup');
+    // #৯৩: `state` রাজ্য-অনুসারে — ধরা না-হলে `canceled`/`missed` (`ended`
+    // পাঠালে সার্ভার 400 দিত, গেট K27)।
+    await _reportState(machine.endStateForReport(), endReason: 'hangup');
     notifyListeners();
   }
 
@@ -633,6 +667,14 @@ class CallService extends ChangeNotifier {
   @visibleForTesting
   bool denyPermissionsForTest = false;
 
+  /// #৯৪ — ক্যামেরা খোলা ব্যর্থ হলে কতবার আবার চেষ্টা ও কতক্ষণ বিরতি।
+  /// টেস্টে ছোট করে ধরা যায় (আসল ফোনে ১ বার / ১.২ সে.)।
+  @visibleForTesting
+  int cameraRetryAttempts = 1;
+
+  @visibleForTesting
+  Duration cameraRetryDelay = const Duration(milliseconds: 1200);
+
   bool get isGroup => machine.isGroup;
   List<CallPeer> get groupPeers => machine.peers.values.toList();
 
@@ -700,7 +742,7 @@ class CallService extends ChangeNotifier {
     final t = machine.startGroup(callId, invitees, DateTime.now(), mode: mode);
     if (!t.accepted) {
       lastError = 'গ্রুপ কল খোলা যায়নি';
-      await _reportState('failed');
+      await _reportState('failed', endReason: 'group_start_rejected');
       notifyListeners();
       return false;
     }
@@ -723,7 +765,7 @@ class CallService extends ChangeNotifier {
       for (final uid in invitees.keys) {
         _sendGroupSignal(uid, {'event': 'cancel'});
       }
-      await _fail();
+      await _fail(cause: 'media_init_failed');
       notifyListeners();
       return false;
     }
@@ -923,6 +965,8 @@ class CallService extends ChangeNotifier {
     _peerReported = '';
     _speakerUserChoice = null;
     joinBlocked = null;
+    // #৯৪: গ্রুপেও একই নিয়ম — ট্র্যাক stop না-করলে ক্যামেরা ধরা থাকে
+    await _stopTracks(ls);
     try {
       await ls?.dispose();
     } catch (_) {}
@@ -1088,15 +1132,29 @@ class CallService extends ChangeNotifier {
 
   Future<void> _initPeer({CallMode mode = CallMode.audio}) async {
     if (_pc != null) return;
-    try {
-      _localStream =
-          await navigator.mediaDevices.getUserMedia(_mediaConstraints(mode));
-    } catch (e) {
-      lastError = mode == CallMode.video
-          ? 'মাইক/ক্যামেরা খোলা যায়নি: $e'
-          : 'মাইক খোলা যায়নি: $e';
-      notifyListeners();
-      rethrow;
+    // #৯৪: ভিডিওতে `getUserMedia` ব্যর্থ হলে একবার (বিলম্বসহ) আবার চেষ্টা —
+    // আগের কলের ক্যামেরা ছাড়তে Android-এ ~১ সে. লাগে, মাপা ইভেন্ট-ক্রমে
+    // `ringing → failed` ১ সে.-এর মধ্যেই ডাকিনীর পক্ষ থেকে লেখা হচ্ছিল
+    var attempt = 0;
+    while (true) {
+      try {
+        _localStream =
+            await navigator.mediaDevices.getUserMedia(_mediaConstraints(mode));
+        break;
+      } catch (e) {
+        if (!CallRingPolicy.shouldRetryCameraOpen(
+            mode: mode, attempt: attempt, maxAttempts: cameraRetryAttempts)) {
+          lastError = mode == CallMode.video
+              ? 'মাইক/ক্যামেরা খোলা যায়নি: $e'
+              : 'মাইক খোলা যায়নি: $e';
+          notifyListeners();
+          rethrow;
+        }
+        attempt++;
+        debugPrint('getUserMedia ব্যর্থ — আবার চেষ্টা ($attempt/$cameraRetryAttempts, '
+            '${cameraRetryDelay.inMilliseconds}মি.সে.): $e');
+        await Future<void>.delayed(cameraRetryDelay);
+      }
     }
 
     // P৬: ভিডিও রেন্ডারার ইনিট
@@ -1136,21 +1194,56 @@ class CallService extends ChangeNotifier {
             'sdpMLineIndex': c.sdpMLineIndex,
           }});
     };
-    _pc!.onAddStream = (s) {
-      _remoteStream = s;
-      // P৬: রিমোট ভিডিও রেন্ডারারে বাঁধো
-      if (mode == CallMode.video && remoteRenderer != null) {
-        remoteRenderer!.srcObject = s;
+    // #৯৫: **unified-plan-এ (Android/iOS) `onAddStream` ফায়ার হয় না** — রিমোট
+    // মিডিয়া আসে `onTrack`-এ, প্রতি ট্র্যাকে। আগে কেবল `onAddStream`-এ
+    // `remoteRenderer.srcObject` বাঁধা হতো, তাই ভিডিও কলে **অডিও শোনা যেত,
+    // ছবি কালো** (ব্যবহারকারীর বর্ণনা ০৭/Nov)। দুটোই রাখা হয়েছে: `onTrack`
+    // আসল পথ, `onAddStream` পুরোনো plan-B/ডেস্কটপ ফলব্যাক।
+    _pc!.onTrack = (RTCTrackEvent ev) {
+      if (ev.streams.isEmpty) {
+        // স্ট্রিমবিহীন ট্র্যাক (plan-B-সাদৃশ্য) — অডিও প্লাগিন নিজেই চালায়,
+        // কিন্তু রেন্ডারারে বাঁধার মতো স্ট্রিম নেই; ধরা পড়লে লগে কারণ থাকে
+        debugPrint('onTrack without stream: kind=${ev.track.kind}');
+        return;
       }
-      notifyListeners();
+      for (final s in ev.streams) {
+        _attachRemote(s, trackKind: ev.track.kind);
+      }
     };
+    _pc!.onAddStream = (s) => _attachRemote(s);
     _pc!.onIceConnectionState = (st) {
       if (st == RTCIceConnectionState.RTCIceConnectionStateFailed) {
-        _fail();
+        // কারণটি সার্ভারে `end_reason`-এ যায় — নাহলে প্যানেলে কেবল `failed`
+        // দেখাত, «কেন» অদৃশ্য থাকত (টাস্ক #৯৪; মাপা ০৭/Nov: ৩টি ভিডিও কল
+        // `failed`, `connected_at=NULL`, কারণ লগে কোথাও ছিল না)
+        _fail(cause: 'ice_failed');
       }
     };
     // ভিডিওতে স্পিকার-ডিফল্ট চালু (দৃশ্যমান মুখ), অডিও ১-to-১-এ ইয়ারপিস
     await _applySpeaker(defaultOn: mode == CallMode.video);
+  }
+
+  /// রিমোট স্ট্রিম/ট্র্যাক মিলিয়ে **ভিডিও-সহ স্ট্রিমটি** রেন্ডারারে বাঁধে (#৯৫)।
+  ///
+  /// সাধারণ ক্রম: অডিও-ট্র্যাক (স্ট্রিম #১) আগে, ভিডিও-ট্র্যাক পরে — কখনো একই
+  /// স্ট্রিমে, কখনো আলাদা স্ট্রিমে। তাই প্রতিবার ম্যাপে যোগ করে রাউটার থেকে
+  /// ভিডিও-সহ আইডিটি নিয়ে বাঁধা হয়; ভিডিও না-আসা পর্যন্ত রেন্ডারার অবাঁধাই থাকে
+  /// (কালো নয় — স্ক্রিন «ভিডিও আসছে…» দেখায়)।
+  void _attachRemote(MediaStream s, {String? trackKind}) {
+    _remoteStreams[s.id] = s;
+    _videoRouter.addStream(s.id, <String>[
+      if (s.getAudioTracks().isNotEmpty) 'audio',
+      if (s.getVideoTracks().isNotEmpty) 'video',
+      if (trackKind != null && trackKind.isNotEmpty) trackKind,
+    ]);
+    final pick = _remoteStreams[_videoRouter.videoStreamId ?? s.id] ?? s;
+    _remoteStream = pick;
+    final r = remoteRenderer;
+    // **ভিডিও-সহ স্ট্রিম এলেই** বাঁধি — `machine.isVideo`-এর ওপর দ্বিতীয়বার
+    // নির্ভর করা হয়নি, কারণ সেই `mode` রিং-ফ্রেম থেকে আসে (একটি স্তর ভাঙলে
+    // পুরো ছবি অদৃশ্য হতো — ঠিক যা #৯৫-তে ঘটেছিল)
+    if (r != null && _videoRouter.hasVideo) r.srcObject = pick;
+    notifyListeners();
   }
 
   /// রিমোট SDP বসানো + আগে ধরা ICE প্রার্থী ছাড়া।
@@ -1288,10 +1381,17 @@ class CallService extends ChangeNotifier {
         'payload': {'sdp': answer.sdp, 'type': answer.type}});
   }
 
-  Future<void> _fail() async {
+  /// কল ব্যর্থ — **কারণটিও** সার্ভারে `end_reason`-এ যায় (#৯৪)।
+  ///
+  /// আগে সব জায়গায় খালি হাতে `failed` যেত, ফলে প্যানেল/DB-তে দেখা যেত
+  /// «কল ভেঙেছে», কিন্তু «কেন» (মাইক/ক্যামেরা খোলা যায়নি vs SDP বসেনি vs ICE
+  /// ফেল) অদৃশ্য — মাপা ০৭/Nov: Mushfik→murshed ৩টি ভিডিও কল `failed`,
+  /// `connected_at=NULL`, কোনো কারণ লগ নেই। সার্ভার `end_reason` ৪০ অক্ষরে
+  /// কাটে (`call_state.php`), তাই সংকেত ছোট রাখা হয়েছে।
+  Future<void> _fail({String cause = 'failed'}) async {
     machine.end(CallEndReason.failed);
     await _teardown();
-    await _reportState('failed');
+    await _reportState('failed', endReason: cause);
     notifyListeners();
   }
 
@@ -1350,7 +1450,27 @@ class CallService extends ChangeNotifier {
     }
   }
 
+  /// সব ট্র্যাক (ভিডিও আগে) বন্ধ — Android-এ ক্যামেরা **ট্র্যাক stop না-করলে**
+  /// রিলিজ হয় না, আর তাতে পরের ভিডিও ডাকের `getUserMedia` ব্যর্থ হতো (#৯৪)।
+  Future<void> _stopTracks(MediaStream? s) async {
+    if (s == null) return;
+    for (final t in <MediaStreamTrack>[
+      ...s.getVideoTracks(),
+      ...s.getAudioTracks(),
+    ]) {
+      try {
+        await t.stop();
+      } catch (e) {
+        debugPrint('track stop failed (হারানো নয়, পরের ডাকে আবার চেষ্টা হবে): $e');
+      }
+    }
+  }
+
   Future<void> _teardown() async {
+    // #৯৪: ট্র্যাক **আলাদা করে `stop()`** দরকার — `MediaStream.dispose()`
+    // Android-এ ক্যামেরা/মাইক ছেড়ে দেয় না, ফলে পরের ডাকে `getUserMedia`
+    // ব্যর্থ হতো (মাপা: `ringing → failed` ১ সে.-এর মধ্যে, ডাকিনীর পক্ষ থেকে)
+    await _stopTracks(_localStream);
     try {
       await _localStream?.dispose();
     } catch (_) {}
@@ -1366,6 +1486,10 @@ class CallService extends ChangeNotifier {
     } catch (_) {}
     _localStream = null;
     _remoteStream = null;
+    // #৯৫: রিমোট স্ট্রিমের হিসাবও পরিষ্কার — নাহলে আগের কলের ভিডিও-স্ট্রিম
+    // পরের কলের রেন্ডারারে লেগে ভুল ছবি/কালো টাইল দেখাত
+    _remoteStreams.clear();
+    _videoRouter.clear();
     _pc = null;
     _pendingOffer = null;
     _pendingIce.clear();

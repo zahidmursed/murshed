@@ -8,6 +8,7 @@ import '../models/chat_models.dart';
 import '../providers/chat_provider.dart';
 import '../screens/call_screen.dart';
 import '../screens/group_call_screen.dart';
+import '../screens/video_call_screen.dart';
 import '../services/call_ring_policy.dart';
 import '../services/call_service.dart';
 import '../utils/alert_helper.dart';
@@ -178,9 +179,17 @@ class _CallHostState extends State<CallHost> with WidgetsBindingObserver {
     final known = calls.convId.isEmpty ? null : _chat?.conversationOf(calls.convId);
     final conv = known ?? ChatConversation(id: calls.convId, title: calls.peerName);
     // P৯: গ্রুপ ডাক → টাইল-স্ক্রিন (১-to-১-এর CallScreen ভাঙে না)
+    //
+    // #৯৫ (ভিডিও দেখায় না — অর্ধ ১): এই শাখা `mode` দেখতই না, তাই **ভিডিও
+    // ডাক ধরলেও ক্যালি অডিও-স্ক্রিনে পড়ত** — সেখানে কোনো রেন্ডারারই নেই, ফলে
+    // কথা শোনা যেত কিন্তু ছবি দেখাত না (ব্যবহারকারীর বর্ণনা ০৭/Nov)। ডাকিনীর
+    // পক্ষ থেকে আসা `ring`-এর `mode` ইতোমধ্যে `machine.mode`-এ বসে, সেটিই
+    // এখন সিদ্ধান্ত নেয়।
     final screen = calls.isGroup
         ? GroupCallScreen(conversation: conv, outgoing: false)
-        : CallScreen(conversation: conv, outgoing: false);
+        : (calls.machine.isVideo
+            ? VideoCallScreen(conversation: conv, outgoing: false)
+            : CallScreen(conversation: conv, outgoing: false));
     pushRoot<void>((_) => screen).then((_) => _ringShown = false);
   }
 
