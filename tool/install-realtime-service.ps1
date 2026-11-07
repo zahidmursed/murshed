@@ -77,6 +77,28 @@ if ($Uninstall) {
 }
 
 if ($Verify) {
+  # Status in one place: is the task configured to autostart, what did its last
+  # run return, and does the server actually answer? (2026-11-07: "Last Result
+  # 0xC000013A" with a logon-only trigger explained a whole-morning outage that
+  # the panel could only report as "realtime down".)
+  try {
+    $t = Get-ScheduledTask -TaskName $taskName -ErrorAction Stop
+    $i = $t | Get-ScheduledTaskInfo
+    $tNames = @($t.Triggers | ForEach-Object { $_.CimClass.CimClassName -replace 'MSFT_Task', '' })
+    Write-Host ("task state=" + $t.State + " lastRun=" + $i.LastRunTime +
+                " lastResult=0x" + ('{0:X8}' -f ($i.LastTaskResult)) +
+                " triggers=" + ($tNames -join '+'))
+    Write-Host ("settings: StartWhenAvailable=" + $t.Settings.StartWhenAvailable +
+                " DisallowStartIfOnBatteries=" + $t.Settings.DisallowStartIfOnBatteries +
+                " RestartCount=" + $t.Settings.RestartCount +
+                " ExecutionTimeLimit=" + $t.Settings.ExecutionTimeLimit +
+                " Multiple=" + $t.Settings.MultipleInstances)
+    if ($tNames -notcontains 'BootTrigger') {
+      Warn '  no At-startup trigger - a reboot leaves realtime down until the next logon. Re-run the .bat.'
+    }
+  } catch {
+    Warn ("task not registered: " + $_.Exception.Message)
+  }
   if (HealthCheck 3) { return }
   throw ("No /health answer on 127.0.0.1:$Port - check: schtasks /Query /TN $taskName /V /FL")
 }
@@ -89,6 +111,11 @@ Step ("node: " + $node.Source)
 $rules = @('192.168.100.0/24', '192.168.137.0/24')   # office router / PC hotspot
 Step ("firewall inbound TCP " + $Port + " from: " + ($rules -join ', '))
 if (-not $DryRun) {
+  # Delete first: `netsh add rule` with the same name ADDS a duplicate each
+  # re-run (this script has been run several times), so the panel-side audit
+  # could not say how many rules it owned. This script owns the name, so
+  # removing-and-adding keeps exactly one rule per subnet.
+  netsh advfirewall firewall delete rule name="$ruleName" | Out-Null
   foreach ($r in $rules) {
     netsh advfirewall firewall add rule name="$ruleName" dir=in action=allow `
       protocol=TCP localport=$Port remoteip=$r | Out-Null
@@ -129,6 +156,38 @@ if (-not $DryRun) {
   # and binds 0.0.0.0:$Port. /F replaces an older copy of THIS task only.
   schtasks /Create /TN $taskName /SC ONLOGON /RL LIMITED /F `
     /TR "`"$wrapper`"" | Out-Null
+
+  # MEASURED 2026-11-07: the panel said "realtime down" all morning. Root cause
+  # chain: the only trigger was "at logon", today's logon run died instantly
+  # (Last Result 0xC000013A = the console got cancelled) without ever reaching
+  # the supervisor loop, and nothing retried - so ws was dead for hours while
+  # every phone sat in 4-second polling. A logon-only, never-retried task is
+  # not an autostart. Harden it (needs the same elevation this script already
+  # requires): At startup + start-when-available + 2 retries + no battery
+  # block + no 72-hour kill (the default ExecutionTimeLimit stopped a
+  # long-running supervisor after 3 days) + IgnoreNew (supervisor also has an
+  # own mutex/port guard, so a double start stays harmless).
+  try {
+    $t = Get-ScheduledTask -TaskName $taskName -ErrorAction Stop
+    $triggers = @($t.Triggers)
+    if (-not ($triggers | Where-Object { $_.CimClass.CimClassName -eq 'MSFT_TaskBootTrigger' })) {
+      $triggers += New-ScheduledTaskTrigger -AtStartup
+    }
+    $s = $t.Settings
+    $s.DisallowStartIfOnBatteries = $false
+    $s.StopIfGoingOnBatteries = $false
+    $s.StartWhenAvailable = $true
+    $s.RestartCount = 2
+    $s.RestartInterval = 'PT1M'
+    $s.ExecutionTimeLimit = 'PT0S'          # long-running service, never auto-killed
+    $s.MultipleInstances = 'IgnoreNew'
+    Set-ScheduledTask -TaskName $taskName -Trigger $triggers -Settings $s | Out-Null
+    Step '  task hardened: AtStartup + AtLogon, StartWhenAvailable, retries 2x/1min, no battery block, no 72h kill'
+  } catch {
+    Warn ("  could not harden the task: " + $_.Exception.Message)
+    Warn '  realtime still works until the next reboot/logon - re-run this script through the .bat (UAC).'
+  }
+
   schtasks /Run /TN $taskName | Out-Null
   Start-Sleep -Seconds 3
 }
