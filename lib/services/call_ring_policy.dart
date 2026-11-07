@@ -103,4 +103,36 @@ class CallRingPolicy {
       phase == CallPhase.incomingRinging ||
       phase == CallPhase.outgoingRinging ||
       phase == CallPhase.active;
+
+  /// **#৮৯ (খ): বেকার অবস্থাতেই সিগন্যাল-টানার ছন্দ** — কত অন্তর
+  /// `call_signals_pull.php` টানবে (null = একবারও না)।
+  ///
+  /// কেন দরকার: +৮১-এর পুলিং ছিল কেবল `isInCall()`-এ, মানে **যে ফোন ডাক
+  /// শুনবে সে কলে নেই, তাই সে টানে না** — ডাকিনী পুলিং-পথে সার্ভারে সিগন্যাল
+  /// লেখার ব্যবস্থা (+৮২ ধাপ ১) করেও গন্তব্য সেটি পড়ত না। ws-এর বিকল্প হতে
+  /// হলে বেকার অবস্থাতেও টান দরকার।
+  ///
+  /// ছন্দ বাছাই (ব্যবহার + ব্যাটারি/ট্র্যাফিকের মাঝে):
+  ///  * ws ঠিক আছে (`!degraded`) → **null**: একটাও রিকোয়েস্ট নয় (সব ws-তেই আসে)
+  ///  * লগ-আউট → null (টোকেন-বিহীন টান মানে প্রতি বারেই ৪০১)
+  ///  * কল চলছে → ৫ সে. (কাটা/রুজ/ICE দেরি করলে কল ভাঙে)
+  ///  * বেকার + সামনে → ৬ সে. (ডাক ঢুকতে সর্বোচ্চ ~৬ সে. দেরি — মানুষ ধরার
+  ///    আগে রিং-স্ক্রিন আসলেই চলবে)
+  ///  * বেকার + পেছনে/স্ক্রিন অফ → ১৫ সে. (Doze-বান্ধব; CallGuard চললে প্রসেস
+  ///    বাঁচে, তবু ব্যাটারি খরচ কমাতে ছন্দ কম)
+  ///
+  /// মাপা ট্র্যাফিক: প্রতি টান ~৭৭–৯০ বাইট JSON (ফাঁকা আউটবক্স), ১৫ সে. ছন্দে
+  /// ≈ ৪ রিকোয়েস্ট/মিনিট — বার্তা-পুলিং (৪ সে.)-এর পাশে নগণ্য।
+  static Duration? signalPollInterval({
+    required bool degraded,
+    required bool loggedIn,
+    required AppLifecycleState lifecycle,
+    required CallPhase phase,
+  }) {
+    if (!degraded || !loggedIn) return null;
+    if (isInCall(phase)) return const Duration(seconds: 5);
+    return isForeground(lifecycle)
+        ? const Duration(seconds: 6)
+        : const Duration(seconds: 15);
+  }
 }

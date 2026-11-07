@@ -10,6 +10,7 @@ import 'package:jamiatussunnah_apps/models/call_models.dart';
 import 'package:jamiatussunnah_apps/models/sync_models.dart';
 import 'package:jamiatussunnah_apps/providers/chat_provider.dart';
 import 'package:jamiatussunnah_apps/screens/call_screen.dart';
+import 'package:jamiatussunnah_apps/services/chat_service.dart';
 import 'package:jamiatussunnah_apps/services/call_service.dart';
 import 'package:jamiatussunnah_apps/utils/app_nav.dart';
 import 'package:jamiatussunnah_apps/widgets/call_host.dart';
@@ -18,6 +19,8 @@ import 'package:flutter/services.dart' show MethodChannel;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import 'group_fakes.dart';
 
 void main() {
   late SharedPreferences prefs;
@@ -192,5 +195,57 @@ void main() {
     expect(seen, isNot(contains('ringStart')),
         reason: 'পেছনে থাকলে নোটিফিকেশন চ্যানেল বাজে — দুটোই হলে দ্বৈত শব্দ');
     expect(find.byType(CallScreen), findsNothing);
+  });
+
+  testWidgets('#৮৯ বেকার + পুলিং-ট্রান্সপোর্ট → সিগন্যাল-টান নিজে থেকেই চলে',
+      (tester) async {
+    // লগ-ইন করা সেটিংস + নকল API (নেট-অনুমতি ছাড়াই টান রেকর্ড হয়)
+    SharedPreferences.setMockInitialValues({'sync.token': 'TESTTOKEN'});
+    final p = await SharedPreferences.getInstance();
+    final c2 = ChatProvider(prefs: p);
+    final calls2 = CallService(settings: SyncSettings.load(p), api: FakeApi())
+      ..meId = 'user-a';
+
+    await tester.pumpWidget(MultiProvider(
+      providers: [
+        ChangeNotifierProvider<ChatProvider>.value(value: c2),
+        ChangeNotifierProvider<CallService>.value(value: calls2),
+      ],
+      child: CallHost(
+        child: MaterialApp(
+            navigatorKey: rootNavigatorKey,
+            home: const Scaffold(body: Text('মূল পাতা'))),
+      ),
+    ));
+    await tester.pump();
+
+    // ১) ws-ট্রান্সপোর্ট (এখানে এখনো কিছুই বাঁধা নয়) → টান নেই
+    expect(calls2.signalPolling, isFalse,
+        reason: 'পুলিং-সোর্স না-লাগা অবস্থায় কোনো টান চলবে না');
+
+    // ২) ট্রান্সপোর্ট পুলিং-এ নামল → বেকার অবস্থাতেই ৬ সে. টান শুরু (+৮১-এ এটি
+    //    `isInCall()`-এর ভেতরে সীমাবদ্ধ ছিল, তাই বেকার ফোন ডাকই শুনত না)
+    c2.attachPollingForTest(PollingMessageSource());
+    await tester.pump();
+    expect(calls2.signalPolling, isTrue);
+    expect(calls2.signalPollInterval, const Duration(seconds: 6));
+
+    // ৩) স্ক্রিন অফ → বিরল টান (১৫ সে.), টাইমার বদলায় না-তালার ভয় নেই
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    await tester.pump();
+    expect(calls2.signalPollInterval, const Duration(seconds: 15));
+
+    // ৪) ডাক এলে ( পুলিং-পথেই আসুক) ৫ সে.-তে ফেরে — দেরি করলে কল ভাঙে
+    c2.emitSignalForTest(ring(callId: 'call-9', to: 'user-a'));
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(calls2.phase, CallPhase.incomingRinging);
+    expect(calls2.signalPollInterval, const Duration(seconds: 5));
+
+    // ৫) পুলিং-সোর্স সরিয়ে ws ফিরলে টান বন্ধ (অতিরিক্ত রিকোয়েস্ট নয়)
+    c2.attachPollingForTest(PollingMessageSource());
+    c2.detachTransportForTest();
+    await tester.pump();
+    expect(calls2.signalPolling, isFalse);
   });
 }

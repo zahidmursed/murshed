@@ -186,16 +186,25 @@ class _CallHostState extends State<CallHost> with WidgetsBindingObserver {
 
   /// সিগন্যাল-পোলিং ফলব্যাক (#৮৩): **কল বিদ্যমান** অবস্থায় আর ট্রান্সপোর্ট ws
   /// না-হলে (পোলিং/ডিগ্রেডেড) নিজের কল-সিগন্যাল টানা হয় — নাহলে ওপাশ কাটলেও
-  /// এই স্ক্রিন "রিং হচ্ছে…" দেখাতেই থাকত। টান হয় শুধু রিং/ডায়াল/চলমান
-  /// অবস্থায়, তাই স্বাভাবিক ব্যবহারে অতিরিক্ত রিকোয়েস্ট বা ব্যাটারি খরচ নেই।
+  /// এই স্ক্রিন "রিং হচ্ছে…" দেখাতেই থাকত।
+  ///
+  /// **#৮৯ (খ):** আগে টান হতো শুধু `isInCall()`-এ, মানে বেকার ফোন কোনো ডাকেই
+  /// সাড়া দিত না (ডাক শুনবে সে কলে নেই, তাই টানে না)। এখন নীতি-টেবিল থেকে
+  /// ব্যবধান আসে: কলে ৫ সে., বেকার+সামনে ৬ সে., বেকার+পেছনে ১৫ সে., আর
+  /// ws-চলতি অবস্থায় **শূন্য** রিকোয়েস্ট।
   void _syncSignalPolling() {
     final calls = _calls, chat = _chat;
     if (calls == null || chat == null) return;
-    final need = CallRingPolicy.isInCall(calls.phase) && chat.polling != null;
-    if (need) {
-      calls.startSignalPolling();
-    } else {
+    final every = CallRingPolicy.signalPollInterval(
+      degraded: chat.polling != null,
+      loggedIn: chat.loggedIn,
+      lifecycle: _lifecycle,
+      phase: calls.phase,
+    );
+    if (every == null) {
       calls.stopSignalPolling();
+    } else {
+      calls.startSignalPolling(every: every);
     }
   }
 

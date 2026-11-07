@@ -157,6 +157,53 @@ void main() {
       expect(CallRingPolicy.isInCall(CallPhase.active), isTrue);
     });
 
+    test('#৮৯ signalPollInterval — ws-চলতি/লগ-আউটে টান একেবারেই না', () {
+      for (final phase in CallPhase.values) {
+        expect(
+            CallRingPolicy.signalPollInterval(
+                degraded: false,
+                loggedIn: true,
+                lifecycle: AppLifecycleState.resumed,
+                phase: phase),
+            isNull,
+            reason: 'ws ঠিক থাকলে HTTP টান অর্থহীন ($phase)');
+        expect(
+            CallRingPolicy.signalPollInterval(
+                degraded: true,
+                loggedIn: false,
+                lifecycle: AppLifecycleState.resumed,
+                phase: phase),
+            isNull,
+            reason: 'লগ-আউটে টান মানে প্রতি বারেই ৪০১ ($phase)');
+      }
+    });
+
+    test('#৮৯ signalPollInterval — কলে ৫ সে., বেকার+সামনে ৬ সে., পেছনে ১৫ সে.',
+        () {
+      Duration got(CallPhase p, AppLifecycleState l) =>
+          CallRingPolicy.signalPollInterval(
+              degraded: true, loggedIn: true, lifecycle: l, phase: p)!;
+
+      for (final p in [
+        CallPhase.incomingRinging,
+        CallPhase.outgoingRinging,
+        CallPhase.active
+      ]) {
+        expect(got(p, AppLifecycleState.resumed), const Duration(seconds: 5),
+            reason: 'কল চলছে — দেরি করলে কল ভাঙে ($p)');
+        expect(got(p, AppLifecycleState.paused), const Duration(seconds: 5));
+      }
+      expect(got(CallPhase.idle, AppLifecycleState.resumed),
+          const Duration(seconds: 6));
+      expect(got(CallPhase.ended, AppLifecycleState.resumed),
+          const Duration(seconds: 6));
+      expect(got(CallPhase.idle, AppLifecycleState.paused),
+          const Duration(seconds: 15));
+      expect(got(CallPhase.idle, AppLifecycleState.inactive),
+          const Duration(seconds: 15),
+          reason: 'inactive-ও ব্যাকগ্রাউন্ড — দ্বৈত শব্দ/ব্যাটারি একই নিয়ম');
+    });
+
     test('isForeground — শুধু resumed; inactive-ও ব্যাকগ্রাউন্ড (কল-ডায়ালগ ঢাকে)', () {
       expect(CallRingPolicy.isForeground(AppLifecycleState.resumed), isTrue);
       expect(CallRingPolicy.isForeground(AppLifecycleState.inactive), isFalse);

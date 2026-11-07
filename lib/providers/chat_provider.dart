@@ -229,6 +229,20 @@ class ChatProvider extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// টেস্ট-সীম: ট্রান্সপোর্ট হিসেবে পুলিং-সোর্স বসানো (#৮৯) — CallHost বেকার
+  /// অবস্থায় সিগন্যাল-টান চালু করে কি না মাপার জন্য; টাইমার চালানো হয় না।
+  void attachPollingForTest(PollingMessageSource src) {
+    _source = src;
+    notifyListeners();
+  }
+
+  /// টেস্ট-সীম: ট্রান্সপোর্ট খুলে দেওয়া (ws-তে ফেরার ভাব) — টান থামে কি না
+  /// দেখার জন্য।
+  void detachTransportForTest() {
+    _source = null;
+    notifyListeners();
+  }
+
   /// বর্তমান ট্রান্সপোর্ট (কল সিগন্যালিং এখান দিয়েই যায়)
   MessageSource? get source => _source;
 

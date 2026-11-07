@@ -145,15 +145,27 @@ class CallService extends ChangeNotifier {
   /// কল চলতে/রিং হতে থাকলে আর ট্রান্সপোর্ট ws না-হলে এটি চালু — না-চালু থাকলে
   /// ওপাশ কাটলে/বাতিল করলেও এই পাশের স্ক্রিন ৪৫ সেকেন্ড পর্যন্ত "রিং হচ্ছে…"
   /// দেখাতেই থাকত (মাপা: পোলিং-পথে আগে সিগন্যালই আসত না)।
+  ///
+  /// #৮৯ (খ): একই টাইমার **ব্যবধান বদলে** আবার সাজানো যায় — কলে ৫ সে., বেকার
+  /// অবস্থায় সামনে ৬ সে./পেছনে ১৫ সে.। আগে `if (_sigTimer != null) return;`
+  /// হওয়ায় প্রথম সেট-ই চিরকাল থেকে যেত (ডাক শোনার ৬ সে. → কলে ৫ সে. হতো না)।
+  Duration? _sigEvery;
+
   void startSignalPolling({Duration every = const Duration(seconds: 5)}) {
-    if (_sigTimer != null) return;
+    if (_sigTimer != null && _sigEvery == every) return;
+    _sigTimer?.cancel();
+    _sigEvery = every;
     unawaited(pollSignals());
     _sigTimer = Timer.periodic(every, (_) => unawaited(pollSignals()));
   }
 
+  /// বর্তমান টান-ব্যবধান (টেস্ট/ডায়াগনস্টিক)।
+  Duration? get signalPollInterval => _sigTimer == null ? null : _sigEvery;
+
   void stopSignalPolling() {
     _sigTimer?.cancel();
     _sigTimer = null;
+    _sigEvery = null;
   }
 
   /// একবার টানা। ব্যর্থতা নীরব — পরের টিকে আবার চেষ্টা, আর কার্সর এগোয় **শুধু

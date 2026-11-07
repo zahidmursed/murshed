@@ -124,4 +124,29 @@ void main() {
     calls.stopSignalPolling(); // ডুপ-স্টপ নিরাপদ
     expect(calls.signalPolling, isFalse);
   });
+
+  test('#৮৯ ব্যবধান বদলালে টাইমারও বদলায় (৬ সে. → ৫ সে.), আর ফেরত দিলে থামে',
+      () async {
+    final api = FakeApi();
+    final calls = mk(api);
+
+    calls.startSignalPolling(every: const Duration(seconds: 6));
+    expect(calls.signalPollInterval, const Duration(seconds: 6));
+    calls.startSignalPolling(every: const Duration(seconds: 6)); // ডুপ = নো-অপ
+    expect(calls.signalPollInterval, const Duration(seconds: 6));
+
+    calls.startSignalPolling(every: const Duration(seconds: 5));
+    expect(calls.signalPollInterval, const Duration(seconds: 5),
+        reason: 'কলে ঢোকার পর আগের ৬ সে.-টাইমারই চলতে থাকলে রি-টাইম বড় থাকত');
+
+    calls.startSignalPolling(every: const Duration(seconds: 15));
+    expect(calls.signalPollInterval, const Duration(seconds: 15));
+
+    calls.stopSignalPolling();
+    expect(calls.signalPollInterval, isNull);
+
+    // প্রতি ব্যবধান-পরিবর্তনে একবার তাজা টান হয় (কার্সর এগোনোর সুযোগ)
+    final before = api.getTo('call_signals_pull.php').length;
+    expect(before, greaterThan(0));
+  });
 }
