@@ -435,14 +435,38 @@ $gate('A20', 'assets/comm.css সার্ভ হয় (ফাঁকা নয�
     'HTTP ' . $css['code'] . ' bytes=' . strlen($css['body']));
 
 // chat_files.php-ও লাইভ-প্যানেল: একই পাতা `?format=json`-এ শুধু-পড়া JSON দেয়।
-$cj = req("$BASE/admin/chat_files.php?format=json&per=5", null, $jarA);
+// ⚠️ আগে এখানে `per=5` পাঠিয়ে `count(rows) <= 5` দাবি করা হত। পাতাটি `per`
+// হোয়াইটলিস্ট [20,50,100] মেনে চলে, তাই ৫ চাইলে ২০-ই হয় (`chat_files.php:34,51`) —
+// ৬ষ্ঠ অ্যাটাচমেন্ট ঢোকার দিন গেট লাল হলো, **কোড-বাগ নয়, গেটের নিজের ভুল দাবি**।
+// এখন দাবি সার্ভার-ঘোষিত `per`-এর সঙ্গে মেলে, আর A21b পৃষ্ঠা-গণিত (pages/clamp)
+// আলাদা করে মেপে দেখে, যা অ্যাটাচমেন্ট-সংখ্যার ওপর নির্ভর করে না।
+$cj = req("$BASE/admin/chat_files.php?format=json&per=20&page=1", null, $jarA);
 $cjJ = json_decode((string)$cj['body'], true);
+$perEcho = is_array($cjJ) ? (int)($cjJ['per'] ?? 0) : 0;
+$totalA  = is_array($cjJ) ? (int)($cjJ['total'] ?? 0) : 0;
 $gate('A21', 'chat_files JSON মোড: অ্যাডমিনকে বৈধ JSON (disk/rows/quota) — শুধু পড়া',
     $cj['code'] === 200 && is_array($cjJ) && ($cjJ['ok'] ?? null) === true
       && isset($cjJ['rows'], $cjJ['disk'], $cjJ['quota'])
-      && count($cjJ['rows']) <= 5,
-    'HTTP ' . $cj['code'] . ' rows=' . (is_array($cjJ) ? count((array)($cjJ['rows'] ?? [])) : 'n/a') .
-    ' total=' . (is_array($cjJ) ? (int)($cjJ['total'] ?? -1) : 'n/a'));
+      && in_array($perEcho, [20, 50, 100], true)
+      && count($cjJ['rows']) <= $perEcho
+      && $totalA >= count($cjJ['rows']),
+    'HTTP ' . $cj['code'] . ' rows=' . (is_array($cjJ) ? count((array)($cjJ['rows'] ?? [])) : 'n/a')
+    . ' total=' . $totalA . ' per=' . $perEcho);
+
+// পৃষ্ঠা-গণিত: pages = ceil(total/per) (কমপক্ষে ১), আর চাওয়া page ক্ল্যাম্প হয়
+$cjP = req("$BASE/admin/chat_files.php?format=json&per=20&page=2", null, $jarA);
+$cjPJ = json_decode((string)$cjP['body'], true);
+$wantPages = max(1, (int)ceil($totalA / 20));
+$gotPages  = is_array($cjPJ) ? (int)($cjPJ['pages'] ?? -1) : -1;
+$gotPage   = is_array($cjPJ) ? (int)($cjPJ['page'] ?? -1) : -1;
+$gate('A21b', 'JSON মোডে পৃষ্ঠা-গণিত ঠিক (pages=ceil(total/per), বাউন্ডারির বাইরের '
+        . 'page ক্ল্যাম্প হয়, per হোয়াইটলিস্ট)',
+    is_array($cjPJ) && ($cjPJ['ok'] ?? null) === true
+      && $gotPages === $wantPages && $gotPage === min(2, $wantPages)
+      && (int)($cjPJ['per'] ?? 0) === 20,
+    'HTTP ' . $cjP['code'] . ' total=' . $totalA . ' pages=' . $gotPages
+    . ' (প্রত্যাশিত ' . $wantPages . ') page=' . $gotPage
+    . ' (প্রত্যাশিত ' . min(2, $wantPages) . ')');
 
 $cjT = req("$BASE/admin/chat_files.php?format=json", null, $jarT);
 $gate('A22', 'শিক্ষক: JSON মোডেও কিছু পায় না (admin-only, N-১৩)',

@@ -287,6 +287,94 @@ $gate('K22', 'কার্সর `max_id`-এর পরে ০ সারি, আ
     'after=' . $maxSig . ' rows=' . count($again['json']['signals'] ?? [])
         . ' max_id=' . (int)($again['json']['max_id'] ?? -1) . ' row_kept=' . $stillThere);
 
+
+// ---- K23/K24: সিগন্যালের HTTP পথ (#৮৭) — ws-বিহীন ফোন থেকেও ডাক/SDP পৌঁছায় ----
+// `call_signal_send.php` আউটবক্সে সারি লেখে → সেটি ফোনের পুল (`call_signals_pull.php`)
+// ও Node-র টেইল (`realtime_tail.php`) দুই-ই পড়ে। K21/K22 পড়ার অর্ধ মেপেছিল; এখানে
+// **লেখার অর্ধ + ফ্রেম-মার্জ + প্রত্যাখ্যান** মাপা হয়।
+$postSig = function (array $body, string $token) use ($BASE): array {
+    $ch = curl_init($BASE . '/call_signal_send.php');
+    curl_setopt_array($ch, [
+        CURLOPT_RETURNTRANSFER => true, CURLOPT_POST => true, CURLOPT_TIMEOUT => 20,
+        CURLOPT_HTTPHEADER => ['Content-Type: application/json',
+                               'Authorization: Bearer ' . $token],
+        CURLOPT_POSTFIELDS => json_encode($body, JSON_UNESCAPED_UNICODE),
+    ]);
+    $rb = curl_exec($ch); $rc = curl_getinfo($ch, CURLINFO_HTTP_CODE); curl_close($ch);
+    return ['code' => $rc, 'json' => json_decode((string)$rb, true)];
+};
+
+// টেইল `LIMIT`-এর ভেতর পুরোনো সারি এই রানের সারি ঢেকে ফেলে (মাপা: `since_sig=0`
+// দিলে নতুন সারি দেখাত না) — তাই কার্সর এই রানের-আগের সর্বোচ্চ id থেকে নেওয়া।
+$curSig = (int)$m->query('SELECT COALESCE(MAX(id),0) x FROM call_signals')->fetch_assoc()['x'];
+$curMsg = (int)$m->query('SELECT COALESCE(MAX(id),0) x FROM messages')->fetch_assoc()['x'];
+$curEvt = (int)$m->query('SELECT COALESCE(MAX(id),0) x FROM message_events')->fetch_assoc()['x'];
+
+$hCall = api('call_create.php', ['conversation_id' => $conv, 'callee_user_id' => $B['id']], $A['token']);
+$hId   = (string)($hCall['json']['call_id'] ?? '');
+$ringP  = $postSig(['call_id' => $hId, 'event' => 'ring', 'to' => $B['id'],
+                    'extra' => ['mode' => 'video']], $A['token']);
+$offerP = $postSig(['call_id' => $hId, 'event' => 'offer', 'to' => $B['id'],
+                    'extra' => ['payload' => ['sdp' => 'v=0-manual-gate-sdp', 'type' => 'offer']]], $A['token']);
+$pullB = $getSig('?after_id=0', $B['token']);
+$gotB  = [];
+foreach ($pullB['json']['signals'] ?? [] as $f) {
+    if (($f['call_id'] ?? '') === $hId) { $gotB[(string)($f['event'] ?? '?')] = $f; }
+}
+$ringF  = $gotB['ring'] ?? [];
+$offerF = $gotB['offer'] ?? [];
+$mergeOk = ($ringF['mode'] ?? '') === 'video'
+    && (($offerF['payload']['sdp'] ?? '') === 'v=0-manual-gate-sdp')
+    && (($offerF['payload']['type'] ?? '') === 'offer')
+    && ($ringF['from'] ?? '') === $A['id'] && ($ringF['to'] ?? '') === $B['id'];
+// একই গেটেই তিনটি প্রত্যাখ্যান (নেগেটিভ কন্ট্রোল — গেট ফাঁকা-পাস নয়)
+$badEv  = $postSig(['call_id' => $hId, 'event' => 'teleport', 'to' => $B['id']], $A['token']);
+$outsider = $postSig(['call_id' => $hId, 'event' => 'ring', 'to' => $B['id']], $C['token']);
+$selfSig = $postSig(['call_id' => $hId, 'event' => 'ring', 'to' => $A['id']], $A['token']);
+$gate('K23', 'call_signal_send: সারি আউটবক্সে + পুল-ফ্রেমে extra মার্জ; অজানা '
+        . 'ইভেন্ট/নন-সদস্য/নিজেকে = প্রত্যাখ্যাত',
+    $hCall['code'] === 200 && $ringP['code'] === 200 && $offerP['code'] === 200
+        && $mergeOk && $badEv['code'] === 400 && $outsider['code'] === 403
+        && $selfSig['code'] === 400,
+    'ring=' . $ringP['code'] . ' offer=' . $offerP['code']
+        . ' mode=' . ($ringF['mode'] ?? '-')
+        . ' sdp=' . (($offerF['payload']['sdp'] ?? '') === 'v=0-manual-gate-sdp' ? 'মিলেছে' : 'নেই')
+        . ' bad_event=' . $badEv['code'] . ' outsider=' . $outsider['code']
+        . ' self=' . $selfSig['code']);
+
+// শেষ-হওয়া সেশনে মিডিয়া-সিগন্যাল 409, আর Node-র টেইল সেই ফ্রেমটি `frame`-এ
+// মার্জ-অবস্থায়ই দেখায় (ws-যাত্রী ঠিক পুল-যাত্রীর ফ্রেমই পাবে)।
+// `ringing`-সরাসরি `ended` হয় না (K4-এর রূপান্তর-নিয়ম), তাই আগে B সক্রিয় করে
+// তারপর A শেষ করে — না-হলে সেশন `ringing`-ই থাকত আর 409 আসত না (মাপা ফেল)।
+api('call_state.php', ['call_id' => $hId, 'state' => 'active'], $B['token']);
+api('call_state.php', ['call_id' => $hId, 'state' => 'ended', 'end_reason' => 'hangup'], $A['token']);
+$lateP = $postSig(['call_id' => $hId, 'event' => 'offer', 'to' => $B['id'],
+                   'extra' => ['payload' => ['sdp' => 'x', 'type' => 'offer']]], $A['token']);
+$tailKey = trim((string)@file_get_contents(__DIR__ . '/../uploads/realtime.key'));
+$getTail = function (string $qs) use ($BASE, $tailKey): array {
+    $ch = curl_init($BASE . '/realtime_tail.php' . $qs . '&key=' . rawurlencode($tailKey));
+    curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 20]);
+    $rb = curl_exec($ch); $rc = curl_getinfo($ch, CURLINFO_HTTP_CODE); curl_close($ch);
+    return ['code' => $rc, 'json' => json_decode((string)$rb, true)];
+};
+$tail = $getTail('?since_seq=' . $curMsg . '&since_evt=' . $curEvt . '&since_sig=' . $curSig);
+$tailRing = null;
+$tailRows = 0;
+foreach (($tail['json']['signals'] ?? []) as $sRow) {
+    if ((string)($sRow['call'] ?? '') !== $hId) { continue; }
+    $tailRows++;
+    if ((string)($sRow['event'] ?? '') === 'ring') { $tailRing = $sRow['frame'] ?? []; }
+}
+$gate('K24', 'শেষ-হওয়া কলে offer → 409 SIGNAL_CLOSED; টেইল-ফ্রেমেও `mode` মার্জ '
+        . '(ws-যাত্রী ও পুল-যাত্রী একই আকৃতি পায়)',
+    $lateP['code'] === 409 && ($lateP['json']['error'] ?? '') === 'SIGNAL_CLOSED'
+        && ($tailRing['mode'] ?? '') === 'video' && $tailRows >= 2
+        && ($tailRing['to'] ?? '') === $B['id'],
+    'late=' . $lateP['code'] . '/' . ($lateP['json']['error'] ?? '-')
+        . ' tail_rows=' . $tailRows . ' tail_mode=' . ($tailRing['mode'] ?? '-')
+        . ' tail_to=' . substr((string)($tailRing['to'] ?? '-'), 0, 8));
+
+$m->query("DELETE FROM call_signals WHERE call_id=\x27" . $m->real_escape_string($hId) . "\x27");
 // এই পিসিতে আসল ফিল্ড-ডেটা আছে, তাই "সব ০" দাবি নয় — **এই রানের** সারি গেল কি না তাই দেখা
 $testIdRows = $m->query("SELECT id FROM call_sessions WHERE caller_user_id IN
     (SELECT id FROM users WHERE email LIKE 'call\\_%test@invalid.local')
