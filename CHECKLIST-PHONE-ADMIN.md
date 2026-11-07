@@ -1,6 +1,6 @@
 # ফোনে (+83 লাইভ) ও অ্যাডমিন প্যানেলে যাচাইের চেকলিস্ট
 
-লাইভ OTA এখন `2.1.2+83` (build 83, `apk_version_code` 2083/1083/4083, বিল্ড ২০২৬-১১-০৭ ১৩:৫৯, split-per-abi; `updates/.apk_provenance.json` → `trial_days=0`, `latest.apk` = arm64-এর হুবহু কপি)। **+83-এ ভিডিওর তিনটি ফিক্স (#৯৩/#৯৪/#৯৫)** — ছবি দেখানো, ক্যামেরা-রিলিজের প্রতিযোগিতা, আর `end_reason`-এ ব্যর্থতার কারণ; #৯৩–#৯৫ ফোনে যাচাইের ধাপ ১১। **+82-এর ধাপ ৮/৯/১০ এখনো ফোনে-চোখে বাকি** (ফোন তিনটি ১২:৫৬–১২:৫৭-এ +82 নামিয়েছিল, লগ-মাপা; আর ১৪:২২:১০/১৪:২২:১৯-এ দুটি ফোন arm64 +83 নামাচ্ছে — তৃতীয়টি ১২:৫৭-এর পর নামায়নি, `tool/ota-download-log.ps1` মাপা)।
+লাইভ OTA এখন `2.1.2+83` (build 83, `apk_version_code` 2083/1083/4083, বিল্ড ২০২৬-১১-০৭ ১৩:৫৯, split-per-abi; `updates/.apk_provenance.json` → `trial_days=0`, `latest.apk` = arm64-এর হুবহু কপি)। **+83-এ ভিডিওর তিনটি ফিক্স (#৯৩/#৯৪/#৯৫)** — ছবি দেখানো, ক্যামেরা-রিলিজের প্রতিযোগিতা, আর `end_reason`-এ ব্যর্থতার কারণ; #৯৩–#৯৫ ফোনে যাচাইের ধাপ ১১। **+82-এর ধাপ ৮/৯/১০ এখনো ফোনে-চোখে বাকি** (ফোন তিনটি ১২:৫৬–১২:৫৭-এ +82 নামিয়েছিল, লগ-মাপা; আর **১৪:২২:১০ / ১৪:২২:১৯-৩১ / ১৪:২৪:২১-এ তিনটিই arm64 +83 নামিয়েছে**, `tool/ota-download-log.ps1` মাপা)। ⚠️ **ধাপ মাপার আগে প্রতিটি ফোনে অ্যাপ একবার খুলুন** — ইনস্টল ও Apache রিস্টার্ট অ্যাপ বন্ধ/ws খোঁজ করে (মাপা: ১৪:৪৭–১৪:৫০ কোনো ফোন-অনুরোধ নেই, `/health` `sockets=0`)।
 এই চেকলিস্টের প্রতিটি লাইন: **কমান্ড/ঠিকানা → যা দেখলে পাস → না-মিললে কোন গেট**।
 এই রাউন্ডে (+83) যোগ: **#৯৩ 400-নয়েজ** (শেষ-লেক্সায় বৈধ state — `canceled`/`missed`/`ended`),
 **#৯৪ ভিডিও-ব্যর্থতার কারণ `end_reason`-এ + ক্যামেরা-রিট্রাই**, **#৯৫ ভিডিওতে ছবি দেখানো**
@@ -111,7 +111,9 @@ Dart স্ন্যাপশটে বাংলা UTF-16LE-তে থাকে
 
 **গ্রুপ কলের অডিও মাপার নিয়ম (আজ ১৩:০৬-এর রান থেকে মাপা):** যোগ দেওয়া মানেই ওই
 ফোন থেকে `call_peer.php`/`call_state.php`-এর HTTP রিকোয়েস্ট। PC-তে মাপুন:
-`grep "05/Nov/2026:13:0" /d/xampp/apache/logs/Jamiatussunnah_apps-access.log | grep api/call_`
+`powershell -NoProfile -ExecutionPolicy Bypass -File tool/ota-download-log.ps1 -DateRegex "07/Nov/2026:13:0" -Pattern "api/call_"`
+(আগে `grep …/Jamiatussunnah_apps-access.log` দিয়ে মাপা হতো; ০৭/Nov ১৪:৪৭ থেকে লগ লক-বন্ধ ও
+ঘোরানো — নাম `Jamiatussunnah_apps-access-YYYY-MM-DD.log`, তাই টুলটিই ব্যবহার করুন)
 — আজকের রানটিতে **মোট ৩টি** রিকোয়েস্ট, সবই এক IP (ডাকিনী) থেকে; অংশগ্রহণকারীদের
 থেকে `call_peer.php` আসেনি → DB-তে দুজনেই `invited`, ৪৫ সেকেন্ডে `ring_timeout` →
 `missed`, `connected_at=NULL`। অর্থাৎ ওই রানটিতে **মিডিয়া-পথই তৈরি হয়নি** — "শোনা যায়নি"র
@@ -274,7 +276,9 @@ LAN-সংস্করণে push/FCM নেই; আর ws ফিরে এল�
 |---|---|
 | `flutter analyze` · `flutter test` | **০ issue** · **৫৬৪ পাস / ২ স্কিপ / ০ ফেল** (রান ১৩:৫০; `--reporter json`) · **হিসাব মিলে গেছে:** ৫২৩ (+81) → **+১৩** `signal_outbox_test.dart` (স্লাইস ২) → **+৩** নীতি/ওয়্যারিং (স্লাইস ৩) = ৫৩৯ → **+৭** `call_quality_report_test.dart` (#৯০) = ৫৪৬ → **+১৮** (#৯৩/#৯৪/#৯৫: `remote_video_route_test` ৭, `call_state_machine_test`-এ `endStateForReport` ৬, `call_ring_policy_test`-এ ক্যামেরা-রিট্রাই ৩, `call_host_test`-এ ভিডিও-রাউটিং ২) = **৫৬৪** · পুরোনো ভিত্তি: `message_controls_test` ৬ · `sync_diagnostics_test` ২৮ · `recalled_notice_test` ৬ · `thread_recall_test` ১ · `callee_pick_test` ৬ · `reply_quote_test` ৬ · `app_update_test` ৩৪ · id-কার্সর কেসসহ `chat_dao_test` ৩০ · `group_call_join_test` ৮ + `group_call_screen_test`-এ ১টি মাইক-আটকানো কেস | ⚠️ **স্কিপ ১→২** এখনো অ-মেলানো (আগের নোট: ৫১০→৫২৩-এর ৩টি কেসও মেলানো যায়নি) — প্রতি-ফাইল রানটাইম সংখ্যা এই flutter-সংস্করণের JSON reporter-এ `suite`-তে ধরা যায় না; স্কিপ-শর্ত দুটি আলাদা রান মেপে দেখাতে হবে |
 | `php tool/apk-abi-check.php` | **B1–B16** সবুজ (+83 লাইভ, বিল্ড ২০২৬-১১-০৭ ১৩:৫৯; `server/updates/` ↔ রুট `updates/` ↔ HTTP-ডাউনলোড(`?abi=arm64-v8a`) ↔ HTTPS-LAN-ডাউনলোড(`?abi=armeabi-v7a`) — sha256 হুবহু মিল: arm64/latest `4856d1fc6f6cbb57…`, v7a `9caab3d14a4e2602…`, x86_64 `3263c33af2ba79d1…`; `aapt versionCode=2083/1083/4083`; লাইভ `version.php` দুই পাথেই build 83 (http: code 2083, size 37488601; https-LAN `?abi=armeabi-v7a`: code 1083, size 30097459); B15 `default=83 {arm64:83, v7a:83, x86_64:83}`, B16 provenance `build=83, trial_days=0, built_at=13:59:41` = লাইভ-এর সঙ্গে মিল; **মার্কার:** `libapp.so`-তে `media_init_failed`/`callee_media_failed`/`ice_failed` বিল্ড-আগের বেসলাইনে **০** → দুই ABI-তেই **১**, বাংলা লিটারেল `কল ধরা যায়নি` UTF-16LE-তে **১** (`perl tool/marker-utf16.pl`), `call_signal_send.php` ১-ই আছে; সাইজও বদলেছে (+82-এর 37423065 → 37488601) তবু প্রমাণ versionCode+sha256+মার্কার, সাইজ নয়; সাইনিং-ফিঙ্গারপ্রিন্ট এই রাউন্ডেও অ-মাপা (`java` PATH-এ নেই) |
-| `powershell -File tool/ota-download-log.ps1` | ফোনের IP থেকে আজকের `download_apk` হিট + সময় (লগ লক থাকায় `grep` চলে না — .NET `FileShare::ReadWrite` পড়ে) · মাপা ০৭/Nov: ১২:৫৬–১২:৫৭ তিন ফোন +82, ১৪:২২ দুই ফোন +83 · নেগেটিভ কন্ট্রোল: অ-মিলানো প্যাটার্নে `HITS=0` অথচ `DATE_LINES=43755` (খালি-পাস নয়), ভুল পথে `throw` |
+| `powershell -File tool/ota-download-log.ps1` | ফোনের IP-এর `download_apk` হিট + সময়; লগ লক থাকায় `grep` চলে না — .NET `FileShare::ReadWrite` পড়ে, আর **নাম-বেছে নেয় ঘোরানো ফাইল থেকে** (আজ: `Jamiatussunnah_apps-access-2026-11-07.log`) · মাপা ০৭/Nov: ১২:৫৬–১২:৫৭ তিন ফোন +82; ১৪:২২–১৪:২৪ তিন ফোনই +83 · নেগেটিভ কন্ট্রোল: অ-মিলানো প্যাটার্নে `HITS=0` অথচ `DATE_LINES=775` (ফাঁকা-ইনপুট নয়), ভুল পথে `throw` |
+| `powershell -File tool/clean-apache-logs.ps1` (+ `clean_apache_logs.bat`) | লগ-হাইজিন: বড় দুটি লগ মোছে, তিন কনফিগে rotatelogs বসায়, `httpd -t` মাপে, সার্ভিস চালু করে URL যাচাই করে, প্রুনিং-টাস্ক বসায় · মাপা ১৪:৪৭: আগে 15,204,736,878 / 450,494,210 বাইট → পরে `*…-2026-11-07.log` 91,426 + `ssl-access-…` 129 · `CONFIGTEST Syntax OK`, `VERIFY 200`×২ (http) + https ২০০ (curl-মাপা; PowerShell-এর `Invoke-WebRequest` https-এ TLS-অনুষ্ঠান নিয়ে ব্যর্থ হয় — অ-মাপা দিক), `TASK created … → True` · নিরাপত্তা: কনফিগ ব্যাকআপ + Syntax OK না-হলে স্বয়ংক্রিয় ROLLBACK, Apache না-থামলে `ABORT` (কিছুই মোছে না) |
+| `powershell -File tool/prune-apache-logs.ps1` | ৭ দিনের পুরোনো তারিখ-যুক্ত লগ মোছে (অ-তারিখ ফাইল ছোঁয় না) · কন্ট্রোল (নকল ডিরেক্টরিতে মাপা): `access-2026-09-01.log` **DELETED**, `access-2026-11-06.log` KEPT, `access.log` অ-স্পর্শ → `scanned=2 freed=3` · ট্রিগার: টাস্ক `JamiatussunnahApacheLogPrune` প্রতিদিন ০৪:১৫ |
 | `php tool/apk-fileprovider-check.php` | **P0–P4** তিন ABI-তে + `--selftest` → S1 (ফাঁকা-পাস নয়) |
 | `php tool/message-controls-migrate.php --verify` | `MESSAGE_CONTROLS_SCHEMA_OK` |
 | `php tool/bangla-text-check.php --selftest` | `SELFTEST_PROVES_RULES_BITTEN` |
@@ -376,17 +380,37 @@ call=<id>`, আর প্রেরক পুলিং-ফোনে থাকল�
 আছে কি না। এতে «ফোন ডাক পায়নি» বনাম «ফোন ডাক পেয়েও অ্যাক পাঠায়নি (পুরোনো বিল্ড)»
 আলাদা করা যায় — আগে এই তফাতটাই অদৃশ্য ছিল।
 
-⚠️ **লগ পড়ার নিয়ম বদলেছে (০৭/Nov ১৪:২০-এ মাপা):** `grep` সরাসরি
-`Jamiatussunnah_apps-access.log`-এ চালালে **"Device or resource busy"** — Apache লগটি
-লিখতে ব্যস্ত রাখে। `tool/ota-download-log.ps1` .NET `FileShare::ReadWrite` দিয়ে লকের
-ভেতর থেকেই শেষ ~১২ MB পড়ে (`-Pattern`, `-TailMB`, `-DateRegex` দেওয়া যায়)। আর
-**গ্লোবাল `apache/logs/access.log`-এর ওপর নির্ভর করবেন না:** সেটি ১৫ GB এবং একাধিক
-প্রসেস একই অফসেটে লেখায় লাইনগুলো **তারিখক্রমে সাজানো থাকে না** (মাপা: শেষ ৩০০,০০০
-লাইনে ০৪/Nov-এর ৮১,২৪৫টি, ০৭/Nov-এর মাত্র ৪টি) — তাই সেখানকার «০ হিট» কিছু প্রমাণ করে না।
+⚠️ **লগ পড়ার নিয়ম (০৭/Nov ১৪:২০ মাপা, ১৪:৪৭ থেকে ঘোরানো):** `grep` সরাসরি লগে চালালে
+**"Device or resource busy"** — Apache ফাইলটি লিখতে ব্যস্ত রাখে; `tool/ota-download-log.ps1`
+.NET `FileShare::ReadWrite` দিয়ে লকের ভেতর থেকেই শেষ ~১২ MB পড়ে (`-Pattern`, `-TailMB`,
+`-DateRegex` দেওয়া যায়) এবং **ঘোরানো ফাইলের নাম নিজে থেকেই বেছে নেয়**
+(আজকে: `Jamiatussunnah_apps-access-2026-11-07.log`)। আরেকটি ফাঁদ: পুরোনো গ্লোবাল
+`access.log` ১৫ GB হলেও তার লাইন **তারিখক্রমে সাজানো ছিল না** (মাপা: শেষ ৩০০,০০০ লাইনে
+০৪/Nov-এর ৮১,২৪৫টি, ০৭/Nov-এর মাত্র ৪টি) — সেখানকার «০ হিট» কিছু প্রমাণ করত না।
 
-**ফোনে বিল্ড উঠেছে কি না (OTA-র শেষ মাইল):** `-Pattern "download_apk"` → ফোনের IP
-(`.242`/`.203`/`.205`) থেকে 200 হিট + সময়। মাপা ০৭/Nov: ১২:৫৬–১২:৫৭-এ তিন ফোনই +82
-নামিয়েছিল, আর **১৩:৫৯ (+83 লাইভ)-এর পর ১৪:২২:১০ (.242) ও ১৪:২২:১৯ (.203) arm64
-ডাউনলোড করেছে**; `.205` এখনো ১২:৫৭-এর পর নামায়নি। হিট নামা মানে ইনস্টল হয়েছে নয় —
-**নিশ্চিত প্রমাণ ফোনের স্ন্যাকবারে বিল্ড নম্বর** («সর্বশেষ সংস্করণ (v2.1.2, বিল্ড 83) চলছে ✓»,
-#৭৭), কারণ `auth_tokens.app_version` শুধু version-**name** রাখে, build_number নয় (R-৯)।
+**লগ-হাইজিন (০৭/Nov ১৪:৪৭, agent-হাতে Apache থামিয়ে- চালিয়ে):** আগে লগ কখনো ঘোরানো
+হতো না → `access.log` = **15,204,736,878 বাইট (~14.2 GiB)**,
+`Jamiatussunnah_apps-access.log` = **450,494,210 বাইট (~430 MiB)**। জেনারেটর তিনটি: `httpd.conf:342`
+(main server combined), `httpd-vhosts.conf:22` (প্রতি-সাইট), আর **`httpd-ssl.conf:141`-এর
+`TransferLog "D:/xampp/apache/logs/access.log"`** — অর্থাৎ 443 = **ফোনের HTTPS ট্র্যাফিক** সেই
+১৫ GB ফাইলে যেত (নমুনায় ৯৯৪টি `realtime_tail`/৯ মিনিট)। কী করা হলো: দুটি বড় লগ মোছা +
+তিন জায়গাতেই rotatelogs-পাইপ (প্রতি-দিন, `-l -v`; নাম `access-YYYY-MM-DD.log`,
+`Jamiatussunnah_apps-access-YYYY-MM-DD.log`, `ssl-access-YYYY-MM-DD.log`) + প্রতিদিন ০৪:১৫-এর
+টাস্ক `JamiatussunnahApacheLogPrune` (৭ দিনের পুরোনো ঘোরানো ফাইল মোছে)। প্রমাণ: কনফিগ
+ব্যাকআপ → `httpd -t` = **Syntax OK** → Running → `http 200` (version.php, admin/login.php) ও
+`https 200` (LAN) → `ssl-access-2026-11-07.log` তৈরি; প্রুনার কন্ট্রোল: নকল
+`access-2026-09-01.log` (মোদা-০১/Sep) **মুছে গেছে**, `access-2026-11-06.log` থেকে গেছে, আর
+তারিখ-বিহীন `access.log` স্পর্শও হয়নি (`scanned=2 freed=3`)। রান: `clean_apache_logs.bat`
+(একটি UAC ক্লিক), ধাপে-ধাপে লগ `tool/clean-apache-logs-<সময়>.log`-এ।
+⚠️ **পার্শ্ব-ক্রিয়া (মাপা): Apache রিস্টার্টে ফোনের ws সব পড়ে** (`/health`-এ `sockets 3→0`)
+এবং ১৪:৪৭–১৪:৫০-এ **কোনো ফোন-অনুরোধই আসেনি** (নতুন লগে `.203`/`.205`/`.242` হিট ০) —
+APK ইনস্টলের পর অ্যাপ বন্ধ থাকে, তাই **ধাপ ৮/৯/১০/১১ মাপার আগে প্রতিটি ফোনে অ্যাপ একবার
+খুলুন**, নাহলে «ডাক ঢোকেনি» মাপা ভুল হবে।
+
+**ফোনে বিল্ড উঠেছে কি না (OTA-র শেষ মাইল):** `-Pattern "download_apk"` → ফোনের IP থেকে 200
+হিট + সময়। মাপা ০৭/Nov: ১২:৫৬–১২:৫৭-এ তিন ফোনই +82 নামিয়েছিল, আর **+83 লাইভের (১৩:৫৯)
+পর ১৪:২২:১০ (.242), ১৪:২২:১৯/১৪:২২:৩১ (.203), ১৪:২৪:২১ (.205) — তিনটিই arm64 +83
+নামিয়েছে**। হিট = ডাউনলোড, ইনস্টল নয় — **নিশ্চিত প্রমাণ ফোনের স্ন্যাকবারে বিল্ড নম্বর**
+(«সর্বশেষ সংস্করণ (v2.1.2, বিল্ড 83) চলছে ✓», #৭৭), কারণ `auth_tokens.app_version` শুধু
+version-**name** রাখে, build_number নয় (R-৯)। ⚠️ লগ মোছার পর ১৪:২২-এর সেই লাইনগুলো আর লগে
+নেই (ঘোরানো ফাইলে কেবল মোছার-পরের লেখা) — উপরের সময়-স্ট্যাম্প মোছার আগেই মাপা।

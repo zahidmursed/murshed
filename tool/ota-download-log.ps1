@@ -11,14 +11,26 @@
       powershell ... -File tool/ota-download-log.ps1 -Pattern "call_state.php" -TailMB 30
 #>
 param(
-    [string]$Path = 'D:\xampp\apache\logs\Jamiatussunnah_apps-access.log',
+    [string]$Path = '',
     [string]$Pattern = 'download_apk',
     [string]$DateRegex = (Get-Date -Format 'dd\/MMM\/yyyy'),
     [int]$TailMB = 12
 )
 
 $ErrorActionPreference = 'Stop'
-if (-not (Test-Path -LiteralPath $Path)) { throw "log not found: $Path" }
+# ০৭/Nov ১৪:৪৭ থেকে লগ rotatelogs-এ ঘোরানো → নাম `Jamiatussunnah_apps-access-YYYY-MM-DD.log`;
+# পথ না-দিলে আজকের-নামের ফাইলটি (না-থাকলে সবচেয়ে নতুনটি) নিজে থেকেই বেছে নেওয়া হয়
+if (-not $Path) {
+    $dir = 'D:\xampp\apache\logs'
+    $cands = @(Get-ChildItem -Path $dir -Filter 'Jamiatussunnah_apps-access*.log' -File -ErrorAction SilentlyContinue |
+               Sort-Object LastWriteTime -Descending)
+    if ($cands.Count -eq 0) { throw "লগ পাওয়া যায়নি: $dir\Jamiatussunnah_apps-access*.log" }
+    $today = Get-Date -Format 'yyyy-MM-dd'
+    $pick = $cands | Where-Object { $_.Name -like "*$today*" } | Select-Object -First 1
+    if (-not $pick) { $pick = $cands[0] }
+    $Path = $pick.FullName
+}
+if (-not (Test-Path -LiteralPath $Path)) { throw "লগ পাওয়া যায়নি: $Path" }
 
 $fs = New-Object System.IO.FileStream($Path, [System.IO.FileMode]::Open,
         [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)

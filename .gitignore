@@ -133,3 +133,8 @@ tool/.msg-*.txt
 tool/.gate-fail-*.log
 # অন্য প্রোজেক্ট (মাদ্রাসা সাইটের কপি) — এই রিপোতে ছোঁয়া/কমিট নয়
 /sawtulhera/
+
+# Apache লগ-হাইজিন: কনফিগ-ব্যাকআপ ও ধাপ-লগ (সিস্টেম-অবস্থা, ট্র্যাক করার মতো কোড নয়)
+tool/.conf-backup-*/
+tool/clean-apache-logs-*.log
+tool/prune-apache-logs.log
