@@ -16,6 +16,12 @@
  * ল্যাটেন্সি (৫ বার), typing রিলে, আর **NOT_MEMBER** (C অন্যের কথোপকথনে
  * subscribe করতে পারবে না), কল-সিগন্যালের গন্তব্য-রাউটিং — **সাবস্ক্রাইবার-শূন্য
  * নতুন কথোপকথনেও রিং পৌঁছায়** (R13) ও গন্তব্য অফলাইন হলে প্রেরক নোটিশ পায় (R15)।
+ *
+ * পরের স্তরগুলো ফাইলের ভেতরে এক-এক করে ব্যাখ্যাত: R১৮ ফ্লাড-লিমিট, R২১/R২২
+ * রিং-অ্যাক, R২৩ গ্রুপে নজর `call_id:to`-ধরে, R২৪ Doze-হার্টবিট, R২৫ রিং-আগে
+ * লাইভনেস প্রোব, R২৬/R২৭ ইন-ব্যান্ড auth ও অ-অনুমোদিত সকেট-টাইমআউট, R২৮
+ * সংশোধন/রি-কলের নোটিশ, **R২৯/R২৯b — HTTP-আউটবক্সে (`call_signal_send.php`)
+ * লেখা ডাক ws-ডাকিনীকে পৌঁছায় ও নজর-ব্যবস্থা চালায়** (টাস্ক #৯০/#৯১)।
  */
 'use strict';
 const fs = require('fs');
@@ -670,6 +676,86 @@ function getJson(pathname) {
   gate('R28b', 'নীরব ৩ সে.-এ কোনো পুরোনো বার্তার রিপ্লে-নোটিশ নেই (কার্সর প্রয়োগ হচ্ছে)',
     idleN === 0, 'নোটিশ=' + idleN);
   idleC.close();
+
+  // R29 / R29b — #৮৭-এর **ws-অর্ধ**: ডাক যখন HTTP-আউটবক্স (`call_signal_send.php`
+  // → `call_signals`) দিয়ে আসে, তখনও ws-ডাকিনী সেটি পায় — আর ws-পথের
+  // নজর-ব্যবস্থা (R২১/R২২) এই পাথেও চলতে হবে, নাহলে "পুলিং-ফোন থেকে ডাকা"
+  // কালের ব্যর্থতা সম্পূর্ণ অদৃশ্য থাকত (লগও না, কাউন্টও না)।
+  // দুটোই একই জানালায় মাপা হয় (নজরের মেয়াদ ACK_MS ≈ ৬ সে.), তাই অতিরিক্ত
+  // সময় ~৭.৫ সে.; ডাকিনীর অ্যাক পেলে নজর রেহাই (R29), না-পেলে পুলিং-প্রেরকের
+  // জন্য `rings_unconfirmed` বাড়ে (R29b)।
+  const getH = () => new Promise((res) => {
+    http.get(healthUrl, (r) => {
+      let d = ''; r.on('data', (c6) => d += c6);
+      r.on('end', () => { try { res(JSON.parse(d)); } catch (_) { res(null); } });
+    }).on('error', () => res(null));
+  });
+  const num = (h, k) => (h && typeof h[k] === 'number' ? h[k] : -1);
+
+  // ক্রম (BUSY-এর জন্য দুটো ডাক একসাথে খোলা যায় না):
+  //   ১) A→B ডাক (HTTP-আউটবক্স) → B ফ্রেম পায় → **নজর আর্ম মাপা** → B অ্যাক করে
+  //   ২) A সেই ডাকের `unconfirmed` পায় **না** (পুরো ACK-জানালা অপেক্ষা)
+  //   ৩) এরপর C→A ডাক (C-র ws বন্ধ = পুলিং-প্রেরক) → A ফ্রেম পায় → অ্যাক হয় না
+  //      → `rings_unconfirmed` বাড়ে (লগ+কাউন্ট; না-হলে ব্যর্থতা অদৃশ্য থাকত)
+  const hPre29 = await getH();
+  const pend0 = num(hPre29, 'rings_pending');
+  const unc0 = num(hPre29, 'rings_unconfirmed');
+
+  const b29 = await connect(B.token); await b29.wait('ready', 5000);
+  const c29a = await rest('/api/call_create.php',
+    { conversation_id: conv, callee_user_id: B.id }, A.token);
+  const cid29 = c29a.json && c29a.json.call_id;
+  const ringP29 = b29.waitFor((m) => m.type === 'signal' && m.event === 'ring'
+    && m.call_id === cid29, 5000).catch(() => null);
+  const send29 = await rest('/api/call_signal_send.php',
+    { call_id: cid29, event: 'ring', to: B.id, extra: { mode: 'audio' } }, A.token);
+  const got29 = await ringP29;
+  const hMid29 = await getH();
+  const pend1 = num(hMid29, 'rings_pending');
+  // অ্যাক-করা ডাকের জন্য প্রেরক যেন `unconfirmed` **না** পায় — ওয়েট রেখে
+  // আগেই অ্যাক পাঠানো হয় (নজরের মেয়াদ প্রায় ৬ সে.)
+  const unconf29P = a.waitFor((m) => m.type === 'signal:unconfirmed'
+    && m.call_id === cid29, 6500).catch(() => null);
+  b29.send({ type: 'signal', conv, to: A.id, event: 'ack', call_id: cid29 });
+
+  // ২য় ডাক: C→A (`conv2` = A↔C); C-র ws বন্ধ → প্রেরক পুলিং-ফোনে
+  try { c.close(); } catch (_) { /* ইতিমধ্যে বন্ধ */ }
+  await rest('/api/call_state.php', { call_id: cid29, state: 'canceled' }, A.token);
+  const c29b = await rest('/api/call_create.php',
+    { conversation_id: conv2, callee_user_id: A.id }, C.token);
+  const cid29b = c29b.json && c29b.json.call_id;
+  const ringP29b = a.waitFor((m) => m.type === 'signal' && m.event === 'ring'
+    && m.call_id === cid29b, 6000).catch(() => null);
+  const send29b = await rest('/api/call_signal_send.php',
+    { call_id: cid29b, event: 'ring', to: A.id, extra: { mode: 'video' } }, C.token);
+  const got29b = await ringP29b;
+  const hMid2 = await getH();
+  const pend2 = num(hMid2, 'rings_pending');
+
+  const unconf29 = await unconf29P;           // ACK-জানালা শেষ (অ্যাক করা ডাক)
+  await sleep(1600);                          // দ্বিতীয় ডাকের নজরও শেষ হোক
+  const hPost29 = await getH();
+  const pend3 = num(hPost29, 'rings_pending');
+  const unc1 = num(hPost29, 'rings_unconfirmed');
+
+  gate('R29', 'HTTP-আউটবক্সের ডাক ws-ডাকিনীতে পৌঁছায় (conv+mode) + নজর আর্ম; '
+      + 'অ্যাক পেলে প্রেরক `unconfirmed` পায় না',
+    !!cid29 && send29.status === 200 && !!got29 && got29.conv === conv
+      && got29.mode === 'audio' && pend1 >= pend0 + 1 && !unconf29,
+    'create=' + c29a.status + ' send=' + send29.status + ' frame=' + !!got29
+      + ' mode=' + (got29 && got29.mode) + ' pending=' + pend0 + '→' + pend1
+      + ' unconfirmed_এলো=' + !!unconf29);
+  gate('R29b', 'পুলিং-প্রেরকের (ws-বিহীন) ডাক অ্যাক-বিহীন থাকলে '
+      + '`rings_unconfirmed` বাড়ে + নজর ছাড়ে — অদৃশ্য ব্যর্থতার বদলে মাপা ছাপ',
+    !!cid29b && send29b.status === 200 && !!got29b && got29b.conv === conv2
+      && got29b.mode === 'video' && pend2 >= 1
+      && unc1 >= unc0 + 1 && pend3 <= pend2 - 1,
+    'create=' + c29b.status + ' send=' + send29b.status + ' frame=' + !!got29b
+      + ' pending=' + pend1 + '→' + pend2 + '→' + pend3
+      + ' unconfirmed=' + unc0 + '→' + unc1);
+
+  await rest('/api/call_state.php', { call_id: cid29b, state: 'canceled' }, C.token);
+  b29.close();
 
   const h2 = await new Promise((res) => {
     http.get(healthUrl, (r) => { let d = ''; r.on('data', (c2) => d += c2); r.on('end', () => res(JSON.parse(d))); }).on('error', () => res(null));

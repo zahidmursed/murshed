@@ -206,6 +206,7 @@ const byUser = new Map();       // user_id → Set<sock>
 let tailCursor = 0;              // messages.id কার্সর (গ্লোবাল)
 let evtCursor = 0;               // message_events.id কার্সর (সংশোধন/রি-কল)
 let sigCursor = 0;               // call_signals.id কার্সর (অ্যাডমিনের জোর-শেষ)
+let ringsUnconfirmed = 0;        // পুলিং-প্রেরকের ডাক অ্যাক-বিহীন (গেট R29-এর মাপ)
 let tailFails = 0;
 const startedAt = Date.now();
 
@@ -320,9 +321,16 @@ function watchRing(sock, conv, to, callId) {
     const w = pendingRings.get(key);
     pendingRings.delete(key);
     if (!w) return;
-    send(w.sock, { type: 'signal:unconfirmed', conv: w.conv, to: w.to, call_id: callId });
+    // `sock` খালি মানে প্রেরক **পুলিং-ফোনে** (সিগন্যাল HTTP-আউটবক্স দিয়ে এসেছে,
+    // #৮৭) — তার কাছে কিছু পাঠানোর পথ নেই, তবু নজর রাখা হয়: লগে ও `/health`-এ
+    // `rings_unconfirmed` ছাপ বসে, তাই "ডাক অদৃশ্য হয়ে গেছে" মাপা-অবস্থায় আলাদা
+    // করা যায় (গেট R29)। পরে অ্যাক এলে নজর তবু রেহাই পায়।
+    if (w.sock) {
+      send(w.sock, { type: 'signal:unconfirmed', conv: w.conv, to: w.to, call_id: callId });
+    }
     log('RING_UNCONFIRMED', String(w.to).slice(0, 8), 'call=' + String(callId).slice(0, 8)
-      + ' after_ms=' + ACK_MS);
+      + ' after_ms=' + ACK_MS + (w.sock ? '' : ' caller=polling'));
+    if (!w.sock) ringsUnconfirmed++;
   }, ACK_MS);
   pendingRings.set(key, { sock: sock, to: to, conv: conv, callId: String(callId), timer: timer });
 }
@@ -420,11 +428,27 @@ async function tailOnce() {
   for (const s of sigs) {
     sigCursor = Math.max(sigCursor, s.id);
     const list = byUser.get(s.to) || new Set();
-    for (const sk of list) {
-      // ফ্রেম PHP-ই সাজায় (`realtime_tail.php`): অ্যাডমিনের force-end-এর
-      // সারিতে শুধু `event`, আর `call_signal_send.php`-এর সারিতে `mode`/
-      // `payload` (SDP/ICE)ও থাকে —pul-করী ফোনের ফ্রেমের সঙ্গে হুবহু এক।
-      send(sk, Object.assign({}, s.frame || {}, { to: null }));
+    // ফ্রেম PHP-ই সাজায় (`realtime_tail.php`): অ্যাডমিনের force-end-এর
+    // সারিতে শুধু `event`, আর `call_signal_send.php`-এর সারিতে `mode`/
+    // `payload` (SDP/ICE)ও থাকে — পুল-করী ফোনের ফ্রেমের সঙ্গে হুবহু এক।
+    const frame = Object.assign({}, s.frame || {}, { to: null });
+    for (const sk of list) send(sk, frame);
+    // **#৮৭-এর ws-অর্ধ (গেট R29):** আউটবক্সে-লেখা ডাকও এখানে ws-ডাকিনীর কাছে
+    // পৌঁছায়, তাই ws-পথের নজর/রেহাই এই পাথেও চলতে হবে — নাহলে "পুলিং-ফোন থেকে
+    // ডাকা" কালে অ্যাক-বিহীন ব্যর্থতা সম্পূর্ণ অদৃশ্য থাকত।
+    const callId = String(s.call || frame.call_id || '');
+    if (s.event === 'ring' && callId && s.to) {
+      // প্রেরকের নোটিফিকেশন-সকেট: ws-থাকলে সেই (পুরোনো R21/R22-এর মতো
+      // `signal:unconfirmed` পায়), পুলিং-হলে `null` → লগ+`/health`-কাউন্টই প্রমাণ
+      const callerSock = (byUser.get(s.from) || new Set()).values().next().value || null;
+      watchRing(callerSock, s.conv, s.to, callId);
+    } else if (callId) {
+      // অ্যাক/ধরা/কাটা/অস্বীকার **ডাকিনীর পক্ষ থেকে** এলে তার নজর রেহাই —
+      // নজরের কী `call_id:ডাকিনী`, তাই এখানে `s.from` (আঁটাকারী), `s.to` নয়
+      if (s.event === 'ack') resolveRing(callId, s.from);
+      else if (['hangup', 'accept', 'cancel', 'decline'].includes(s.event)) {
+        clearRing(callId, s.from);
+      }
     }
   }
   if (sigs.length >= 200) setImmediate(tailOnce);
@@ -483,6 +507,8 @@ const server = http.createServer((req, res) => {
       ping_ms: PING_MS, alive_ms: ALIVE_MS, alive_miss: ALIVE_MISS,   // প্রেসেন্স-নীতি দৃশ্যমান
       probe_ring: PROBE_RING, probe_ms: PROBE_MS,   // R-৯ রিং-প্রোব (গেট R২৫/R২৫b)
       sig_id: sigCursor,                         // সার্ভার-পাঠানো কল-সিগন্যাল কার্সর
+      rings_pending: pendingRings.size,          // নজরে-থাকা ডাক (ws ও HTTP দুই পথ)
+      rings_unconfirmed: ringsUnconfirmed,       // পুলিং-প্রেরকের ডাক অ্যাক ছাড়া (R29)
       sweep_ok: sweepOk, sweep_fails: sweepFails, sweep_last: sweepLast,
       faults,                              // uncaught/unhandled — মারা যায়নি, লগ হয়েছে
       api_base: API_BASE,
