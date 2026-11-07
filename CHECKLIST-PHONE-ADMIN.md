@@ -1,6 +1,6 @@
 # ফোনে (+83 লাইভ) ও অ্যাডমিন প্যানেলে যাচাইের চেকলিস্ট
 
-লাইভ OTA এখন `2.1.2+83` (build 83, `apk_version_code` 2083/1083/4083, বিল্ড ২০২৬-১১-০৭ ১৩:৫৯, split-per-abi; `updates/.apk_provenance.json` → `trial_days=0`, `latest.apk` = arm64-এর হুবহু কপি)। **+83-এ ভিডিওর তিনটি ফিক্স (#৯৩/#৯৪/#৯৫)** — ছবি দেখানো, ক্যামেরা-রিলিজের প্রতিযোগিতা, আর `end_reason`-এ ব্যর্থতার কারণ; #৯৩–#৯৫ ফোনে যাচাইের ধাপ ১১। **+82-এর ধাপ ৮/৯/১০ এখনো ফোনে-চোখে বাকি** (ফোন তিনটি ১২:৫৬–১২:৫৭-এ +82 নামিয়েছিল, access-log মাপা; এখন +83-এ উঠলে সেই ধাপগুলোও একই ফোনে মাপা যাবে)।
+লাইভ OTA এখন `2.1.2+83` (build 83, `apk_version_code` 2083/1083/4083, বিল্ড ২০২৬-১১-০৭ ১৩:৫৯, split-per-abi; `updates/.apk_provenance.json` → `trial_days=0`, `latest.apk` = arm64-এর হুবহু কপি)। **+83-এ ভিডিওর তিনটি ফিক্স (#৯৩/#৯৪/#৯৫)** — ছবি দেখানো, ক্যামেরা-রিলিজের প্রতিযোগিতা, আর `end_reason`-এ ব্যর্থতার কারণ; #৯৩–#৯৫ ফোনে যাচাইের ধাপ ১১। **+82-এর ধাপ ৮/৯/১০ এখনো ফোনে-চোখে বাকি** (ফোন তিনটি ১২:৫৬–১২:৫৭-এ +82 নামিয়েছিল, লগ-মাপা; আর ১৪:২২:১০/১৪:২২:১৯-এ দুটি ফোন arm64 +83 নামাচ্ছে — তৃতীয়টি ১২:৫৭-এর পর নামায়নি, `tool/ota-download-log.ps1` মাপা)।
 এই চেকলিস্টের প্রতিটি লাইন: **কমান্ড/ঠিকানা → যা দেখলে পাস → না-মিললে কোন গেট**।
 এই রাউন্ডে (+83) যোগ: **#৯৩ 400-নয়েজ** (শেষ-লেক্সায় বৈধ state — `canceled`/`missed`/`ended`),
 **#৯৪ ভিডিও-ব্যর্থতার কারণ `end_reason`-এ + ক্যামেরা-রিট্রাই**, **#৯৫ ভিডিওতে ছবি দেখানো**
@@ -205,8 +205,9 @@ LAN-সংস্করণে push/FCM নেই; আর ws ফিরে এল�
    **৫–১০ সেকেন্ডের** মধ্যে বিচ্ছিন্ন ফোনের স্ক্রিনও বন্ধ হওয়ার কথা (ws-এর বদলে
    সিগন্যাল-পোলিং)। ⚠️ এই বিল্ডে স্ক্রিনে «পোলিং চলছে» এমন কোনো লেখা **নেই**
    (কোনো UI-ইন্ডিকেটর যোগ করা হয়নি) — তাই না-বন্ধ হলে শুধু সেটিই জানাবেন;
-   সার্ভারপক্ষে `C:\xampp\apache\logs\access.log`-এ `call_signals_pull.php`
-   অনুরোধ আছে কি না মেপে কারণ বলা যাবে।
+   সার্ভারপক্ষে ফোনের IP থেকে `call_signals_pull.php` অনুরোধ আছে কি না মেপে কারণ
+   বলা যাবে — `powershell -NoProfile -ExecutionPolicy Bypass -File tool/ota-download-log.ps1 -Pattern "call_signals_pull"`
+   (`grep` সরাসরি চলবে না, লগ লক করা থাকে; দেখুন বিভাগ ৭-এর লগ-নিয়ম)।
 8. **ডাক যাতে ঢোকে (+82, #৮৬/#৮৯)** — একটি ফোন দুর্বল অবস্থায় নিন: স্ক্রিন অফ করে
    ১–২ মিনিট রাখুন, অথবা Wi-Fi একবার বন্ধ-চালু করুন → ওই ফোনের Settings → সিঙ্ক
    পাতায় ট্রান্সপোর্ট **«পোলিং»** দেখা গেলে **অন্য ফোন থেকে ডাক দিন**। আশা: সামনে
@@ -273,6 +274,7 @@ LAN-সংস্করণে push/FCM নেই; আর ws ফিরে এল�
 |---|---|
 | `flutter analyze` · `flutter test` | **০ issue** · **৫৬৪ পাস / ২ স্কিপ / ০ ফেল** (রান ১৩:৫০; `--reporter json`) · **হিসাব মিলে গেছে:** ৫২৩ (+81) → **+১৩** `signal_outbox_test.dart` (স্লাইস ২) → **+৩** নীতি/ওয়্যারিং (স্লাইস ৩) = ৫৩৯ → **+৭** `call_quality_report_test.dart` (#৯০) = ৫৪৬ → **+১৮** (#৯৩/#৯৪/#৯৫: `remote_video_route_test` ৭, `call_state_machine_test`-এ `endStateForReport` ৬, `call_ring_policy_test`-এ ক্যামেরা-রিট্রাই ৩, `call_host_test`-এ ভিডিও-রাউটিং ২) = **৫৬৪** · পুরোনো ভিত্তি: `message_controls_test` ৬ · `sync_diagnostics_test` ২৮ · `recalled_notice_test` ৬ · `thread_recall_test` ১ · `callee_pick_test` ৬ · `reply_quote_test` ৬ · `app_update_test` ৩৪ · id-কার্সর কেসসহ `chat_dao_test` ৩০ · `group_call_join_test` ৮ + `group_call_screen_test`-এ ১টি মাইক-আটকানো কেস | ⚠️ **স্কিপ ১→২** এখনো অ-মেলানো (আগের নোট: ৫১০→৫২৩-এর ৩টি কেসও মেলানো যায়নি) — প্রতি-ফাইল রানটাইম সংখ্যা এই flutter-সংস্করণের JSON reporter-এ `suite`-তে ধরা যায় না; স্কিপ-শর্ত দুটি আলাদা রান মেপে দেখাতে হবে |
 | `php tool/apk-abi-check.php` | **B1–B16** সবুজ (+83 লাইভ, বিল্ড ২০২৬-১১-০৭ ১৩:৫৯; `server/updates/` ↔ রুট `updates/` ↔ HTTP-ডাউনলোড(`?abi=arm64-v8a`) ↔ HTTPS-LAN-ডাউনলোড(`?abi=armeabi-v7a`) — sha256 হুবহু মিল: arm64/latest `4856d1fc6f6cbb57…`, v7a `9caab3d14a4e2602…`, x86_64 `3263c33af2ba79d1…`; `aapt versionCode=2083/1083/4083`; লাইভ `version.php` দুই পাথেই build 83 (http: code 2083, size 37488601; https-LAN `?abi=armeabi-v7a`: code 1083, size 30097459); B15 `default=83 {arm64:83, v7a:83, x86_64:83}`, B16 provenance `build=83, trial_days=0, built_at=13:59:41` = লাইভ-এর সঙ্গে মিল; **মার্কার:** `libapp.so`-তে `media_init_failed`/`callee_media_failed`/`ice_failed` বিল্ড-আগের বেসলাইনে **০** → দুই ABI-তেই **১**, বাংলা লিটারেল `কল ধরা যায়নি` UTF-16LE-তে **১** (`perl tool/marker-utf16.pl`), `call_signal_send.php` ১-ই আছে; সাইজও বদলেছে (+82-এর 37423065 → 37488601) তবু প্রমাণ versionCode+sha256+মার্কার, সাইজ নয়; সাইনিং-ফিঙ্গারপ্রিন্ট এই রাউন্ডেও অ-মাপা (`java` PATH-এ নেই) |
+| `powershell -File tool/ota-download-log.ps1` | ফোনের IP থেকে আজকের `download_apk` হিট + সময় (লগ লক থাকায় `grep` চলে না — .NET `FileShare::ReadWrite` পড়ে) · মাপা ০৭/Nov: ১২:৫৬–১২:৫৭ তিন ফোন +82, ১৪:২২ দুই ফোন +83 · নেগেটিভ কন্ট্রোল: অ-মিলানো প্যাটার্নে `HITS=0` অথচ `DATE_LINES=43755` (খালি-পাস নয়), ভুল পথে `throw` |
 | `php tool/apk-fileprovider-check.php` | **P0–P4** তিন ABI-তে + `--selftest` → S1 (ফাঁকা-পাস নয়) |
 | `php tool/message-controls-migrate.php --verify` | `MESSAGE_CONTROLS_SCHEMA_OK` |
 | `php tool/bangla-text-check.php --selftest` | `SELFTEST_PROVES_RULES_BITTEN` |
@@ -369,7 +371,22 @@ At logon দুই ট্রিগার**, `StartWhenAvailable=True` (ট্র
 call=<id>`, আর প্রেরক পুলিং-ফোনে থাকলে সেখানে `caller=polling` যোগ হয়। তাই ফোনে
 রিং-স্ক্রিন না-আসলে তিনটি মাপ ক্রমে দেখুন: (১) `call_signal_send.php`-এর HTTP রিকোয়েস্ট
 ফোনের IP থেকে এসেছে কি না —
-`grep "call_signal_send" /d/xampp/apache/logs/Jamiatussunnah_apps-access.log | tail`,
+`powershell -NoProfile -ExecutionPolicy Bypass -File tool/ota-download-log.ps1 -Pattern "call_signal_send"`,
 (২) সেই `call_id`-তে আউটবক্সের সারি আছে কি না, (৩) লগে `RING_UNCONFIRMED`/`pre-ring-dead`
 আছে কি না। এতে «ফোন ডাক পায়নি» বনাম «ফোন ডাক পেয়েও অ্যাক পাঠায়নি (পুরোনো বিল্ড)»
 আলাদা করা যায় — আগে এই তফাতটাই অদৃশ্য ছিল।
+
+⚠️ **লগ পড়ার নিয়ম বদলেছে (০৭/Nov ১৪:২০-এ মাপা):** `grep` সরাসরি
+`Jamiatussunnah_apps-access.log`-এ চালালে **"Device or resource busy"** — Apache লগটি
+লিখতে ব্যস্ত রাখে। `tool/ota-download-log.ps1` .NET `FileShare::ReadWrite` দিয়ে লকের
+ভেতর থেকেই শেষ ~১২ MB পড়ে (`-Pattern`, `-TailMB`, `-DateRegex` দেওয়া যায়)। আর
+**গ্লোবাল `apache/logs/access.log`-এর ওপর নির্ভর করবেন না:** সেটি ১৫ GB এবং একাধিক
+প্রসেস একই অফসেটে লেখায় লাইনগুলো **তারিখক্রমে সাজানো থাকে না** (মাপা: শেষ ৩০০,০০০
+লাইনে ০৪/Nov-এর ৮১,২৪৫টি, ০৭/Nov-এর মাত্র ৪টি) — তাই সেখানকার «০ হিট» কিছু প্রমাণ করে না।
+
+**ফোনে বিল্ড উঠেছে কি না (OTA-র শেষ মাইল):** `-Pattern "download_apk"` → ফোনের IP
+(`.242`/`.203`/`.205`) থেকে 200 হিট + সময়। মাপা ০৭/Nov: ১২:৫৬–১২:৫৭-এ তিন ফোনই +82
+নামিয়েছিল, আর **১৩:৫৯ (+83 লাইভ)-এর পর ১৪:২২:১০ (.242) ও ১৪:২২:১৯ (.203) arm64
+ডাউনলোড করেছে**; `.205` এখনো ১২:৫৭-এর পর নামায়নি। হিট নামা মানে ইনস্টল হয়েছে নয় —
+**নিশ্চিত প্রমাণ ফোনের স্ন্যাকবারে বিল্ড নম্বর** («সর্বশেষ সংস্করণ (v2.1.2, বিল্ড 83) চলছে ✓»,
+#৭৭), কারণ `auth_tokens.app_version` শুধু version-**name** রাখে, build_number নয় (R-৯)।
