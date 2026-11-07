@@ -509,14 +509,9 @@ class CallService extends ChangeNotifier {
     machine.end(CallEndReason.hangup);
     _send({'event': 'hangup', 'call_id': id ?? ''});
     await _teardown();
-    final q = quality;
-    await _reportState(
-      'ended',
-      endReason: 'hangup',
-      avgRttMs: q?.roundTripMs?.round(),
-      maxJitterMs: q?.jitterMs?.round(),
-      packetLoss: q?.packetsLost,
-    );
+    // মাপ (`quality`) `_reportState`-এর স্বয়ংক্রিয় অংশ — এখানে আলাদা করে
+    // পাঠানো পুরোনো পথ, দুই জায়গায় একই হিসাব রাখার দরকার নেই (#৯০)।
+    await _reportState('ended', endReason: 'hangup');
     notifyListeners();
   }
 
@@ -827,6 +822,9 @@ class CallService extends ChangeNotifier {
       at: DateTime.now(),
     );
     notifyListeners();
+    // গ্রুপেও একই নিয়ম: **সবচেয়ে খারাপ পাশটির** মাপই সেশনে বসে (প্যানেলে
+    // "গ্রুপ কলের কথা ভাঙছে" প্রমাণ করার একমাত্র সংখ্যা-উৎস)
+    await _pushQuality();
   }
 
   void _sendGroupSignal(String to, Map<String, dynamic> part) {
@@ -1202,6 +1200,41 @@ class CallService extends ChangeNotifier {
   /// ডাকে। "দেরি/শব্দ" কোনটির ফল — অনুমান নয়, মাপা সংখ্যা।
   CallQuality? quality;
 
+  /// মাপ সার্ভারে পাঠানোর ছন্দ (টাস্ক #৯০)।
+  ///
+  /// কেন ৫ সে.: কল-স্ক্রিনের নমুনা-টাইমার ২ সে., অথচ প্রতি-নমুনা পোস্ট করলে
+  /// এক ঘণ্টার কলে ১৮০০টি অনুরোধ — LAN-ও ভরায়, `call_sessions`-এর সারিও
+  /// বারবার লেখা হয়। ৫ সে. মানে অ্যাডমিন প্যানেলের বিলম্ব/জিটার/হারানো মিটার
+  /// প্রায়-তাৎক্ষণিক থাকে (প্যানেলের নিজ রিফ্রেশ ৬/১৫ সে.), অথচ গড় ১২টি
+  /// রিকোয়েস্ট/মিনিট — বার্তা-পুলিং (৪ সে.)-এর পাশে নগণ্য।
+  @visibleForTesting
+  static const Duration qualityReportEvery = Duration(seconds: 5);
+
+  /// টেস্টে ঘড়ি কৃত্রিম করে থ্রোটল মাপা যায় (আসল ৫ সে. অপেক্ষা নয়)।
+  @visibleForTesting
+  DateTime Function()? qualityClockForTest;
+
+  DateTime? _lastQualityPost;
+
+  DateTime get _qualityNow =>
+      qualityClockForTest?.call() ?? DateTime.now();
+
+  /// শেষ অবধি যে-মাপটি আছে সেটি বর্তমান অবস্থার (`active`) সঙ্গে পাঠানো।
+  /// সার্ভারের ডিডিউপ-শাখা (#৯০-এর পর) অবস্থা-অপরিবর্তিত রেখে শুধু মাপ লেখে,
+  /// তাই `call_events`-এ অতিরিক্ত অডিট সারি জমে না।
+  Future<void> _pushQuality() async {
+    // কেবল কল-চলা অবস্থাতেই: অন্য রাজ্যে `state:'active'` পাঠালে সার্ভার সেটি
+    // **রূপান্তর** ধরে `connected_at` বসিয়ে দিত (মাপ-পোস্ট অর্থাৎ রাজ্য-বদল নয়)
+    if (quality == null || machine.phase != CallPhase.active) return;
+    final now = _qualityNow;
+    if (_lastQualityPost != null &&
+        now.difference(_lastQualityPost!) < qualityReportEvery) {
+      return;
+    }
+    _lastQualityPost = now;
+    await _reportState('active');
+  }
+
   static const int _audioMaxBitrate = 40000;
 
   Future<void> sampleQuality() async {
@@ -1220,6 +1253,9 @@ class CallService extends ChangeNotifier {
           quality!.packetsLost != q.packetsLost;
       quality = q;
       if (changed) notifyListeners();
+      // প্যানেল/DB-তে মাপ না-পৌঁছালে সংখ্যাটি শুধু ঐ ফোনেই দেখা যায় — সেটিই
+      // «কথা স্লো» রিপোর্টের যাচাই-অযোগ্য অর্ধ ছিল (#৯০)।
+      await _pushQuality();
     } catch (e) {
       debugPrint('getStats failed: $e');
     }
@@ -1292,6 +1328,13 @@ class CallService extends ChangeNotifier {
   }) async {
     final id = machine.callId;
     if (id == null || id.isEmpty) return;
+    // টাস্ক #৯০: **প্রতিটি** অবস্থা-লেখায় বর্তমান মাপ সংযুক্ত হয়। আগে কেবল
+    // `hangup()`-ই পাঠাত — ফলে "ধরা"/"কাটা"/"ব্যর্থ"-এ শেষ নমুনাটি কখনো বসত না,
+    // আর মাপা ফল: `call_sessions.avg_rtt_ms` ৯৮/৯৮ NULL (প্যানেলের মিটার ফাঁকা)।
+    final q = quality;
+    avgRttMs ??= q?.roundTripMs?.round();
+    maxJitterMs ??= q?.jitterMs?.round();
+    packetLoss ??= q?.packetsLost;
     try {
       final body = <String, dynamic>{
         'call_id': id,
@@ -1345,6 +1388,7 @@ class CallService extends ChangeNotifier {
     convId = '';
     lastError = null;
     quality = null;
+    _lastQualityPost = null; // পরের কলের প্রথম নমুনা সঙ্গে সঙ্গে পোস্ট হবে
     videoOn = false;
     ringAcked = false;
     deliveryNotice = '';
