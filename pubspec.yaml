@@ -1,7 +1,7 @@
 name: jamiatussunnah_apps
 description: Camera app that saves image by DAKHILA value
 publish_to: 'none'
-version: 2.1.2+82
+version: 2.1.2+83
 environment:
   sdk: '>=3.0.0 <4.0.0'
 
