@@ -85,8 +85,16 @@ class PollingMessageSource implements MessageSource {
   @override
   void onRead(void Function(String convId, String byUserId) handler) {}
 
+  /// (+৮২, টাস্ক #৮৮) কল-সিগন্যাল পাঠানোর একমাত্র পথ এই মোডে — provider/
+  /// CallService এটি `SignalOutbox.enqueue`-এ বাঁধে। আগে `send()` ফাঁকা থাকায়
+  /// ws-বিহীন ফোনের ডাক/SDP ডিভাইসের ভেতরেই নষ্ট হতো।
+  void Function(Map<String, dynamic> frame)? onSend;
+
   @override
-  void send(Map<String, dynamic> message) {}
+  void send(Map<String, dynamic> message) {
+    if (message['type'] != 'signal') return; // typing/read পুলে ধরা যায় না
+    onSend?.call(message);
+  }
 
   @override
   bool get connected => _timer != null;

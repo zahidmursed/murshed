@@ -8,6 +8,7 @@ import '../models/sync_models.dart';
 import 'call_peer_link.dart';
 import 'chat_service.dart';
 import 'rtc_peer_engine.dart';
+import 'signal_outbox.dart';
 import 'sync_api.dart';
 import '../utils/permission_helper.dart';
 
@@ -84,14 +85,59 @@ class CallService extends ChangeNotifier {
   }
 
   /// ChatProvider-এর ws সোর্স সেট করা (signal আদান-প্রদানের পথ)।
+  ///
+  /// সোর্স যদি **পোলিং** হয় (ws বারবার ব্যর্থ → ডিগ্রেডেড), তাহলে সিগন্যাল
+  /// `SignalOutbox`-এ ঢোকে — সেটি ক্রম রেখে `call_signal_send.php`-এ পাঠায়
+  /// (টাস্ক #৮৮)। আগে এই অবস্থায় `send()` ফাঁকা হওয়ায় `ring`/`offer`/`ice`
+  /// ডিভাইসের ভেতরেই নষ্ট হতো, অর্থাৎ পুলিং-ফোন থেকে কোনো কলই ঢুকত না।
   void attachSource(MessageSource? source) {
     _source = source;
+    final s = source;
+    if (s is PollingMessageSource) {
+      s.onSend ??= _outboxFor().enqueue;
+    }
+  }
+
+  /// আপেক্ষিক আউটবক্স — প্রথম পুলিং-সংযোগের সময়ই তৈরি, ws-চলতি অবস্থায় একটা বাইট
+  /// অতিরিক্ত কাজ করে না (`send()` সরাসরি ws-তে যায়)।
+  SignalOutbox _outboxFor() {
+    final existing = _outbox;
+    if (existing != null) return existing;
+    return _outbox = SignalOutbox(sender: (body) async {
+      try {
+        await _api.chatPost('call_signal_send.php', body, 8000);
+        return SignalResult.sent;
+      } on SyncApiException catch (e) {
+        if (e.isAuth) return SignalResult.retry;      // টোকেন তাজা হলে চলে যাবে
+        if (e.status >= 400 && e.status < 500) {
+          // 403 NOT_PARTICIPANT / 409 SIGNAL_CLOSED / 400 ARGS — রিট্রাই নিস্প্রয়
+          lastError ??= 'কল-সিগন্যাল পাঠানো যায়নি: ${e.code}';
+          return SignalResult.dropped;
+        }
+        return SignalResult.retry;                    // নেট/৫xx → পরের টিকে
+      }
+    });
+  }
+
+  /// আউটবক্সে প্রমিত লাইন (টেস্ট/ডিবাগের জন্য)।
+  int get pendingSignals => _outbox?.pending ?? 0;
+
+  /// টেস্ট-সিম: ট্রান্সপোর্টে একটি ফ্রেম পাঠানো — বাস্তব `_send`-এর হুবহু পথ
+  /// (ws → সোর্স, পুলিং → আউটবক্স), যাতে ওয়্যারিং ভেঙে গেলে টেস্ট লাল হয়।
+  @visibleForTesting
+  void sendSignalForTest(Map<String, dynamic> f) {
+    final src = _source;
+    if (src == null) return;
+    src.send(f);
   }
 
   // ───────────────────────── সিগন্যাল-পোলিং ফলব্যাক (টাস্ক #৮৩)
   /// ws বিচ্ছিন্ন/ডিগ্রেডেড অবস্থায় **নিজের** কল-সিগন্যাল টানার টাইমার।
   Timer? _sigTimer;
   int _sigCursor = 0;
+
+  /// পুলিং-অবস্থায় পাঠানোর আউটবক্স (টাস্ক #৮৮); ws-চলতি অবস্থায় তৈরি-ই হয় না।
+  SignalOutbox? _outbox;
 
   /// পোলিং চলছে কি না (টেস্ট/ডিবাগের জন্য)।
   bool get signalPolling => _sigTimer != null;
@@ -1301,6 +1347,11 @@ class CallService extends ChangeNotifier {
   @override
   void dispose() {
     _teardown();
+    // টাইমার দুটোও — আগে শুধু `_teardown()` চলত, পুলিং-টাইমার/আউটবক্স বেঁচে
+    // থাকত (প্রোভাইডার ডিসপোজেও নেট-ট্র্যাফিক চালু = লিক)
+    stopSignalPolling();
+    _outbox?.dispose();
+    _outbox = null;
     super.dispose();
   }
 }
