@@ -20,6 +20,7 @@ function layout_header(string $title, ?array $user = null): void
         'messages.php' => 'বার্তা লগ',
         'chat_files.php' => 'চ্যাট ফাইল',
         'call.php'      => 'লাইভ কল',
+        'chat.php'      => 'লাইভ চ্যাট',
         'docs_browser.php' => 'ডক ফোল্ডার',
         'backup.php'    => 'ব্যাকআপ',
         'users.php'     => 'ইউজার',

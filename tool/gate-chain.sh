@@ -13,12 +13,12 @@
 #     দৌড়ে টোকেন বাতিল থাকলে ৪টি লাইন `401 BAD_TOKEN`-এ লাল হত; L0b সেটি
 #     এখন এক লাইনে বলে)।
 #
-# ক্রম (১৪ স্যুট): প্রিফ্লাইট → লেখার গেট → টেস্ট-ইউজার → realtime (R0–R29b) →
+# ক্রম (১৫ স্যুট): প্রিফ্লাইট → লেখার গেট → টেস্ট-ইউজার → realtime (R0–R30) →
 # টেস্ট-ইউজার → ws-origin (O · L0b–L5) + realtime-sweep (S1–S4) → browser-call
-# (B1–B19) → message-controls (ME1–ME14) → admin-inbox (A1–A29) → file-check
-# (A1–A26c) → teachers-panel (TP1–TP8) → call-check (K0–K28) → group-call
-# (G1–G17) → registration (G0–G12) → pull-cursor (C1–C6) → টেস্ট-ইউজার →
-# chat-smoke → ক্লিনআপ (`test_users_বাকি = 0`)।
+# (B1–B19) → message-controls (ME1–ME14) → admin-inbox (A1–A29) → chat-view
+# (CV1–CV10) → file-check (A1–A26c) → teachers-panel (TP1–TP8) → call-check
+# (K0–K28) → group-call (G1–G17) → registration (G0–G12) → pull-cursor
+# (C1–C6) → টেস্ট-ইউজার → chat-smoke → ক্লিনআপ (`test_users_বাকি = 0`)।
 #
 # চালানো:  bash tool/gate-chain.sh          (রুট থেকে)
 #          NO_TAIL=1 bash tool/gate-chain.sh  (Node বন্ধ থাকলে ME12 বাদ)
@@ -107,6 +107,15 @@ fi
 
 note 'অ্যাডমিন ইনবক্স (A1–A29)'
 run 'admin-inbox' php tool/admin-inbox-check.php
+
+# লাইভ চ্যাট-ভিউ (chat.php): দুই-দিকের রাউন্ডট্রিপ + N-১৩ অটুট + ws-পুশ।
+# নিজের cvchat_* ইউজার বানায়/মোছে → ক্রম-নিরপেক্ষ; Node বন্ধে CV7 বাদ (--no-ws)।
+note 'লাইভ চ্যাট-ভিউ (CV1–CV10)'
+if [ "$node_up" = "1" ]; then
+  run 'chat-view' php tool/chat-view-check.php
+else
+  run 'chat-view' php tool/chat-view-check.php --no-ws
+fi
 
 # ফাইল-লাইফসাইকেল ও শিক্ষক-প্যানেল দুটোই নিজের সাময়িক ইউজার বানায়/মোছে →
 # ক্রম-নিরপেক্ষ; চেইনের বাইরে রাখলে "সবুজ" দাবি অসম্পূর্ণ হত (এই রাউন্ডে যুক্ত)।
