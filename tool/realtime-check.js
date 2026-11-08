@@ -755,6 +755,41 @@ function getJson(pathname) {
       + ' unconfirmed=' + unc0 + '→' + unc1);
 
   await rest('/api/call_state.php', { call_id: cid29b, state: 'canceled' }, C.token);
+
+  // R30 — **#৯৮: ws-রিলে যেন `mode` ফেলে না দেয়** (ফিল্ড-ফিডব্যাক ০৭/Nov
+  // ১৫:২১: ভিডিও ডাক দিলে ওপাশের ফোনে **অডিও** স্ক্রিন রিং হতো; DB-তে
+  // `call_sessions.mode=video`, অর্থাৎ হারাত ফ্রেমে)। আগে Node-র signal-
+  // হ্যান্ডলারের `out` শুধু `type/conv/from/call_id/to/event/payload` রাখত —
+  // `mode` (আর গ্রুপের `group`/`creator`) না-থেকে ক্যালির `CallSignal.parse`
+  // `CallMode.audio` বসাত, তাই `CallHost` অডিও-স্ক্রিন খুলত (+83-এর রাউটিং
+  // ঠিক থাকলেও ইনপুটই ভুল)। এখানে A(ws)→B(ws) `mode:'video'` রিং পাঠায়,
+  // B-র পাওয়া ফ্রেমেই দাবি মাপা হয়।
+  const b30 = await connect(B.token); await b30.wait('ready', 5000);
+  const ringP30 = b30.waitFor((m) => m.type === 'signal' && m.event === 'ring'
+    && m.call_id === 'ws-mode-30', 5000).catch(() => null);
+  a.send({ type: 'signal', conv, to: B.id, event: 'ring',
+    call_id: 'ws-mode-30', mode: 'video', group: 1, creator: A.id });
+  const got30 = await ringP30;
+  // `from` সার্ভার-অধিকার থাকবে — ক্লায়েন্ট-দেওয়া `from`/`conv` ও
+  // অতিরিক্ত কী মার্জে ঢুকবে না (নেগেটিভ কন্ট্রোল: মার্জ মুছলে mode হারায়)
+  a.send({ type: 'signal', conv, to: B.id, event: 'ring', call_id: 'ws-spoof-30',
+    from: 'SPOOFER', mode: 'audio' });
+  const got30b = await b30.waitFor((m) => m.type === 'signal'
+    && m.call_id === 'ws-spoof-30', 5000).catch(() => null);
+  gate('R30', 'ws→ws সিগন্যাল-রিলে `mode`+`group`+`creator` চাবি টিকে থাকে '
+      + '(ভিডিও ডাক ভিডিও-স্ক্রিনে, গ্রুপ ডাক গ্রুপ-শাখায় রিং হওয়ার ইনপুট-শর্ত), '
+      + 'অথচ `from` সার্ভার-অধিকার',
+    !!got30 && got30.mode === 'video' && got30.group === 1
+      && String(got30.creator) === String(A.id)
+      && got30.from === A.id && got30.to === B.id
+      && !!got30b && got30b.mode === 'audio' && got30b.from === A.id,
+    'frame=' + !!got30 + ' mode=' + (got30 && got30.mode)
+      + ' group=' + (got30 && got30.group) + ' creator=' + (got30 && got30.creator)
+      + ' from=' + (got30 && got30.from) + (got30 && got30.from === A.id ? '(=A ✓)' : '(✗)')
+      + ' | স্পুফ-ধরা=' + !!got30b + ' mode=' + (got30b && got30b.mode)
+      + ' from=' + (got30b && got30b.from));
+  b30.close();
+
   b29.close();
 
   const h2 = await new Promise((res) => {

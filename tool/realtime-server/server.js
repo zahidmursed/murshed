@@ -768,6 +768,24 @@ function onMessage(socket, st, text) {
       event: m.event || null,
       payload: m.payload === undefined ? null : m.payload,
     };
+    // #৯৮ — **বাকি স্কেলার চাবিও এগিয়ে দাও:** আগের হোয়াইটলিস্টে `mode`
+    // (ভিডিও-ডাক) আর `group`/`creator` (গ্রুপ-ডাক) **ফেলে যেত**, ফলে ws-
+    // সংযুক্ত ফোনে ভিডিও ডাক **অডিও স্ক্রিনে** রিং হতো (মাপা ০৭/Nov ১৫:২১:
+    // `call_sessions.mode=video`, ক্যালির স্ক্রিন অডিও)। পুল-পথ
+    // (`realtime_tail.php`) payload-এর অতিরিক্ত চাবি মার্জ করে হুবহু ফ্রেম
+    // দেয় — এখন ws-ও দেয়, যাতে নতুন চাবি ভবিষ্যতে আবার নীরবে না-হারায।
+    // সার্ভার-অধিকার চারটি (`type`/`conv`/`from`/`to`) ক্লায়েন্ট-দেওয়া মান
+    // বদলাবে না; বস্তু/অ্যারে ও ৬৪+ অক্ষরের স্ট্রিং এগানো হয় না (বাল্ক
+    // রিলে-অ্যাম্প্লিফিকেশন আটকাতে — ভারী জিনিসের ঠিকানা `payload`)।
+    for (const k of Object.keys(m)) {
+      if (k === 'type' || k === 'conv' || k === 'from' || k === 'to') continue;
+      if (Object.prototype.hasOwnProperty.call(out, k)) continue;
+      const v = m[k];
+      const t = typeof v;
+      if (t !== 'string' && t !== 'number' && t !== 'boolean') continue;
+      if (t === 'string' && v.length > 64) continue;
+      out[k] = v;
+    }
     verifyConv(socket, st, conv)
       .then((members) => {
         if (!members) return send(socket, { type: 'error', error: 'NOT_MEMBER', conv });

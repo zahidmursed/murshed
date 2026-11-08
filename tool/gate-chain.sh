@@ -75,7 +75,7 @@ mkusers
 printf 'chat-test-users + tokens = ready\n'
 
 if [ "$node_up" = "1" ]; then
-  note 'রিয়েলটাইম (R0–R২৯b)'
+  note 'রিয়েলটাইম (R0–R30)'
   run 'realtime-check' node tool/realtime-check.js
 else
   note 'রিয়েলটাইম — বাদ (Node চালু নয়)'
