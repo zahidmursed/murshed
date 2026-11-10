@@ -262,6 +262,8 @@ window.CHAT_CFG = <?= json_encode([
     'maxBody'       => CHAT_MAX_BODY,
     'editWindowS'   => CHAT_EDIT_WINDOW_S,
     'recallWindowS' => CHAT_RECALL_WINDOW_S,
+    // ICE (STUN/TURN) config.php থেকে — কল-ইঞ্জিনে যায় (rtc.js)
+    'iceServers'    => ice_servers(),
 ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) ?>;
 </script>
 <script src="assets/rtc.js"></script>

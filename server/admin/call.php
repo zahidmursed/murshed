@@ -411,6 +411,8 @@ document.addEventListener('DOMContentLoaded', () => {
   const ADMIN_NAME = <?= json_encode($user['full_name']) ?>;
   const ADMIN_TOKEN = <?= json_encode($adminToken) ?>;
   const PRESELECT_ID = <?= json_encode($preselectUser) ?>;
+  // ICE (STUN/TURN) config.php থেকে — LAN-এ খালি, ইন্টারনেটে সার্ভার-সেট
+  const ICE_SERVERS = <?= json_encode(ice_servers(), JSON_UNESCAPED_SLASHES) ?>;
 
   const avatarEl = document.getElementById('avatarInitial');
   const peerDisplayEl = document.getElementById('peerDisplayName');
@@ -458,6 +460,7 @@ document.addEventListener('DOMContentLoaded', () => {
     authToken: ADMIN_TOKEN,
     currentUserId: ADMIN_ID,
     currentUserName: ADMIN_NAME,
+    iceServers: ICE_SERVERS,
 
     onStateChange: (phase, info) => {
       // CSS (comm.css) data-phase দেখে রঙ/পালস বদলায় — ব্যাজের লেখার সঙ্গে

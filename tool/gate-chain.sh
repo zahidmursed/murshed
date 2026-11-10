@@ -13,12 +13,12 @@
 #     দৌড়ে টোকেন বাতিল থাকলে ৪টি লাইন `401 BAD_TOKEN`-এ লাল হত; L0b সেটি
 #     এখন এক লাইনে বলে)।
 #
-# ক্রম (১৫ স্যুট): প্রিফ্লাইট → লেখার গেট → টেস্ট-ইউজার → realtime (R0–R30) →
+# ক্রম (১৬ স্যুট): প্রিফ্লাইট → লেখার গেট → টেস্ট-ইউজার → realtime (R0–R30) →
 # টেস্ট-ইউজার → ws-origin (O · L0b–L5) + realtime-sweep (S1–S4) → browser-call
 # (B1–B19) → message-controls (ME1–ME14) → admin-inbox (A1–A29) → chat-view
 # (CV1–CV10) → file-check (A1–A26c) → teachers-panel (TP1–TP8) → call-check
-# (K0–K28) → group-call (G1–G17) → registration (G0–G12) → pull-cursor
-# (C1–C6) → টেস্ট-ইউজার → chat-smoke → ক্লিনআপ (`test_users_বাকি = 0`)।
+# (K0–K28) → call-ice (I1–I8) → group-call (G1–G17) → registration (G0–G12) →
+# pull-cursor (C1–C6) → টেস্ট-ইউজার → chat-smoke → ক্লিনআপ (`test_users_বাকি = 0`)।
 #
 # চালানো:  bash tool/gate-chain.sh          (রুট থেকে)
 #          NO_TAIL=1 bash tool/gate-chain.sh  (Node বন্ধ থাকলে ME12 বাদ)
@@ -127,6 +127,12 @@ run 'teachers-panel' php tool/teachers-panel-check.php
 
 note 'কল-স্টেট (K0–K28)'
 run 'call-check' php tool/call-check.php
+
+# STUN/TURN ইনজেকশন (ইন্টারনেট/শেয়ার্ড-হোস্টিং কলের ভিত্তি): call_ice.php
+# টোকেন-গার্ড + config-সম মান + rtc.js/chat_live.js/call.php/chat.php ওয়্যারিং +
+# মিরর। নিজের icegate_* ইউজার বানায়/মোছে → ক্রম-নিরপেক্ষ; Node-নিরপেক্ষ।
+note 'কল-ICE/STUN-TURN (I1–I8)'
+run 'call-ice' php tool/call-ice-check.php
 
 # mesh-এর সার্ভার-পক্ষ (আলাদা ৫ সাময়িক ইউজার বানায়, নিজেই মোছে) — `call_peer.php`
 # বা `_call_lib.php` ছুঁলে এই স্যুটটিই প্রমাণ। নোট: registration-গেটও নিজের

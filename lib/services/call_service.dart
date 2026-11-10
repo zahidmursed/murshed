@@ -21,15 +21,22 @@ import '../utils/permission_helper.dart';
 ///  * **সিগন্যাল** — WebSocket `signal` বার্তা (Node সার্ভার রিলে দেয়, PHP পড়ে না)
 ///  * **রেকর্ড** — PHP (`call_create.php` / `call_state.php`) - SDP/ICE ধরে রাখে না
 ///
-/// LAN-only ICE: `iceServers: []` — শুধু নেটওয়ার্কের host-candidate-ই গ্রহণ,
-/// কোনো STUN/TURN সার্ভার ছাড়া (ফিল্ড-সীমাবদ্ধতা)। ভিডিও চাইলে
-/// পরিষ্কার LAN দরকার।
+/// ICE: সার্ভারের `config.php` → `call_ice.php` থেকে STUN/TURN আনা হয়।
+/// LAN-এ কনফিগ খালি (`iceServers: []`) → শুধু host-candidate, আগের আচরণ।
+/// ইন্টারনেট/শেয়ার্ড-হোস্টিংয়ে config-এ STUN/TURN বসালে কল সেটি ব্যবহার করে;
+/// TURN-ক্রেডেনশিয়াল APK-তে নয়, সার্ভারে থাকে।
 class CallService extends ChangeNotifier {
   final CallMachine machine = CallMachine();
 
   SyncSettings settings;
   MessageSource? _source;
   late SyncApi _api;
+
+  /// ICE (STUN/TURN) সার্ভার থেকে একবার আনা হয় (`call_ice.php`)। TURN-ক্রেডেনশিয়াল
+  /// APK-তে নেই — config.php-এ থাকে, বদলালে APK-বিল্ড ছাড়াই সব ফোন পায়।
+  /// LAN-এ সার্ভার খালি অ্যারে দেয় → host-only আচরণ অপরিবর্তিত। সার্ভার
+  /// পুরোনো/অগম্য হলেও খালি-তে ফিরে যাই (কল ভাঙে না)।
+  Future<List<Map<String, dynamic>>>? _iceFuture;
 
   RTCPeerConnection? _pc;
   MediaStream? _localStream;
@@ -89,6 +96,37 @@ class CallService extends ChangeNotifier {
   void reconfigure(SyncSettings s) {
     settings = s;
     _api = SyncApi(baseUrl: s.serverUrl, token: s.token);
+    // নতুন সার্ভার/টোকেন → ICE আবার আনা হবে; লগইনেই প্রিফেচ (কল-সেটআপে দেরি নয়)
+    _iceFuture = null;
+    if (s.isLoggedIn) unawaited(_loadIceServers());
+  }
+
+  /// ICE-সার্ভার লোডার — একবার আনা, পরে ক্যাশ। ব্যর্থ/পুরোনো সার্ভার → খালি
+  /// (LAN host-only)। `reconfigure` ক্যাশ মুছে দেয়, তাই সার্ভার বদলালে নতুন করে।
+  Future<List<Map<String, dynamic>>> _loadIceServers() {
+    return _iceFuture ??= _fetchIceServers();
+  }
+
+  /// টেস্ট-সীম: কল-ইঞ্জিন যে ICE-তালিকা ব্যবহার করে তাই ফেরায় (`_initPeer`-এর
+  /// `createPeerConnection`-এ এটিই যায়)। টেস্টে ফেক API-তে সার্ভার-মান বসিয়ে
+  /// STUN/TURN প্রবাহ ও ক্যাশিং মাপা হয় (`test/call_ice_test.dart`)।
+  @visibleForTesting
+  Future<List<Map<String, dynamic>>> loadIceServersForTest() => _loadIceServers();
+
+  Future<List<Map<String, dynamic>>> _fetchIceServers() async {
+    try {
+      final j = await _api.chatGet('call_ice.php', null, 8000);
+      final raw = j['ice_servers'];
+      if (j['ok'] == true && raw is List) {
+        return raw
+            .whereType<Map>()
+            .map((m) => m.cast<String, dynamic>())
+            .toList();
+      }
+    } catch (_) {
+      // সার্ভার পুরোনো (endpoint নেই) বা অগম্য → LAN host-only আচরণে ফিরে যাই
+    }
+    return <Map<String, dynamic>>[];
   }
 
   /// ChatProvider-এর ws সোর্স সেট করা (signal আদান-প্রদানের পথ)।
@@ -1166,9 +1204,11 @@ class CallService extends ChangeNotifier {
       localRenderer!.srcObject = _localStream;
     }
 
+    // ICE সার্ভার থেকে (STUN/TURN); LAN-এ খালি → host candidate-ই যথেষ্ট।
+    // ক্যাশ করা থাকে (reconfigure-এ প্রিফেচ), তাই কল-সেটআপে সাধারণত অপেক্ষা নেই।
+    final ice = await _loadIceServers();
     _pc = await createPeerConnection(
-        // LAN: কোনো STUN/TURN নেই — host candidate-ই যথেষ্ট
-        {'iceServers': <Map<String, dynamic>>[]},
+        {'iceServers': ice},
         {'optional': [
           {'DtlsSrtpKeyAgreement': true},
         ]});

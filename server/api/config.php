@@ -32,6 +32,43 @@ const TOKEN_DAYS = 60;
  */
 const WS_EXTRA_ORIGINS = [];
 
+/**
+ * WebRTC ICE-সার্ভার (STUN/TURN) — **ইন্টারনেট/শেয়ার্ড-হোস্টিং কলের জন্য**।
+ * ---------------------------------------------------------------------------
+ * LAN-স্কোপে ডিফল্ট `[]` — অর্থাৎ আগের আচরণই বহাল (শুধু host-candidate,
+ * কোনো STUN/TURN নেই)। ফোনের অ্যাপ (`call_ice.php`) ও ব্রাউজার প্যানেল
+ * (call.php/chat.php → rtc.js) দুই জায়গাই এই মান টেনে নেয়, তাই TURN-এর
+ * username/credential **APK-তে হার্ডকোড হয় না** — সার্ভারেই থাকে।
+ *
+ * ইন্টারনেটে তুললে সেট করুন (উদাহরণ):
+ *   const ICE_SERVERS = [
+ *     ['urls' => 'stun:stun.l.google.com:19302'],
+ *     ['urls' => 'turn:turn.example.com:3478',
+ *      'username' => 'USER', 'credential' => 'PASS'],
+ *   ];
+ * ⚠️ শেয়ার্ড হোস্টিংয়ে নিজস্ব coturn চালানো যায় না (root নেই) — বাইরের
+ * TURN-সেবা (যেমন metered.ca-র ফ্রি টিয়ার) লাগবে। শুধু STUN দিলে একই NAT-এর
+ * ভেতরে চলে, ভিন্ন NAT/মোবাইল-ডেটায় প্রায়ই TURN লাগে।
+ * খালি রাখলে অ্যাপ/প্যানেল আগের LAN-only আচরণেই ফিরে যায় — কিছু ভাঙে না।
+ */
+const ICE_SERVERS = [];
+
+/**
+ * ICE_SERVERS-কে স্যানিটাইজড অ্যারে হিসেবে ফেরায় (ভুল শেপ বাদ)।
+ * `$src` দিলে সেই মান ধরে (গেট-টেস্টের জন্য); না-দিলে লাইভ ICE_SERVERS কনস্ট।
+ */
+function ice_servers(?array $src = null): array {
+    $out = [];
+    foreach (($src ?? (array)ICE_SERVERS) as $s) {
+        if (!is_array($s) || empty($s['urls'])) continue;
+        $row = ['urls' => $s['urls']];
+        if (isset($s['username']))   $row['username']   = (string)$s['username'];
+        if (isset($s['credential'])) $row['credential'] = (string)$s['credential'];
+        $out[] = $row;
+    }
+    return $out;
+}
+
 /** JSON রেসপন্স + বন্ধ */
 function json_out(array $data, int $code = 200): void {
     http_response_code($code);

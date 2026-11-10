@@ -21,6 +21,9 @@ class BrowserCallManager {
     this.token = cfg.authToken || '';
     this.meId = cfg.currentUserId || '';
     this.meName = cfg.currentUserName || '';
+    // ICE (STUN/TURN) সার্ভার থেকে injected (call.php/chat.php → config.php)।
+    // খালি = LAN host-only; ইন্টারনেটে config-এ STUN/TURN বসালে সেটিই ব্যবহৃত।
+    this.iceServers = Array.isArray(cfg.iceServers) ? cfg.iceServers : [];
 
     // কলব্যাক
     this.onStateChange = cfg.onStateChange || (() => {});
@@ -562,7 +565,7 @@ class BrowserCallManager {
     }
 
     this.pc = new RTCPeerConnection({
-      iceServers: [] // LAN-স্কোপ: শুধু host candidate
+      iceServers: this.iceServers // config থেকে; খালি হলে LAN host-only
     });
 
     for (const track of this.localStream.getAudioTracks()) {

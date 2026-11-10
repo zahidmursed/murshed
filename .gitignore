@@ -102,6 +102,9 @@ tool/lan-tls/*.srl
 
 # টুল-রানের সাময়িক ফলাফল/ব্যাকআপ (ডিস্ক-অবস্থা প্রতিফলিত করে, সোর্স নয়)
 tool/.*-result.txt
+tool/.*-out.txt
+# হোস্টিং-ডিপ্লয় zip = বিল্ড-আর্টিফ্যাক্ট (build-hosting-zip.php দিয়ে regenerable)
+tool/deploy/*.zip
 tool/.ca-result.txt
 tool/.fw-result.txt
 tool/.r[0-9].out

@@ -627,6 +627,7 @@
       authToken: CFG.token,
       currentUserId: ME,
       currentUserName: CFG.meName || '',
+      iceServers: CFG.iceServers || [],
       onStateChange: renderCallPhase,
       onIncomingCall: () => { /* renderCallPhase('incoming_ringing') মডাল খোলে */ },
       onNotice: (msg) => { $('chatCallNotice').textContent = msg; },
