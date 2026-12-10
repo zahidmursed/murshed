@@ -4,12 +4,32 @@
  * এই ফাইলেই DB-পাসওয়ার্ড; প্রোডাকশনে ওয়েবরুটের বাইরে রাখা ভালো।
  */
 
-// ▼▼▼ আপনার পরিবেশ অনুযায়ী বদলান ▼▼▼
-const DB_HOST = '127.0.0.1';
-const DB_NAME = 'dakhila_camera';
-const DB_USER = 'root';          // XAMPP ডিফল্ট; প্রোডাকশনে আলাদা ইউজার বানান
-const DB_PASS = '';              // XAMPP-এ খালি; প্রোডাকশনে অবশ্যই পাসওয়ার্ড
+// ▼▼▼ আপনার পরিবেশ অনুযায়ী বদলান (হোস্টিং ও লোকাল অটো-ডিটেক্ট) ▼▼▼
+$httpHost = $_SERVER['HTTP_HOST'] ?? ($_SERVER['SERVER_NAME'] ?? '');
+if (stripos($httpHost, 'jamiatussunnah.charkamlapurmadrasa.com') !== false) {
+    // লাইভ cPanel হোস্টিং
+    defined('DB_HOST') || define('DB_HOST', 'localhost');
+    defined('DB_NAME') || define('DB_NAME', 'jaaebcph_jamiatussunnah');
+    defined('DB_USER') || define('DB_USER', 'jaaebcph_jamiatussunnah');
+    defined('DB_PASS') || define('DB_PASS', '8D9K[HkIJX]l@DAn');
+} else {
+    // লোকাল XAMPP / ডেভেলপমেন্ট
+    defined('DB_HOST') || define('DB_HOST', '127.0.0.1');
+    defined('DB_NAME') || define('DB_NAME', 'dakhila_camera');
+    defined('DB_USER') || define('DB_USER', 'root');
+    defined('DB_PASS') || define('DB_PASS', '');
+}
 // ▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲
+
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+// Pusher Channels — রিয়েলটাইম চ্যাট নোটিফিকেশন (Node.js ছাড়া)
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+const PUSHER_ENABLED = true;
+const PUSHER_APP_ID  = '2211099';
+const PUSHER_KEY     = '959cbba5e3902e92f00e';
+const PUSHER_SECRET  = 'b738c5b5e14c9b899f92';
+const PUSHER_CLUSTER = 'ap1';
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
 // কখনোই PHP এরর/ওয়ার্নিং সরাসরি রেসপন্সে দেখানো হয় না:
 //  * ফাইল-পাথ, SQL খণ্ড বা DB-বিবরণ লিক করে (XAMPP-এ display_errors ডিফল্টে On)
@@ -18,6 +38,73 @@ const DB_PASS = '';              // XAMPP-এ খালি; প্রোডা�
 ini_set('display_errors', '0');
 ini_set('display_startup_errors', '0');
 error_reporting(E_ALL);
+
+// ── সময়-অঞ্চল (P0.4) ────────────────────────────────────────────────────────
+// হোস্টিংয়ের PHP ডিফল্ট UTC হলে MySQL-এর `NOW()` (ঢাকা) থেকে ৬ ঘণ্টা পিছিয়ে
+// গণনা হতো — হাজিরা ০০:০০–০৫:৫৯-এ গতকালের তারিখে বসত, লিংকও আগে মেয়াদোত্তীর্ণ
+// হতো। তাই পুরো সার্ভার-পক্ষ এখানেই পিন করা হলো (admin/api/tool সব config.php
+// হয়ে যায়)।
+date_default_timezone_set('Asia/Dhaka');
+
+// ── mbstring polyfill ────────────────────────────────────────────────────────
+// শেয়ার্ড হোস্টিংয়ে mbstring extension বন্ধ থাকতে পারে (PHP 8.x ini-select)।
+// নিচের stub-গুলো সেই ক্ষেত্রে UTF-8 নিরাপদ বিকল্প দেয়।
+// mbstring থাকলে এই ব্লক কোনো প্রভাব ফেলে না।
+if (!defined('MB_CASE_UPPER')) define('MB_CASE_UPPER', 0);
+if (!defined('MB_CASE_LOWER')) define('MB_CASE_LOWER', 1);
+if (!defined('MB_CASE_TITLE')) define('MB_CASE_TITLE', 2);
+
+if (!function_exists('mb_strlen')) {
+    function mb_strlen(string $s, string $enc = 'UTF-8'): int {
+        // UTF-8 character count via preg (PCRE always available)
+        return (int)preg_match_all('/./su', $s);
+    }
+}
+if (!function_exists('mb_substr')) {
+    function mb_substr(string $s, int $start, ?int $length = null, string $enc = 'UTF-8'): string {
+        $pattern = $length === null
+            ? '/\X/su'
+            : '/\X/su';
+        preg_match_all('/\X/su', $s, $m);
+        $chars = $m[0];
+        $slice = $length === null
+            ? array_slice($chars, $start)
+            : array_slice($chars, $start, $length);
+        return implode('', $slice);
+    }
+}
+if (!function_exists('mb_strtolower')) {
+    function mb_strtolower(string $s, string $enc = 'UTF-8'): string {
+        return strtolower($s); // ASCII-safe; full Unicode needs iconv/intl
+    }
+}
+if (!function_exists('mb_strtoupper')) {
+    function mb_strtoupper(string $s, string $enc = 'UTF-8'): string {
+        return strtoupper($s);
+    }
+}
+if (!function_exists('mb_convert_case')) {
+    function mb_convert_case(string $s, int $mode, string $enc = 'UTF-8'): string {
+        return $mode === MB_CASE_UPPER ? strtoupper($s)
+             : ($mode === MB_CASE_LOWER ? strtolower($s) : ucwords(strtolower($s)));
+    }
+}
+if (!function_exists('mb_convert_encoding')) {
+    function mb_convert_encoding(string $s, string $to, string $from = 'UTF-8'): string {
+        // iconv ফলব্যাক; না-পেলে হুবহু ফেরায়
+        if (function_exists('iconv')) {
+            $r = @iconv($from, $to . '//IGNORE', $s);
+            return $r === false ? $s : $r;
+        }
+        return $s;
+    }
+}
+if (!function_exists('mb_strpos')) {
+    function mb_strpos(string $h, string $n, int $offset = 0, string $enc = 'UTF-8') {
+        return strpos($h, $n, $offset);
+    }
+}
+// ── mbstring polyfill শেষ ───────────────────────────────────────────────────
 
 /** ছবি-ফাইল রাখার ফোল্ডার (এই api/ ফোল্ডারের পাশে) */
 const UPLOAD_DIR = __DIR__ . '/../uploads';
@@ -30,28 +117,38 @@ const TOKEN_DAYS = 60;
  * LAN-স্কোপে খালি-ই ঠিক: `ws_origin_ok()` localhost/`.local`/প্রাইভেট IP
  * নিজেই চেনে (V3 #৫৯)। উদাহরণ: ['school.example.edu']
  */
-const WS_EXTRA_ORIGINS = [];
+const WS_EXTRA_ORIGINS = ['jamiatussunnah.charkamlapurmadrasa.com'];
 
 /**
  * WebRTC ICE-সার্ভার (STUN/TURN) — **ইন্টারনেট/শেয়ার্ড-হোস্টিং কলের জন্য**।
  * ---------------------------------------------------------------------------
- * LAN-স্কোপে ডিফল্ট `[]` — অর্থাৎ আগের আচরণই বহাল (শুধু host-candidate,
- * কোনো STUN/TURN নেই)। ফোনের অ্যাপ (`call_ice.php`) ও ব্রাউজার প্যানেল
+ * ফোনের অ্যাপ (`call_ice.php`, টোকেন-সুরক্ষিত) ও ব্রাউজার প্যানেল
  * (call.php/chat.php → rtc.js) দুই জায়গাই এই মান টেনে নেয়, তাই TURN-এর
- * username/credential **APK-তে হার্ডকোড হয় না** — সার্ভারেই থাকে।
- *
- * ইন্টারনেটে তুললে সেট করুন (উদাহরণ):
- *   const ICE_SERVERS = [
- *     ['urls' => 'stun:stun.l.google.com:19302'],
- *     ['urls' => 'turn:turn.example.com:3478',
- *      'username' => 'USER', 'credential' => 'PASS'],
- *   ];
- * ⚠️ শেয়ার্ড হোস্টিংয়ে নিজস্ব coturn চালানো যায় না (root নেই) — বাইরের
- * TURN-সেবা (যেমন metered.ca-র ফ্রি টিয়ার) লাগবে। শুধু STUN দিলে একই NAT-এর
- * ভেতরে চলে, ভিন্ন NAT/মোবাইল-ডেটায় প্রায়ই TURN লাগে।
- * খালি রাখলে অ্যাপ/প্যানেল আগের LAN-only আচরণেই ফিরে যায় — কিছু ভাঙে না।
+ * username/credential **APK/JS-এ হার্ডকোড হয় না** — কেবল সার্ভারেই থাকে।
+ * এখানে Metered-এর ফ্রি টিয়ার (২০ GB/মাস) সেট করা: STUN + TURN (UDP/TCP/TLS)।
+ * credential ঘোরাতে হলে dashboard.metered.ca → TURN → Credentials থেকে নতুনটা
+ * নিয়ে শুধু নিচের ব্লক বদলান; অ্যাপে কিছু বদলানো/রিবিল্ড করা লাগবে না।
+ * খালি `[]` রাখলে অ্যাপ/প্যানেল LAN-only আচরণে (host-candidate) ফিরে যায়।
  */
-const ICE_SERVERS = [];
+const ICE_SERVERS = [
+    // Metered TURN (ফ্রি টিয়ার: ২০ GB/মাস, workspace: jamiatussunnah_apps)।
+    // ভিন্ন NAT/মোবাইল-ডেটায় STUN ব্যর্থ হলে TURN রিলে করে; `turns:` (TLS 443)
+    // কর্পোরেট/অফিস ফায়ারওয়ালেও পার হয়।
+    // ⚠️ credential বদলালে কেবল এই ব্লকটাই বদলাতে হবে — APK-তে কিছু হার্ডকোড নেই,
+    // অ্যাপ/প্যানেল `call_ice.php` থেকেই টানে।
+    ['urls' => 'stun:stun.relay.metered.ca:80'],
+    ['urls' => 'turn:global.relay.metered.ca:80',
+     'username' => '8b73865024e36b513120f5bd', 'credential' => 'HH2lZvPOg17QUPxe'],
+    ['urls' => 'turn:global.relay.metered.ca:80?transport=tcp',
+     'username' => '8b73865024e36b513120f5bd', 'credential' => 'HH2lZvPOg17QUPxe'],
+    ['urls' => 'turn:global.relay.metered.ca:443',
+     'username' => '8b73865024e36b513120f5bd', 'credential' => 'HH2lZvPOg17QUPxe'],
+    ['urls' => 'turns:global.relay.metered.ca:443?transport=tcp',
+     'username' => '8b73865024e36b513120f5bd', 'credential' => 'HH2lZvPOg17QUPxe'],
+    // Google STUN (Metered-এ সমস্যা হলেও ICE যেন দাঁড়ায়)
+    ['urls' => 'stun:stun.l.google.com:19302'],
+    ['urls' => 'stun:stun1.l.google.com:19302'],
+];
 
 /**
  * ICE_SERVERS-কে স্যানিটাইজড অ্যারে হিসেবে ফেরায় (ভুল শেপ বাদ)।
@@ -96,21 +193,160 @@ function db(): mysqli {
     return $db;
 }
 
+/* ---------------------------------------------------------------- ক্লাস-ক্রম ----
+ * একাডেমিক ক্রম = `classes.level` (২ … ২৫)। ক্লাসের নামের বর্ণানুক্রমে সাজালে
+ * "আদব" সবার আগে চলে আসে — যা মাদ্রাসার প্রকৃত ক্রম নয়। তাই সব ফরম/রিপোর্টে
+ * ক্লাস সাজাতে নিচের হেল্পারগুলো ব্যবহার করুন (আলাদা করে ORDER BY class_name
+ * লিখবেন না — `tool/class-order-check.php` তা ধরে ফেলে)।
+ *
+ * দুটি ভিন্ন ইন্টারফেস, কারণ দুই জায়গায় দুই রকম ডেটা:
+ *   ১) students/teachers — ক্লাস-নাম VARCHAR, তাই JOIN করে level বের করতে হয়।
+ *   ২) classes-ই মূল সোর্স — সেখানে সরাসরি `sort`/`level` কলাম আছে।
+ * ---------------------------------------------------------------------------- */
+
+/** ক্লাস-নাম → লেভেল ম্যাপ (একবারই লোড, তারপর মেমো)। */
+function class_level_map(): array
+{
+    static $map = null;
+    if ($map !== null) {
+        return $map;
+    }
+    $map = [];
+    try {
+        // ক্রম জরুরি: FIELD() যে ক্রমে নাম পায়, সেই ক্রমেই সাজায়
+        $res = db()->query('SELECT name, level FROM classes ORDER BY level, sort, name');
+        while ($r = $res->fetch_assoc()) {
+            $map[(string)$r['name']] = (int)$r['level'];
+        }
+    } catch (Throwable $e) {
+        $map = [];   // টেবিল না থাকলে কলার নিজের ফলব্যাক ব্যবহার করবে
+    }
+    return $map;
+}
+
+/**
+ * `$col` (ক্লাস-নামের VARCHAR কলাম) — একাডেমিক লেভেল অনুযায়ী সাজানোর ORDER BY।
+ *
+ * `$col` কখনো ইউজার-ইনপুট হতে পারবে না; সব কল-সাইটে হার্ডকোডেড নাম যায়
+ * (যেমন `'s.class_name'`)। ম্যাপ না পেলে নামের ক্রমে ফলব্যাক।
+ *
+ * @return string SQL ORDER BY খণ্ড (কমা-বিচ্ছিন্ন, খালি নয়)
+ */
+function sql_class_order(string $col = 'class_name', string $dir = 'ASC'): string
+{
+    $dir = strtoupper($dir) === 'DESC' ? 'DESC' : 'ASC';
+    $map = class_level_map();
+    if (!$map) {
+        return $col . ' ' . $dir;
+    }
+    // FIELD()-এর প্রথম আর্গুমেন্ট NULL হলে 0 ফেরে → NULL সবার আগে যায়,
+    // তাই অজানা/NULL ক্লাসকে CASE দিয়ে আলাদা করে পিছনে পাঠানো হয়েছে।
+    // (বন্ধনী-জোড়া বুলিয়ানের পরে ASC লিখলে MariaDB ভুল পার্স করে — তাই CASE।)
+    $args = [];
+    foreach (array_keys($map) as $n) {
+        $args[] = "'" . str_replace(["\\", "'"], ["\\\\", "\\'"], (string)$n) . "'";
+    }
+    $in = implode(',', $args);
+    return 'CASE WHEN ' . $col . ' IN (' . $in . ') THEN 0 ELSE 1 END ' . $dir
+         . ', FIELD(' . $col . ', ' . $in . ') ' . $dir
+         . ', ' . $col . ' ' . $dir;
+}
+
+/** ফরিক/সেকশন নম্বরের প্রাকৃতিক ক্রম (১, ২, …, ১০ — ১, ১০, ২ নয়)। */
+function sql_forik_order(string $col = 'forik_no', string $dir = 'ASC'): string
+{
+    $dir = strtoupper($dir) === 'DESC' ? 'DESC' : 'ASC';
+    return '(' . $col . ' IS NULL OR ' . $col . ' = \'\') ASC, '
+         . 'CAST(NULLIF(' . $col . ', \'\') AS UNSIGNED) ' . $dir . ', ' . $col . ' ' . $dir;
+}
+
+/** ক্লাস-নাম + ফরিক — একসাথে (বেশিরভাগ ফরমে এটাই দরকার)। */
+function sql_class_forik_order(string $classCol = 'class_name',
+                               string $forikCol = 'forik_no'): string
+{
+    return sql_class_order($classCol) . ', ' . sql_forik_order($forikCol);
+}
+
+/**
+ * `classes` টেবিলের সারি (id/name/level/sort) — একাডেমিক ক্রমে।
+ *
+ * `$withCounts` দিলে প্রতিটি ক্লাসে সক্রিয় ছাত্রসংখ্যাও আসে।
+ */
+function classes_in_order(bool $withCounts = false): array
+{
+    try {
+        if ($withCounts) {
+            $res = db()->query(
+                "SELECT c.id, c.name, c.display_name, c.level, c.sort,
+                        COUNT(s.dakhila) AS students
+                   FROM classes c
+                   LEFT JOIN students s
+                          ON s.class_id = c.id
+                         AND s.deleted_at IS NULL
+                         AND s.status = 'active'
+                  GROUP BY c.id, c.name, c.display_name, c.level, c.sort
+                  ORDER BY c.sort, c.level, c.name");
+        } else {
+            $res = db()->query(
+                'SELECT id, name, display_name, level, sort FROM classes
+                  ORDER BY sort, level, name');
+        }
+        return $res ? $res->fetch_all(MYSQLI_ASSOC) : [];
+    } catch (Throwable $e) {
+        return [];
+    }
+}
+
+/** feedback/complaint ফিচার পুরোনো DB-তে না থাকলে সংজ্ঞা নিশ্চিত করে। */
+function ensure_feedback_table(): void {
+    db()->query(
+        'CREATE TABLE IF NOT EXISTS feedbacks (
+            id INT NOT NULL AUTO_INCREMENT,
+            tracking_code VARCHAR(32) NOT NULL,
+            type VARCHAR(20) NOT NULL DEFAULT "complaint",
+            category VARCHAR(50) NOT NULL DEFAULT "general",
+            is_anonymous TINYINT(1) NOT NULL DEFAULT 0,
+            user_id VARCHAR(64) DEFAULT NULL,
+            user_name VARCHAR(190) DEFAULT NULL,
+            user_phone VARCHAR(32) DEFAULT NULL,
+            title VARCHAR(190) NOT NULL,
+            description TEXT NOT NULL,
+            attachment_path VARCHAR(255) DEFAULT NULL,
+            status VARCHAR(20) NOT NULL DEFAULT "pending",
+            admin_note TEXT DEFAULT NULL,
+            created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            PRIMARY KEY (id),
+            UNIQUE KEY tracking_code (tracking_code),
+            KEY idx_fb_user (user_id),
+            KEY idx_fb_status (status),
+            KEY idx_fb_created (created_at)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci'
+    );
+}
+
 /** POST-বডি JSON পড়া */
 function body(): array {
     $raw = file_get_contents('php://input');
-    if ($raw === '' || $raw === false) return [];
-    $j = json_decode($raw, true);
-    return is_array($j) ? $j : [];
+    if ($raw === '' || $raw === false) return !empty($_POST) ? $_POST : [];
+    $raw = preg_replace('/^\xEF\xBB\xBF/', '', (string)$raw);
+    $j = json_decode((string)$raw, true);
+    if (is_array($j)) return $j;
+    return !empty($_POST) ? $_POST : [];
+}
+
+/** Authorization: Bearer <token> থেকে টোকেন (না থাকলে খালি) */
+function bearer_token(): string {
+    $hdr = $_SERVER['HTTP_AUTHORIZATION'] ?? ($_SERVER['REDIRECT_HTTP_AUTHORIZATION'] ?? '');
+    return preg_match('/Bearer\s+(\S+)/i', $hdr, $m) ? (string)$m[1] : '';
 }
 
 /** Authorization: Bearer <token> → users-রো (না মিললে 401) */
 function require_user(): array {
-    $hdr = $_SERVER['HTTP_AUTHORIZATION'] ?? ($_SERVER['REDIRECT_HTTP_AUTHORIZATION'] ?? '');
-    if (!preg_match('/Bearer\s+(\S+)/i', $hdr, $m)) {
+    $token = bearer_token();
+    if ($token === '') {
         fail('NO_TOKEN', 'লগইন প্রয়োজন', 401);
     }
-    $token = $m[1];
     $stmt = db()->prepare(
         'SELECT u.*, t.device_id AS tk_device_id, t.device_manufacturer AS tk_device_manufacturer,
                 t.device_model AS tk_device_model, t.android_version AS tk_android_version,
@@ -122,8 +358,39 @@ function require_user(): array {
     $stmt->execute();
     $user = $stmt->get_result()->fetch_assoc();
     if (!$user) fail('BAD_TOKEN', 'সেশন শেষ — আবার লগইন করুন', 401);
+    if (!empty($user['archived_at'])) {
+        fail('ACCOUNT_ARCHIVED', 'এই অ্যাকাউন্টটি আর্কাইভ করা হয়েছে। কর্তৃপক্ষের সাথে যোগাযোগ করুন।', 403);
+    }
+    if ((int)($user['is_suspended'] ?? 0) === 1) {
+        $reason = trim((string)($user['suspend_reason'] ?? ''));
+        fail('ACCOUNT_SUSPENDED', 'আপনার অ্যাকাউন্টটি স্থগিত রাখা হয়েছে।'
+            . ($reason !== '' ? " কারণ: $reason" : '') . ' কর্তৃপক্ষের সাথে যোগাযোগ করুন।', 403);
+    }
     touch_last_seen($token, $user);
+    // ক্লায়েন্টে কখনোই পাসওয়ার্ড-হ্যাশ/লেগাসি প্লেইন যায় না
+    unset($user['password_hash'], $user['password_plain']);
     return $user;
+}
+
+/** Authorization: Bearer <token> → users-রো অথবা null (লগইন ঐচ্ছিক হলে) */
+function current_user(): ?array {
+    $token = bearer_token();
+    if ($token === '') return null;
+    try {
+        $stmt = db()->prepare(
+            'SELECT u.* FROM auth_tokens t JOIN users u ON u.id = t.user_id
+              WHERE t.token = ? AND t.expires_at > NOW() LIMIT 1');
+        $stmt->bind_param('s', $token);
+        $stmt->execute();
+        $user = $stmt->get_result()->fetch_assoc();
+        if (!$user) return null;
+        if (!empty($user['archived_at']) || (int)($user['is_suspended'] ?? 0) === 1) return null;
+        touch_last_seen($token, $user);
+        unset($user['password_hash'], $user['password_plain']);
+        return $user;
+    } catch (Throwable $e) {
+        return null;
+    }
 }
 
 /**
@@ -192,23 +459,16 @@ function new_token(): string {
  *             স্বয়ংক্রিয়ভাবে bcrypt-এ নামে (লগইন ভাঙে না)। মাপা: এই পিসির
  *             PHP ৭.৪.৩৩-এ argon2id চলে, ৬৪ MiB/৪ টাইম = ~৯৪ মি.সে./লগইন।
  *   'bcrypt'  → পুরনো আচরণ (PASSWORD_DEFAULT)।
- * PASSWORD_STORAGE:
- *   'hash'  (ডিফল্ট, F2-এর পর) → **শুধু হ্যাশ**। লগইন যাচাই সবসময় হ্যাশ দিয়েই
- *             হয় (`password_verify`) — অর্থাৎ DB ফাঁস হলেও পাসওয়ার্ড পড়া যায় না।
- *   'plain' → ঐতিহাসিক মোড: হ্যাশের *সাথে* `users.password_plain`-এ মানুষ-পাঠ্য
- *             কপিও রাখত, যাতে অ্যাডমিন শিক্ষককে পাসওয়ার্ড বলে দিতে পারেন।
- *             ⚠️ এটি নিরাপত্তা-ফাঁদ: ডাম্প/phpMyAdmin/ব্যাকআপ ফাঁস = সব পাসওয়ার্ড
- *             সরাসরি পাঠযোগ্য, শিক্ষক অন্য জায়গায় একই পাসওয়ার্ড ব্যবহার করলে
- *             সেগুলোও পড়ে। মোড বন্ধ করলেও **আগ থেকে জমা প্লেইন কপি `NULL` না করা
- *             পর্যন্ত ডেটাবেসে থেকে যায়** — সেটি এই টুল দিয়ে করুন:
- *             `php tool/password-migrate-argon2.php --scrub`
- * মাইগ্রেশন (পাসওয়ার্ড না জেনেই, কারণ প্লেইন কপি ছিল):
+ *
+ * P0: **প্লেইন-পাসওয়ার্ড সংরক্ষণ চিরতরে বন্ধ** — 'plain' মোড ও
+ * `users.password_plain` কলাম আর নেই। লগইন যাচাই শুধু `password_verify`।
+ * পুরোনো ইনস্টলে (কলাম/প্লেইন-কপি এখনো থাকলে) নিঃশেষ করতে:
  *   php tool/password-migrate-argon2.php            → অডিট (কিছু লেখে না)
  *   php tool/password-migrate-argon2.php --apply    → সবার হ্যাশ argon2id-এ উঠে
- *   php tool/password-migrate-argon2.php --scrub    → প্লেইন কপি NULL (আগে ব্যাকআপ)
+ *   php tool/password-migrate-argon2.php --verify --drop-column
+ *                                                   → ব্যাকআপ → NULL → কলাম DROP
  * ========================================================================== */
 const PASSWORD_ALGO = 'argon2id';
-const PASSWORD_STORAGE = 'hash';
 
 /**
  * argon2id সমর্থিত কিনা দেখে আসল PHP কনস্ট্যান্ট ফেরায় (ব্যাকআপ: bcrypt)।
@@ -265,68 +525,27 @@ function pw_needs_upgrade(string $hash): bool
         : password_needs_rehash($hash, pw_algo(), $opts);
 }
 
-/** আসল পাসওয়ার্ড দেখা/রাখার সুবিধা চালু আছে কি না (প্যানেলে সতর্কবার্তার জন্য)। */
-function pw_plain_enabled(): bool
-{
-    return PASSWORD_STORAGE === 'plain';
-}
-
-/** `users.password_plain` কলামটি আছে কি না (পুরনো ইনস্টলে না-ও থাকতে পারে)। */
-function pw_plain_column_exists(): bool
-{
-    static $has = null;
-    if ($has === null) {
-        try {
-            $r = db()->query("SHOW COLUMNS FROM users LIKE 'password_plain'");
-            $has = $r !== false && $r->num_rows > 0;
-        } catch (Throwable $e) {
-            $has = false;
-        }
-    }
-    return $has;
-}
-
-/** কলামটি না থাকলে নিজে থেকে তৈরি করে দেয় (পুরোনো ইনস্টল থেকে স্কিমা বদলের জন্য)। */
-function pw_ensure_plain_column(): bool
-{
-    if (pw_plain_column_exists()) {
-        return true;
-    }
-    try {
-        db()->query("ALTER TABLE users ADD COLUMN password_plain VARCHAR(190) NULL AFTER password_hash");
-        return true;
-    } catch (Throwable $e) {
-        return pw_plain_column_exists();
-    }
-}
-
-/** নতুন/বদলানো পাসওয়ার্ড সংরক্ষণের মান — ['hash' => ..., 'plain' => ...|null] */
+/** নতুন/বদলানো পাসওয়ার্ডের হ্যাশ — P0: প্লেইন কপি আর রাখা হয় না।
+ *
+ * রিটার্ন-আকৃতি আগের মতোই (`['hash'=>..., 'plain'=>null]`) রাখা হয়েছে, যাতে
+ * পুরোনো কল-সাইটগুলো `['hash']` পড়েই চলে — কলাম ড্রপের পরও কিছু ভাঙে না।
+ */
 function pw_store(string $plain): array
 {
     $algo = pw_algo();
     $opts = pw_algo_options();
     $hash = $opts === [] ? password_hash($plain, $algo) : password_hash($plain, $algo, $opts);
-    $keepPlain = pw_plain_enabled() && pw_ensure_plain_column();
-    return [
-        'hash'  => $hash,
-        'plain' => $keepPlain ? $plain : null,
-    ];
+    return ['hash' => $hash, 'plain' => null];
 }
 
 /**
- * users-এর পাসওয়ার্ড দুই-ফিল্ড (hash + plain) একসঙ্গে লেখে।
- * কলাম না থাকলে শুধু hash লেখা হয় (পুরোনো স্কিমা-সহ সার্ভারও চলবে)।
+ * users-এর পাসওয়ার্ড লেখে — **শুধু হ্যাশ** (P0-র পর `password_plain` কলাম নেই)।
  */
 function pw_save(string $uid, string $plain): void
 {
     $p = pw_store($plain);
-    if (($p['plain'] ?? null) !== null) {
-        $st = db()->prepare('UPDATE users SET password_hash = ?, password_plain = ? WHERE id = ?');
-        $st->bind_param('sss', $p['hash'], $p['plain'], $uid);
-    } else {
-        $st = db()->prepare('UPDATE users SET password_hash = ? WHERE id = ?');
-        $st->bind_param('ss', $p['hash'], $uid);
-    }
+    $st = db()->prepare('UPDATE users SET password_hash = ? WHERE id = ?');
+    $st->bind_param('ss', $p['hash'], $uid);
     $st->execute();
 }
 
@@ -335,8 +554,9 @@ function pw_save(string $uid, string $plain): void
  * থাকলে সেটিই তুলনা হতো, অর্থাৎ হ্যাশ কখনো যাচাইই হতো না — সেটি বন্ধ।
  *
  * মিলে গেলে হ্যাশ আজকের নীতিতে (argon2id) আপগ্রেড হয়, ইউজার কিছু না-করেই;
- * ফলে মাইগ্রেশন ধাপে-ধাপে স্বয়ংক্রিয়। হ্যাশ কলাম একেবারে খালি (আগেকার
- * ইনস্টল) — শুধু সেখানেই প্লেইন কপি দিয়ে মিলিয়ে সঙ্গে সঙ্গে হ্যাশ বসানো হয়।
+ * ফলে মাইগ্রেশন ধাপে-ধাপে স্বয়ংক্রিয়। নিচের প্লেইন-শাখাটি **কেবল উত্তরাধিকার
+ * পাঠ** (পুরোনো ইনস্টল, হ্যাশ খালি + প্লেইন কপি আছে) — কিছু লেখে না; `--drop-column`
+ * চালানোর পর কলাম না-থাকায় এই শাখা নিজেই অকার্যকর হয়ে যায়।
  */
 function pw_check(array $row, string $plain): bool
 {

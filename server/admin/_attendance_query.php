@@ -158,7 +158,8 @@ function attendance_prev_date(string $date, string $class = '', string $forik = 
  */
 function attendance_roster(array $f): array
 {
-    $where  = ['s.deleted_at IS NULL'];
+    // ফেজ ১: অন/অফ — নিষ্ক্রিয় ছাত্র রোস্টারে আসে না (পুরোনো মার্ক/রিপোর্ট অটুট)
+    $where  = ['s.deleted_at IS NULL', "s.status = 'active'"];
     $params = [];
     $types  = '';
     if ($f['class'] !== '') {
@@ -191,8 +192,7 @@ function attendance_roster(array $f): array
            LEFT JOIN attendance a
                   ON a.dakhila = s.dakhila AND a.att_date = ? AND a.period = ''
           WHERE $w
-          ORDER BY s.class_name,
-                   CAST(NULLIF(s.forik_no,'') AS UNSIGNED), s.forik_no,
+          ORDER BY " . sql_class_forik_order('s.class_name', 's.forik_no') . ",
                    CAST(s.dakhila AS UNSIGNED), s.dakhila");
     array_unshift($params, $f['date']);
     $stmt->bind_param('s' . $types, ...$params);
@@ -484,7 +484,7 @@ function attendance_report_matrix(array $f): array
            FROM students s
           WHERE s.deleted_at IS NULL"
         . ($scope !== '' ? " AND $scope" : '') . "
-          ORDER BY s.class_name, CAST(NULLIF(s.forik_no,'') AS UNSIGNED), s.forik_no,
+          ORDER BY " . sql_class_forik_order('s.class_name', 's.forik_no') . ",
                    CAST(s.dakhila AS UNSIGNED), s.dakhila");
     if ($params) {
         $st->bind_param($types, ...$params);

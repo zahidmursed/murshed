@@ -58,7 +58,8 @@ $sql = "SELECT s.dakhila, s.stu_name, s.class_name, s.forik_no,
           FROM students s
           JOIN documents d ON d.dakhila = s.dakhila
          WHERE $w
-         ORDER BY s.class_name, CAST(s.dakhila AS UNSIGNED), s.dakhila, d.doc_type";
+         ORDER BY " . sql_class_forik_order('s.class_name', 's.forik_no')
+         . ", CAST(s.dakhila AS UNSIGNED), s.dakhila, d.doc_type";
 
 $stmt = db()->prepare($sql);
 if ($params) {

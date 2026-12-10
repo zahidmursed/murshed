@@ -10,6 +10,7 @@ require_once __DIR__ . '/_layout.php';
 $user = require_admin_panel();
 
 $class   = trim((string)($_GET['class'] ?? ''));
+$levelR  = trim((string)($_GET['level'] ?? ''));
 $missing = ((string)($_GET['missing'] ?? '')) === '1';
 $format  = (string)($_GET['format'] ?? '');
 $search  = trim((string)($_GET['q'] ?? ''));
@@ -24,6 +25,11 @@ $types  = '';
 if ($class !== '') {
     $where[] = 's.class_name = ?';
     $params[] = $class;
+    $types .= 's';
+}
+if ($levelR !== '') {
+    $where[] = 's.class_level = ?';
+    $params[] = $levelR;
     $types .= 's';
 }
 // সার্চ — দাখিলা/নাম/ফরিক/মোবাইল/পিতা-মাতার যেকোনো একটিতে
@@ -198,7 +204,7 @@ $preview = $stmt->get_result()->fetch_all(MYSQLI_ASSOC);
 $classes = db()->query(
     "SELECT DISTINCT class_name FROM students
       WHERE deleted_at IS NULL AND class_name IS NOT NULL AND class_name <> ''
-      ORDER BY class_name")->fetch_all(MYSQLI_ASSOC);
+      ORDER BY " . sql_class_order('class_name'))->fetch_all(MYSQLI_ASSOC);
 
 $csvQuery = http_build_query(array_filter([
     'class'   => $class,

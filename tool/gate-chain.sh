@@ -13,12 +13,13 @@
 #     দৌড়ে টোকেন বাতিল থাকলে ৪টি লাইন `401 BAD_TOKEN`-এ লাল হত; L0b সেটি
 #     এখন এক লাইনে বলে)।
 #
-# ক্রম (১৬ স্যুট): প্রিফ্লাইট → লেখার গেট → টেস্ট-ইউজার → realtime (R0–R30) →
+# ক্রম (১৮ স্যুট): প্রিফ্লাইট → লেখার গেট → টেস্ট-ইউজার → realtime (R0–R30) →
 # টেস্ট-ইউজার → ws-origin (O · L0b–L5) + realtime-sweep (S1–S4) → browser-call
 # (B1–B19) → message-controls (ME1–ME14) → admin-inbox (A1–A29) → chat-view
 # (CV1–CV10) → file-check (A1–A26c) → teachers-panel (TP1–TP8) → call-check
 # (K0–K28) → call-ice (I1–I8) → group-call (G1–G17) → registration (G0–G12) →
-# pull-cursor (C1–C6) → টেস্ট-ইউজার → chat-smoke → ক্লিনআপ (`test_users_বাকি = 0`)।
+# pull-cursor (C1–C6) → attendance-app (AT1–AT14) → accounts-feature (AC1–AC13) →
+# টেস্ট-ইউজার → chat-smoke → ক্লিনআপ (`test_users_বাকি = 0`)।
 #
 # চালানো:  bash tool/gate-chain.sh          (রুট থেকে)
 #          NO_TAIL=1 bash tool/gate-chain.sh  (Node বন্ধ থাকলে ME12 বাদ)
@@ -69,6 +70,7 @@ mkusers() {
 
 note 'লেখার গেট'
 run 'bangla-text' php tool/bangla-text-check.php
+run 'security-p0' php tool/security-p0-check.php
 
 note 'টেস্ট-ইউজার'
 mkusers
@@ -98,6 +100,11 @@ fi
 note 'ব্রাউজার-কল (B1–B19)'
 run 'browser-call' php tool/browser-call-check.php
 
+# লাইভ/শেয়ার্ড-হোস্টিংয়ে Node ws নেই — ws বন্ধ থাকলে rtc.js-এর HTTP
+# সিগন্যাল-ফলব্যাক (send → call_signal_send, receive → call_signals_pull)।
+note 'ব্রাউজার-কল HTTP ফলব্যাক (RTC1–RTC10)'
+run 'rtc-http' node tool/rtc-http-fallback-check.js
+
 note 'বার্তা-কন্ট্রোল (ME1–ME14)'
 if [ "$node_up" = "1" ]; then
   run 'message-controls' php tool/message-controls-check.php
@@ -125,6 +132,11 @@ run 'file-check' php tool/file-check.php
 note 'শিক্ষক প্যানেল (TP1–TP8)'
 run 'teachers-panel' php tool/teachers-panel-check.php
 
+# আইডি কার্ড প্যানেল (I0–I9): নিজের টেস্ট-অ্যাডমিন বানায়/মোছে এবং
+# `app_settings`-এর প্রতিষ্ঠান-নাম আগের মানে ফেরায় → ক্রম-নিরপেক্ষ।
+note 'স্টুডেন্ট আইডি কার্ড (I0–I9)'
+run 'id-cards' php tool/id-cards-check.php
+
 note 'কল-স্টেট (K0–K28)'
 run 'call-check' php tool/call-check.php
 
@@ -145,6 +157,37 @@ run 'registration' php tool/registration-check.php
 
 note 'পুল-কার্সর (C1–C6)'
 run 'pull-cursor' php tool/pull-cursor-check.php
+
+# অ্যাপ-হাজিরার সার্ভার-পক্ষ (ধাপ ১): নিজের GATEAT90xx ছাত্র/ইউজার বানায় ও
+# CASCADE-সহ মোছে → ক্রম-নিরপেক্ষ; Node-নিরপেক্ষ। এখানে সবুজ মানে অ্যাপ থেকে
+# সেভ করা মার্ক অ্যাডমিন-প্যানেলের roster/report-এ হুবহু দেখা যায়।
+note 'অ্যাপ-হাজিরা (AT1–AT14)'
+run 'attendance-app' php tool/attendance-app-check.php
+
+# হিসাব-মডিউলের সার্ভার-পক্ষ (ধাপ ১, ২০২৬-১১-১৯): নিজের GATEAC90xx ছাত্র/ইউজার/
+# খাত/চাঁদা বানায় ও মোছে → ক্রম-নিরপেক্ষ; Node-নিরপেক্ষ। সবুজ মানে জমা/খরচ/
+# ব্যালেন্স, void, বন্ধ চাঁদা ও বাকি — সবই ঠিক; অ্যাপ-API ও প্যানেল একই সোর্স।
+# (পুরোনো `accounts-app-check.php` (মডিউল-বাদ) স্থলাভিষিক্ত।)
+note 'হিসাব-ফিচার (AC1–AC13)'
+run 'accounts-feature' php tool/accounts-feature-check.php
+
+# নেভিগেশন-পুনর্গঠনের স্থায়ী গেট (২০২৬-১২-১০): _layout.php-এর ২৯টি লিংক,
+# ৭টি গ্রুপ, উপ-পাতা হাইলাইট, শিক্ষক-ফিল্টার, এবং admin/ ⇄ server/admin/ মিরর।
+note 'অ্যাডমিন নেভিগেশন (N1–N8)'
+run 'admin-nav' php tool/admin-nav-check.php
+
+# পাঠ্যসূচি ফিচার-গেট (২০২৬-১২-১০): ফাইল-আপলোড, বাইনারি ইন্টেগ্রিটি, মিরর ও
+# ডাটাবেজ স্কিমা নির্ভরতা — লোকাল এক্সামিনেশন ছাড়া চলে (শুধু লিন্ট + পারিটি)।
+note 'পাঠ্যসূচি (S1–S7)'
+run 'syllabus' php tool/syllabus-check.php
+
+# প্রোজেক্ট স্ট্রাকচার-গেট: schema.sql vs server/schema.sql, admin/ vs server/admin/।
+note 'স্কিমা/পারিটি (SP1–SP4)'
+run 'schema-parity' php tool/schema-parity-check.php
+
+# ক্লাস+ফরিক সাজানোর ক্রম — সব ফরম/রিপোর্ট লেভেল-ঊর্ধ্বক্রমে কিনা।
+note 'ক্লাস-ক্রম (C1–C8)'
+run 'class-order' php tool/class-order-check.php
 
 note 'টেস্ট-ইউজার (তৃতীয়বার — chat-smoke-এর আগে)'
 mkusers

@@ -51,7 +51,7 @@ if ($since && preg_match('/^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}/', $since)) {
         ->fetch_all(MYSQLI_ASSOC);
     $documents = db()->query('SELECT * FROM documents ORDER BY dakhila, doc_type')
         ->fetch_all(MYSQLI_ASSOC);
-    $teachers = db()->query('SELECT * FROM teachers ORDER BY class_name, forik')
+    $teachers = db()->query('SELECT * FROM teachers ORDER BY ' . sql_class_forik_order('class_name', 'forik'))
         ->fetch_all(MYSQLI_ASSOC);
 }
 if ($hasTDoc) {
@@ -63,7 +63,7 @@ if ($hasTDoc) {
         $teacherDocs = $stmt->get_result()->fetch_all(MYSQLI_ASSOC);
     } else {
         $teacherDocs = db()->query(
-            'SELECT * FROM teacher_docs ORDER BY class_name, forik, doc_type')
+            'SELECT * FROM teacher_docs ORDER BY ' . sql_class_forik_order('class_name', 'forik') . ', doc_type')
             ->fetch_all(MYSQLI_ASSOC);
     }
 }

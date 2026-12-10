@@ -33,9 +33,14 @@ function teachers_filter(array $get): array
     $types  = '';
 
     if ($class !== '') {
-        $where[] = 't.class_name = ?';
-        $params[] = $class;
-        $types .= 's';
+        // 'none' = কেবল-বিভাগের স্টাফ (কোনো জামাতে বাঁধা নন) — মেনুতে আলাদা অপশন
+        if ($class === 'none') {
+            $where[] = "(t.class_name IS NULL OR t.class_name = '')";
+        } else {
+            $where[] = 't.class_name = ?';
+            $params[] = $class;
+            $types .= 's';
+        }
     }
     if ($forik !== '') {
         // 'none' = পুরো-ক্লাস (forik খালি)
@@ -124,16 +129,23 @@ function teachers_filter(array $get): array
  */
 function teachers_sorts(): array
 {
+    // ক্লাস-ক্রম একাডেমিক লেভেল অনুযায়ী (বর্ণানুক্রমে নয়) — কেন্দ্রীয় হেল্পার।
+    $cls  = sql_class_order('t.class_name');
+    $clsF = sql_class_forik_order('t.class_name', 't.forik');
+    $dept = "(t.department IS NULL OR t.department = ''), t.department";
+    $blankCls = "(t.class_name = '')";
+    $name = "COALESCE(NULLIF(t.name_bn,''), t.name_en)";
+
     return [
-        ''          => ['ক্লাস → ফরিক (ডিফল্ট)', 't.class_name, (t.forik IS NULL OR t.forik = \'\'), CAST(NULLIF(t.forik,\'\') AS UNSIGNED), t.forik, COALESCE(NULLIF(t.name_bn,\'\'), t.name_en)'],
-        'name'      => ['নাম',            'COALESCE(NULLIF(t.name_bn,\'\'), t.name_en)'],
-        'uid'       => ['UID',            't.uid IS NULL, t.uid, COALESCE(NULLIF(t.name_bn,\'\'), t.name_en)'],
-        'dept'      => ['বিভাগ/পদবি',     't.department, t.designation, COALESCE(NULLIF(t.name_bn,\'\'), t.name_en)'],
-        'updated'   => ['সর্বশেষ হালনাগাদ', 't.updated_at DESC, COALESCE(NULLIF(t.name_bn,\'\'), t.name_en)'],
-        'forik'     => ['ফরিক',           '(t.forik IS NULL OR t.forik = \'\'), CAST(NULLIF(t.forik,\'\') AS UNSIGNED), t.forik'],
-        'nophoto'   => ['ছবি নেই আগে',   '(t.photo_path IS NULL OR t.photo_path = \'\') DESC, t.class_name, t.forik'],
-        'nodoc'     => ['ডকুমেন্ট নেই আগে', 'NOT EXISTS (SELECT 1 FROM teacher_docs d WHERE d.class_name = t.class_name AND d.forik = t.forik AND d.storage_path IS NOT NULL AND d.storage_path != \'\') DESC, t.class_name, t.forik'],
-        'nomobile'  => ['মোবাইল নেই আগে', '(t.mobile IS NULL OR t.mobile = \'\') DESC, t.class_name, t.forik'],
+        ''          => ['বিভাগ → জামাত → ফরিক (ডিফল্ট)', "$dept, $blankCls, $clsF, $name"],
+        'name'      => ['নাম',            $name],
+        'uid'       => ['UID',            "t.uid IS NULL, t.uid, $name"],
+        'dept'      => ['বিভাগ → জামাত',   "$dept, $blankCls, $clsF, $name"],
+        'updated'   => ['সর্বশেষ হালনাগাদ', "t.updated_at DESC, $name"],
+        'forik'     => ['ফরিক',           sql_forik_order('t.forik')],
+        'nophoto'   => ['ছবি নেই আগে',   "(t.photo_path IS NULL OR t.photo_path = '') DESC, $clsF"],
+        'nodoc'     => ['ডকুমেন্ট নেই আগে', "NOT EXISTS (SELECT 1 FROM teacher_docs d WHERE d.class_name = t.class_name AND d.forik = t.forik AND d.storage_path IS NOT NULL AND d.storage_path != '') DESC, $clsF"],
+        'nomobile'  => ['মোবাইল নেই আগে', "(t.mobile IS NULL OR t.mobile = '') DESC, $clsF"],
     ];
 }
 
@@ -185,8 +197,9 @@ function teachers_order_by(string $sort, bool $group): string
     $all = teachers_sorts();
     $chosen = $all[$sort][1] ?? $all[''][1];
     if ($group && $sort !== '') {
-        $prefix = "t.class_name, (t.forik IS NULL OR t.forik = ''), "
-                . "CAST(NULLIF(t.forik,'') AS UNSIGNED), t.forik";
+        $prefix = "(t.department IS NULL OR t.department = ''), t.department, "
+                . "(t.class_name = ''), " . sql_class_order('t.class_name') . ', '
+                . sql_forik_order('t.forik');
         return $prefix . ', ' . $chosen;
     }
     return $chosen;
@@ -199,6 +212,27 @@ function teachers_count(string $where, array $params, string $types): int
     if ($params) $st->bind_param($types, ...$params);
     $st->execute();
     return (int)($st->get_result()->fetch_assoc()['c'] ?? 0);
+}
+
+/**
+ * বিভাগ ও (বিভাগ+জামাত) ভিত্তিক মোট সংখ্যা — গ্রুপ-হেডারে "এই পৃষ্ঠা" নয়,
+ * পুরো ফিল্টারের হিসাব দেখানোর জন্য।
+ */
+function teachers_group_counts(string $where, array $params, string $types): array
+{
+    $out = ['dept' => [], 'cls' => []];
+    $st = db()->prepare("SELECT t.department AS d, t.class_name AS c, COUNT(*) AS n
+                           FROM teachers t WHERE $where
+                          GROUP BY t.department, t.class_name");
+    if ($params) $st->bind_param($types, ...$params);
+    $st->execute();
+    foreach ($st->get_result()->fetch_all(MYSQLI_ASSOC) as $r) {
+        $d = (string)$r['d'];
+        $out['dept'][$d] = ($out['dept'][$d] ?? 0) + (int)$r['n'];
+        $out['cls'][$d . "\x1f" . (string)$r['c']] = (int)$r['n'];
+    }
+    $st->close();
+    return $out;
 }
 
 /**

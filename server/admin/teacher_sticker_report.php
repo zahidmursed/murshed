@@ -8,7 +8,7 @@ $user = require_admin_panel();
 
 $class = trim((string)($_GET['class'] ?? ''));
 $forik = trim((string)($_GET['forik'] ?? ''));
-$classes = db()->query("SELECT DISTINCT class_name FROM teachers WHERE class_name <> '' ORDER BY class_name")
+$classes = db()->query("SELECT DISTINCT class_name FROM teachers WHERE class_name <> '' ORDER BY " . sql_class_order('class_name'))
     ->fetch_all(MYSQLI_ASSOC);
 $foriks = [];
 if ($class !== '') {
@@ -23,7 +23,7 @@ $params = [];
 $types = '';
 if ($class !== '') { $sql .= ' AND class_name = ?'; $params[] = $class; $types .= 's'; }
 if ($forik !== '') { $sql .= ' AND forik = ?'; $params[] = ($forik === 'none' ? '' : $forik); $types .= 's'; }
-$sql .= " ORDER BY class_name, CAST(forik AS UNSIGNED), forik";
+$sql .= " ORDER BY " . sql_class_forik_order('class_name', 'forik');
 $st = db()->prepare($sql);
 if ($params) { $st->bind_param($types, ...$params); }
 $st->execute();

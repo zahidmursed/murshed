@@ -141,7 +141,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
 
 // ক্লাস ও তালিকা প্রিভিউ
 $selectedClass = trim((string)($_GET['class'] ?? ''));
-$classesRes = $db->query("SELECT DISTINCT class_name FROM students WHERE class_name <> '' ORDER BY class_name ASC");
+$classesRes = $db->query("SELECT DISTINCT class_name FROM students WHERE class_name <> '' ORDER BY " . sql_class_order('class_name'));
 $allClasses = [];
 while ($cr = $classesRes->fetch_assoc()) {
     $allClasses[] = (string)$cr['class_name'];

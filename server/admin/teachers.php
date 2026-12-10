@@ -26,6 +26,7 @@ $page    = max(1, (int)($_GET['page'] ?? 1));
 $group   = ((string)($_GET['group'] ?? '1')) !== '0';
 
 $total   = teachers_count($where, $f['params'], $f['types']);
+$gTotals = teachers_group_counts($where, $f['params'], $f['types']);
 $pages   = max(1, (int)ceil($total / $per));
 $page    = min($page, $pages);
 $rows    = teachers_fetch($where, $f['params'], $f['types'], $per, ($page - 1) * $per,
@@ -35,7 +36,8 @@ $docLabels = teacher_doc_labels();
 
 // ---- ড্রপডাউন-তালিকা ------------------------------------------------------
 $classes = db()->query("SELECT DISTINCT class_name FROM teachers
-                        WHERE class_name <> '' ORDER BY class_name")->fetch_all(MYSQLI_ASSOC);
+                        WHERE class_name <> '' ORDER BY " . sql_class_order('class_name'))
+    ->fetch_all(MYSQLI_ASSOC);
 $foriks  = db()->query("SELECT DISTINCT forik FROM teachers
                         WHERE forik IS NOT NULL AND forik <> ''
                         ORDER BY CAST(forik AS UNSIGNED), forik")->fetch_all(MYSQLI_ASSOC);
@@ -47,7 +49,7 @@ $depts   = db()->query("SELECT department, COUNT(*) n FROM teachers
 $sum = db()->query("SELECT COUNT(*) total,
         SUM(photo_path IS NOT NULL AND photo_path <> '') photo,
         SUM(mobile IS NOT NULL AND mobile <> '') mobile,
-        COUNT(DISTINCT class_name) classes
+        COUNT(DISTINCT NULLIF(class_name, '')) classes
     FROM teachers")->fetch_assoc();
 $sumTotal  = (int)($sum['total'] ?? 0);
 $sumPhoto  = (int)($sum['photo'] ?? 0);
@@ -105,10 +107,12 @@ $invite = function () use ($params): string {
 
 /* ---------------------------------------------------------------- রেন্ডার ---- */
 function teachers_render_results(array $rows, bool $group, array $docRows, array $docLabels,
-                                 int $page, int $pages, int $per, int $total,
+                                 array $gTotals, int $page, int $pages, int $per, int $total,
                                  callable $qs, callable $frag): string
 {
     $flat = !$group;
+    $start = ($page - 1) * $per + 1;
+    $sl = $start;
     ob_start();
     if (!$rows) {
         echo '<div class="t-empty"><span class="big">🔍</span>'
@@ -118,47 +122,63 @@ function teachers_render_results(array $rows, bool $group, array $docRows, array
         return (string)ob_get_clean();
     }
 
-    $clsCount = [];
-    foreach ($rows as $r) {
-        $c = (string)$r['class_name'];
-        $clsCount[$c] = ($clsCount[$c] ?? 0) + 1;
-    }
+    $deptCount = $gTotals['dept'] ?? [];
+    $clsCount = $gTotals['cls'] ?? [];
 
     $i = 0;
     $n = count($rows);
+    $deptNow = null;
     $clsNow = null;
     $forikNow = "\x00";
+    $tableOpen = false;
 
     while ($i < $n) {
         $t = $rows[$i];
         if ($group) {
-            if ((string)$t['class_name'] !== $clsNow) {
-                if ($clsNow !== null) { echo '</tbody></table></section>'; }
-                $clsNow = (string)$t['class_name'];
+            $dept = (string)($t['department'] ?? '');
+            $cls  = (string)$t['class_name'];
+            if ($dept !== $deptNow) {
+                if ($tableOpen) { echo '</tbody></table>'; $tableOpen = false; }
+                if ($deptNow !== null) { echo '</div></section>'; }
+                $deptNow = $dept;
+                $clsNow = null;
                 $forikNow = "\x00";
-                echo '<section class="gcard"><h2 class="gtitle"><span>' . h($clsNow) . '</span>'
-                   . '<small>' . (int)($clsCount[$clsNow] ?? 0) . ' জন</small></h2>';
+                echo '<section class="gcard"><h2 class="gtitle"><span>'
+                   . h($dept !== '' ? $dept : 'বিভাগ নেই') . '</span><small>'
+                   . (int)($deptCount[$dept] ?? 0) . ' জন</small></h2><div class="gsub">';
+            }
+            if ($cls !== $clsNow) {
+                if ($tableOpen) { echo '</tbody></table>'; $tableOpen = false; }
+                $clsNow = $cls;
+                $forikNow = "\x00";
+                echo '<h3 class="gcls"><span>' . h($cls) . '</span><small>'
+                   . (int)($clsCount[$dept . "\x1f" . $cls] ?? 0) . ' জন</small></h3>';
             }
             if ((string)$t['forik'] !== $forikNow) {
-                if ($forikNow !== "\x00") { echo '</tbody></table>'; }
+                if ($tableOpen) { echo '</tbody></table>'; $tableOpen = false; }
                 $forikNow = (string)$t['forik'];
                 $flabel = $forikNow === ''
-                    ? '<span class="pill loose">পুরো ক্লাস</span>'
+                    ? '<span class="pill loose">পুরো জামাত</span>'
                     : '<span class="pill">ফরিক ' . h($forikNow) . '</span>';
-                echo '<div class="gsub"><h3>' . $flabel . '</h3>'
+                echo '<h4 class="gforik">' . $flabel . '</h4>'
                    . '<table class="tdocs t-table"><thead><tr>'
-                   . '<th>ছবি</th><th>নাম</th><th>মোবাইল</th><th>ডকুমেন্ট</th>'
-                   . '<th>ছবির সময়</th><th>তুলেছেন</th></tr></thead><tbody>';
+                   . '<th class="sl">এসএল</th><th>ছবি</th><th>নাম</th><th>মোবাইল</th>'
+                   . '<th>ডকুমেন্ট</th><th>ছবির সময়</th><th>তুলেছেন</th></tr></thead><tbody>';
+                $tableOpen = true;
             }
         } elseif ($i === 0) {
-            echo '<table class="tdocs t-table"><thead><tr><th>ছবি</th><th>নাম</th>'
-               . '<th>ক্লাস</th><th>ফরিক</th><th>মোবাইল</th><th>ডকুমেন্ট</th>'
+            echo '<table class="tdocs t-table"><thead><tr>'
+               . '<th class="sl">এসএল</th><th>ছবি</th><th>নাম</th><th>বিভাগ</th>'
+               . '<th>জামাত</th><th>ফরিক</th><th>মোবাইল</th><th>ডকুমেন্ট</th>'
                . '<th>ছবির সময়</th><th>তুলেছেন</th></tr></thead><tbody>';
+            $tableOpen = true;
         }
         include __DIR__ . '/_teacher_row.php';
+        $sl++;
         $i++;
     }
-    echo $group ? '</tbody></table></section>' : '</tbody></table>';
+    if ($tableOpen) { echo '</tbody></table>'; }
+    if ($group) { echo '</div></section>'; }
 
     if ($pages > 1) {
         echo '<div class="t-pager pager">';
@@ -190,7 +210,7 @@ if ((string)($_GET['fragment'] ?? '') === 'rows') {
     header('Content-Type: text/html; charset=utf-8');
     header('Cache-Control: no-store');
     header('X-Robots-Tag: noindex');
-    echo teachers_render_results($rows, $group, $docRows, $docLabels, $page, $pages, $per, $total, $qs, $frag);
+    echo teachers_render_results($rows, $group, $docRows, $docLabels, $gTotals, $page, $pages, $per, $total, $qs, $frag);
     echo '<!--META:' . json_encode(['total' => $total, 'page' => $page, 'pages' => $pages,
         'shown' => count($rows)], JSON_UNESCAPED_UNICODE) . '-->';
     exit;
@@ -252,6 +272,16 @@ layout_header('শিক্ষক তালিকা', $user);
 .t-resbar b{color:var(--ink)}
 .t-resbar .spacer{flex:1}
 .t-table thead th{background:#f2f7f5;font-size:12px}
+section.gcard h2.gtitle{display:flex;align-items:center;justify-content:space-between;gap:8px}
+section.gcard h2.gtitle small{font-weight:400;color:var(--mut);font-size:11.5px}
+.t-table th.sl,.t-table td.sl{width:44px;text-align:right;color:var(--mut);
+  font-variant-numeric:tabular-nums;font-size:12px;padding-right:6px}
+.t-table td.sl{font-weight:700;color:#5b6b66}
+h3.gcls{display:flex;align-items:center;gap:8px;margin:14px 0 4px;font-size:14px;
+  border-bottom:1px dashed var(--line);padding:0 0 4px}
+h3.gcls small{font-weight:400;color:var(--mut);font-size:11.5px}
+h4.gforik{margin:9px 0 5px;font-size:12.5px}
+section.gcard .gsub > h4.gforik:first-child{margin-top:2px}
 .t-table tbody tr:hover{background:#f7fbfa}
 .t-table td.nm{max-width:340px}
 .tq{display:inline-flex;gap:4px;margin-top:3px;flex-wrap:wrap}
@@ -307,7 +337,7 @@ layout_header('শিক্ষক তালিকা', $user);
 <div class="t-kpis">
   <a class="t-kpi" href="<?= h($qs(['flag' => '', 'photos' => ''])) ?>">
     <span class="k">মোট শিক্ষক</span><b><?= $sumTotal ?></b>
-    <small><?= $sumClasses ?> ক্লাস · <?= $noMobile ?> জনের মোবাইল নেই</small>
+    <small><?= $sumClasses ?> জামাত · <?= $noMobile ?> জনের মোবাইল নেই</small>
   </a>
   <a class="t-kpi <?= $pctPhoto < 80 ? 'warn' : 'ok' ?>" href="<?= h($qs(['flag' => 'nophoto'])) ?>">
     <span class="k">ছবি আছে</span><b><?= $pctPhoto ?>%</b>
@@ -332,7 +362,7 @@ layout_header('শিক্ষক তালিকা', $user);
 
 <?php if ($progress): ?>
 <details class="tprog" <?= $f['class'] !== '' ? 'open' : '' ?>>
-  <summary>ক্লাসভিত্তিক অগ্রগতি — কোথায় কাজ বাকি (<?= count($progress) ?> ক্লাস)</summary>
+  <summary>জামাতভিত্তিক অগ্রগতি — কোথায় কাজ বাকি (<?= count($progress) ?> জামাত)</summary>
   <div class="tprog-grid">
     <?php foreach ($progress as $p):
         $pct  = $p['total'] ? (int)round($p['photo'] * 100 / $p['total']) : 0;
@@ -348,7 +378,7 @@ layout_header('শিক্ষক তালিকা', $user);
       </a>
     <?php endforeach; ?>
   </div>
-  <p class="muted" style="font-size:12px">সবচেয়ে বেশি ছবি-বাকি ক্লাস আগে। ক্লাসে ক্লিক করলে ঐ ক্লাসের তালিকা।</p>
+  <p class="muted" style="font-size:12px">সবচেয়ে বেশি ছবি-বাকি জামাত আগে। জামাতে ক্লিক করলে ঐ জামাতের তালিকা।</p>
 </details>
 <?php endif; ?>
 
@@ -356,8 +386,9 @@ layout_header('শিক্ষক তালিকা', $user);
   <input type="hidden" name="flag" id="tFlag" value="<?= h($f['flag']) ?>">
   <input type="search" name="q" value="<?= h($f['q']) ?>" placeholder="🔍 নাম / UID / মোবাইল / পদবি"
          autocomplete="off" aria-label="শিক্ষক খুঁজুন">
-  <select name="class" aria-label="ক্লাস">
-    <option value="">সব ক্লাস</option>
+  <select name="class" aria-label="জামাত">
+    <option value="">সব জামাত</option>
+    <option value="none"<?= $f['class'] === 'none' ? ' selected' : '' ?>>কেবল-বিভাগ (জামাত নেই)</option>
     <?php foreach ($classes as $c): $cn = (string)$c['class_name']; ?>
       <option value="<?= h($cn) ?>"<?= $cn === $f['class'] ? ' selected' : '' ?>><?= h($cn) ?></option>
     <?php endforeach; ?>
@@ -417,7 +448,7 @@ layout_header('শিক্ষক তালিকা', $user);
 </div>
 
 <div id="tResults" data-total="<?= $total ?>">
-  <?= teachers_render_results($rows, $group, $docRows, $docLabels, $page, $pages, $per, $total, $qs, $frag) ?>
+  <?= teachers_render_results($rows, $group, $docRows, $docLabels, $gTotals, $page, $pages, $per, $total, $qs, $frag) ?>
 </div>
 
 <!-- লাইটবক্স -->

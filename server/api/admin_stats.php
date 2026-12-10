@@ -20,7 +20,7 @@ $byClass = $db->query(
     "SELECT class_name, COUNT(*) total,
             SUM(is_captured = 1) captured
      FROM students WHERE deleted_at IS NULL
-     GROUP BY class_name ORDER BY class_name")->fetch_all(MYSQLI_ASSOC);
+     GROUP BY class_name ORDER BY " . sql_class_order('class_name'))->fetch_all(MYSQLI_ASSOC);
 
 $recent = $db->query(
     'SELECT s.full_name, s.role, l.device_id, l.students_rev, l.documents_rev,
