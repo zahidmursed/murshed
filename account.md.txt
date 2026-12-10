@@ -1,0 +1,112 @@
+কওমী মাদরাসার হিসাব বিভাগের জন্য উন্নত, স্মার্ট ও ডায়নামিক সিস্টেম প্ল্যানআপনার প্রস্তাব ভালো বেস। আমি সেটাকে আরও সহজ, অটোমেটেড, ক্যাটাগরি-ভিত্তিক, ফিল্টার-ড্রিভেন এবং রিয়েল-টাইম ব্যালেন্সসহ একটি পূর্ণাঙ্গ স্মার্ট সিস্টেমে আপগ্রেড করেছি। নিচে সম্পূর্ণ প্ল্যান দিলাম।১. মূল ধারণা (Core Concept)
+ক্লাস → ফরীক্ব → জিম্মাদার উস্তাদ চেইনের উপর ভিত্তি করে সবকিছু চলবে।
+হিসাব ক্যাটাগরি-ভিত্তিক হবে (যেমন: মাসিক চাদা, ঈদ চাদা, বই-খাতা, বিদ্যুৎ, খাবার, নির্মাণ, সাধারণ খরচ ইত্যাদি)।
+প্রতিটি ক্যাটাগরিতে জমা – খরচ – ব্যালেন্স অটোমেটিক হিসাব হবে।
+জিম্মাদার উস্তাদের নাম অটো চলে আসবে (ক্লাস+ফরীক্ব সিলেক্ট করলে)।
+সর্বোচ্চ অটো সুবিধা + ম্যানুয়াল ওভাররাইড সুবিধা থাকবে।
+
+২. ডাটাবেজ স্ট্রাকচার (প্রয়োজনীয় টেবিল)
+| টেবিল নাম | মূল ফিল্ড | উদ্দেশ্য |
+| --- | --- | --- |
+| Classes | class_id, class_name, status | ক্লাস মাস্টার |
+| Fariks | farik_id, class_id, farik_name, room_no, zimmah_teacher_id | ফরীক্ব + রুম + জিম্মাদার |
+| Teachers | teacher_id, name, mobile, status | উস্তাদ মাস্টার |
+| Fee_Categories | category_id, category_name, type (Income/Expense), is_recurring | চাদা/খরচের ক্যাটাগরি |
+| Fee_Structures | structure_id, class_id, farik_id, category_id, amount, year, month/period | কোন ক্লাস-ফরীক্বে কোন চাদার কত টাকা |
+| Collections | collection_id, student_id (optional), farik_id, category_id, amount, date, collected_by, payment_method, note | জমা |
+| Expenses | expense_id, category_id, amount, date, paid_to, approved_by, note | খরচ |
+| Students (ঐচ্ছিক) | student_id, class_id, farik_id, name, guardian, status | যদি স্টুডেন্ট-লেভেল ট্র্যাকিং চান |
+
+
+৩. স্মার্ট ফিচারসমূহ (আপনার প্রস্তাব + উন্নত সংস্করণ)
+
+A. অটো জিম্মাদার সিস্টেম
+ক্লাস সিলেক্ট → ফরীক্ব ড্রপডাউন অটো লোড।
+ফরীক্ব সিলেক্ট করলেই জিম্মাদার উস্তাদের নাম অটো দেখাবে (Fariks টেবিল থেকে)।
+চাইলে ম্যানুয়ালি অন্য উস্তাদ সিলেক্ট করা যাবে।
+
+B. ক্যাটাগরি-ভিত্তিক হিসাব
+প্রতিটি ক্যাটাগরি আলাদা ব্যালেন্স রাখবে।
+ড্যাশবোর্ডে দেখাবে:
+মোট জমা
+মোট খরচ
+বর্তমান ব্যালেন্স
+ক্যাটাগরি অনুযায়ী ব্রেকডাউন
+মাস/বছর অনুযায়ী ফিল্টার
+
+C. চাদা আদায়ের স্মার্ট ফ্লো
+ক্লাস সিলেক্ট
+ফরীক্ব সিলেক্ট → জিম্মাদার অটো আসবে
+ক্যাটাগরি সিলেক্ট (মাসিক/ঈদ/বিশেষ ইত্যাদি)
+পরিমাণ অটো লোড হবে (Fee_Structures থেকে) → চাইলে পরিবর্তন করা যাবে
+তারিখ + নোট + পেমেন্ট মেথড (নগদ/বিকাশ/ব্যাংক)
+সেভ করলেই ব্যালেন্স আপডেট
+
+D. উন্নত রিপোর্ট ও ফিল্টার
+ক্লাস + ফরীক্ব + ক্যাটাগরি + তারিখ রেঞ্জ + জিম্মাদার অনুযায়ী ফিল্টার
+দৈনিক/মাসিক/বার্ষিক সামারি
+জিম্মাদার-ভিত্তিক কালেকশন রিপোর্ট (কে কত আদায় করেছে)
+বকেয়া রিপোর্ট (যদি স্টুডেন্ট লেভেল ট্র্যাক করেন)
+এক্সেল/পিডিএফ এক্সপোর্ট
+
+E. অতিরিক্ত স্মার্ট সুবিধা
+বছর পরিবর্তন করলে আগের বছরের ডাটা আলাদা থাকবে
+রিকারিং চাদা (প্রতি মাসে অটো রিমাইন্ডার/লিস্ট)
+মাল্টি-ইউজার (অ্যাকাউন্ট্যান্ট, জিম্মাদার, অ্যাডমিন) + পারমিশন
+ড্যাশবোর্ডে রিয়েল-টাইম ব্যালেন্স কার্ড
+মোবাইল ফ্রেন্ডলি ইন্টারফেস
+
+৪. ইউজার ফ্লো (সহজ ব্যবহার)চাদা আদায় পেজ:
+
+ক্লাস: [Dropdown]
+ফরীক্ব: [Dropdown] → জিম্মাদার: [Auto filled]
+ক্যাটাগরি: [Dropdown]
+পরিমাণ: [Auto / Editable]
+তারিখ: [Today]
+নোট: [Optional]
+[সেভ]
+
+খরচ এন্ট্রি পেজ:
+ক্যাটাগরি: [Dropdown]
+পরিমাণ + তারিখ + প্রাপক + অনুমোদনকারী
+রিপোর্ট পেজ:
+ফিল্টার বার (ক্লাস, ফরীক্ব, ক্যাটাগরি, তারিখ, জিম্মাদার)
+টেবিল + সামারি কার্ড + এক্সপোর্ট বাটন
+
+৫. প্রস্তাবিত প্রম্পট (আপনি ডেভেলপারকে দিতে পারেন)
+
+
+SELECT EI.EMP_NAME, EI.UID_NO, EI.CID_NO, EI.JOINING_DATE, EI.JOINING_SAL, EI.CONFARMATION_DATE, EI.EMP_TYPE, EI.MOBILE,EI.INC_AMOUNT,EI.EMP_OUT_ACTION,EI.LAST_EDU,EI.LAST_EDU_YEAR,
+EI.F_NAME, EI.M_NAME, EI.H_NAME, EI.L_ADDRESS, EI.P_ADDRESS VILL, EI.PER_PO, EI.PER_PS, D.CODE_DESC DISTRICT_NAME, EI.BUILDING_CODE,NVL(EI.PRESENT_SAL,0) + NVL(SALARY_CASH,0) MONTHLY_SAL, EI.SALARY_CASH,EI.TAX_SAL,
+EI.DATE_OF_BIRTH, EI.MESS_DEDUCT, EI.SEAT_CODE,
+(SELECT CODE_DESC FROM G_UNI_CODES G WHERE G.CODE=EI.SEAT_CODE) SEAT_NO,
+(SELECT G.CODE_DESC FROM G_UNI_CODES G1, G_UNI_CODES G WHERE G.CODE=G1.C_CODE AND G1.CODE=EI.SEAT_CODE) BUILDING_NAME, 
+EI.SEAT_DATE, EI.TRANSFER_DATE, EI.TRANSPORT_DATE, EI.TRANSPORT_STATUS,
+DECODE (VALID_CARD_HOLDER, 'Y', 'Yes', 'No') VALID_CARD_HOLDER,
+DECODE (CATEGORY, '1', 'Skill', 'Unskill') CATEGORY,
+DECODE (EI.GENDER, 'F', 'Female', 'Male') GENDER, EI.NO_OF_BOYS,       EI.NO_OF_GIRLS,
+DECODE (EI.MARIED_STATUS, 'U', 'Unmaried', 'Maried') MARIED,
+DECODE (EI.RELIGION, 'M', 'Muslim', 'Non-Muslim') RELIGION,
+EI.BLOOD_GROUP,  EI.NATIONALITY, PC.CODE_DESC DESIG,  GD.CODE_DESC GRADE, DC.CODE_DESC DEPT_NAME, P.CODE_LEVEL PROJECT_LEVEL,
+P.CODE_DESC PROJECT_NAME, S.CODE_DESC SEC_NAME, O.CODE_DESC SHIFT,   EI.PRESENT_SAL,EI.EMP_OUT_DATE,
+(SELECT MAX(TRANS_DATE) FROM PR_DAY_WISE_ATTENDENCE PT WHERE PT.CID_NO=EI.CID_NO AND ATT_STATUS=1 ) LAST_PUNCH_DATE,
+(SELECT QA.QUARTER_NAME FROM QUARTER_FACTORY_M QA WHERE  QA.TRANS_CODE=EI.BUILDING_CODE)QNAME,
+(SELECT 'R-'|| QQ.ROOM_NO||'/S-'|| QQ.SEAT_NO FROM QUARTER_FACTORY_D QQ WHERE  QQ.CODE=EI.SEAT_CODE )SNAME
+FROM   EMP_INFO EI,       EMP_PERSONEL_INFO EP,       G_UNI_CODES GD,       G_UNI_CODES D,       G_UNI_CODES PC,      
+G_UNI_CODES DC,         G_UNI_CODES P,       G_UNI_CODES S,       G_UNI_CODES O
+WHERE EI.GRADE_CODE = GD.CODE(+)
+AND EI.PROJECT_CODE = P.CODE
+AND EI.CID_NO = EP.CID_NO(+)
+AND EI.DISTRICT_CODE = D.CODE(+)
+AND EI.DEPT_CODE = DC.CODE
+AND EI.OFFICE_TIME_CODE = O.CODE(+)
+AND EI.SEC_CODE = S.CODE
+---  and EI.EMP_TYPE ='Worker'
+AND EI.PROJECT_CODE = NVL (:P_PROJECT_ID, EI.PROJECT_CODE)
+AND EI.DESIG_CODE = PC.CODE
+AND EI.UID_NO = NVL (:P_UID_NO, EI.UID_NO)
+--- and EI.EMP_OUT_DATE is not null
+
+
+
+
