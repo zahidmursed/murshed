@@ -11,6 +11,7 @@ import '../models/sync_models.dart';
 import '../services/chat_service.dart';
 import '../services/file_transfer.dart';
 import '../services/ws_message_source.dart';
+import '../services/pusher_message_source.dart';
 import '../services/sync_api.dart';
 import '../utils/alert_helper.dart';
 import '../utils/gallery_saver.dart';
@@ -54,11 +55,15 @@ class ChatProvider extends ChangeNotifier {
       ? _source as PollingMessageSource
       : null;
 
-  ChatProvider({required this.prefs, ChatDao? dao})
-      : dao = dao ?? ChatDao.instance {
+  ChatProvider({required this.prefs, ChatDao? dao, ChatService Function()? serviceFactory})
+      : dao = dao ?? ChatDao.instance,
+        _serviceFactory = serviceFactory {
     // P৫ টগল প্রিফারেন্স থেকে ধরা (ডিফল্ট চালু — ব্যাখ্যা getter-এ)
     _keepAlive = prefs.getBool(kKeepAlivePref) ?? true;
   }
+
+  /// টেস্ট-সিম: নেটওয়ার্ক ছাড়াই `clearAllChats`/`refresh`-এর ক্রম মাপতে।
+  final ChatService Function()? _serviceFactory;
 
   List<ChatConversation> get conversations => _conversations;
   List<ChatContact> get contacts => _contacts;
@@ -111,8 +116,9 @@ class ChatProvider extends ChangeNotifier {
 
   SyncSettings get _settings => SyncSettings.load(prefs);
 
-  ChatService _service() => ChatService(settings: _settings, dao: dao)
-    ..reconfigure();
+  ChatService _service() =>
+      _serviceFactory?.call() ??
+      (ChatService(settings: _settings, dao: dao)..reconfigure());
 
   /// স্ক্রিন প্রথম খোলা হলে: লোকাল তালিকা সঙ্গে সঙ্গে, তারপর নেট থেকে হালনাগাদ।
   Future<void> ensureLoaded({bool startPolling = true}) async {
@@ -126,38 +132,65 @@ class ChatProvider extends ChangeNotifier {
     }
   }
 
-  /// **ws আগে, পোলিং ফলব্যাক** (PLAN §৪.৫): রিয়েলটাইম সার্ভার নেই/অগম্য হলে
-  /// অ্যাপ নীরবে ৪ সেকেন্ড-পোলিংয়ে ফিরে যায় — চ্যাট কখনো "মরে" না।
+  /// **হোম-স্ক্রিনের আনরেড-ব্যাজ** — শুধু লোকাল DB থেকে তালিকা পড়ে, কোনো
+  /// নেটওয়ার্ক-কল বা পোলিং শুরু করে না। শেষ-জানা আনরেড-সংখ্যাই দেখায়;
+  /// চ্যাট স্ক্রিন খুললে/রিয়েলটাইম ইভেন্টে আগের মতোই হালনাগাদ হয়।
+  Future<void> refreshUnreadLocal() async {
+    try {
+      _conversations = _sorted(await dao.loadConversations());
+      _meId = await dao.meId();
+    } catch (e) {
+      debugPrint('refreshUnreadLocal: $e');
+      return;
+    }
+    notifyListeners();
+  }
+
+  /// **Pusher আগে (লাইভ HTTPS), তারপর ws, পোলিং ফলব্যাক** (PLAN §৪.৫ + Pusher মাইগ্রেশন):
+  ///  1. সার্ভার URL যদি `https://` হয় → Pusher মোড চেষ্টা (শেয়ার্ড হোস্টিং)
+  ///  2. অন্যথায় → ws মোড (LAN)
+  ///  3. উভয়ই ব্যর্থ → পোলিং ফলব্যাক
   Future<void> _startTransport() async {
     final s = _settings;
+    if (s.token.isEmpty) {
+      await _startPolling();
+      return;
+    }
+
+    // ── Pusher মোড: HTTPS সার্ভারে Pusher credentials থাকলে ──────────────
+    // `SyncSettings.pusherKey` ও `SyncSettings.pusherCluster` সার্ভার থেকে
+    // আসে — `api/ping.php`-এ এই তথ্য যোগ করা হবে। এখন hardcoded fallback।
+    // লাইভ সার্ভার চেনার নিয়ম: https + জানা হোস্ট।
+    final isLiveServer = s.serverUrl.startsWith('https://');
+    if (isLiveServer) {
+      await _startPusher(s);
+      return;
+    }
+
+    // ── ws মোড: LAN/HTTP সার্ভারে ──────────────────────────────────────────
     final url = WebSocketMessageSource.urlForServer(s.serverUrl,
         secure: s.serverUrl.startsWith('https://'));
-    if (url.isEmpty || s.token.isEmpty) {
+    if (url.isEmpty) {
       await _startPolling();
       return;
     }
     final ws = WebSocketMessageSource(
         url: url,
         token: s.token,
-        // F1: wss হলে LAN CA-পিন করা context — self-signed সার্টিফিকেট
-        // Dart-র ডিফল্ট রুট-স্টোরে বিশ্বাসযোগ্য নয়
         context: url.startsWith('wss://') ? LanTls.context : null);
     ws.onTick(_tick);
     ws.onTyping((conv, from) => noteTyping(conv, from));
     ws.myUserId = _meId;
     ws.onSignal(_dispatchSignal);
-    // "সে পড়েছে" নোটিশ → তালিকা টানি (peer_read আসে conversations_list-এ)
     ws.onRead((_, __) {
       if (!_loadingList) refresh();
     });
-    // সংশোধন/রি-কলের নোটিশ: seq-কার্সর ধরে না-থাকায় লক্ষ্য-পুলই একমাত্র ঠিক পথ
     ws.onMessageChanged((conv, seq, what) {
       if (conv.isEmpty || seq < 1) return;
       unawaited(_applyRemoteChange(conv, seq, what));
     });
     ws.onPresence(applyRealtimePresence);
     ws.onUnavailable(() {
-      // বারবার ব্যর্থ → পোলিং; UI-তে "ধীরগতি" দেখানো হয়
       _degraded = true;
       _source = null;
       ws.stop();
@@ -168,6 +201,60 @@ class ChatProvider extends ChangeNotifier {
     _source = ws;
     _transportLabel = ws.transportLabel;
     notifyListeners();
+  }
+
+  /// Pusher ট্রান্সপোর্ট শুরু — লাইভ সার্ভারের জন্য।
+  Future<void> _startPusher(SyncSettings s) async {
+    // Pusher credentials — লাইভ deployে এই মান hardcoded।
+    // ভবিষ্যতে api/ping.php-এ এনে dynamic করা যাবে।
+    const pusherKey     = '959cbba5e3902e92f00e';
+    const pusherCluster = 'ap1';
+
+    final pusher = PusherMessageSource(
+      serverUrl: s.serverUrl,
+      token: s.token,
+      pusherKey: pusherKey,
+      pusherCluster: pusherCluster,
+    );
+    pusher.onTick(_tick);
+    pusher.onTyping((conv, from) => noteTyping(conv, from));
+    pusher.onRead((_, __) {
+      if (!_loadingList) refresh();
+    });
+    pusher.onMessageChanged((conv, seq, what) {
+      if (conv.isEmpty || seq < 1) return;
+      unawaited(_applyRemoteChange(conv, seq, what));
+    });
+    pusher.onUnavailable(() {
+      _degraded = true;
+      _source = null;
+      pusher.stop();
+      _startPolling();
+      notifyListeners();
+    });
+
+    // CONNECTED হলে লেবেল আপডেট করি এবং চ্যানেলে সাবস্ক্রাইব করি
+    pusher.onConnected(() {
+      _transportLabel = pusher.transportLabel; // 'Pusher লাইভ ⚡'
+      _subscribePusherChannels(pusher);
+      unawaited(_service().touch());
+      notifyListeners();
+    });
+
+    await pusher.start();
+    _source = pusher;
+    _transportLabel = pusher.transportLabel; // এখন 'Pusher সংযোগ হচ্ছে…' — CONNECTED-এ আপডেট হবে
+    _startHeartbeat();
+    notifyListeners();
+
+    // CONNECTED-এর আগে subscribe করা হয় না — onConnected callback-এ হবে
+  }
+
+  /// বিদ্যমান ও নতুন কথোপকথনের Pusher চ্যানেলে সাবস্ক্রাইব।
+  void _subscribePusherChannels(PusherMessageSource src) {
+    for (final c in _conversations) {
+      src.subscribeConversation(c.id);
+    }
   }
 
   Future<void> _startPolling() async {
@@ -276,7 +363,25 @@ class ChatProvider extends ChangeNotifier {
 
   final Map<String, String> _typingBy = {};
 
+  /// লাইভ হোস্টিংয়ে ব্যবহারকারীকে সক্রিয়/অনলাইন রাখা ও স্ট্যাটাস রিফ্রেশ করার টাইমার
+  Timer? _heartbeatTimer;
+
+  void _startHeartbeat() {
+    _heartbeatTimer?.cancel();
+    _heartbeatTimer = Timer.periodic(const Duration(seconds: 40), (_) async {
+      if (!_settings.isLoggedIn) return;
+      await _service().touch();
+      if (!_loadingList) await refresh();
+    });
+  }
+
+  void _stopHeartbeat() {
+    _heartbeatTimer?.cancel();
+    _heartbeatTimer = null;
+  }
+
   Future<void> stopPolling() async {
+    _stopHeartbeat();
     await _source?.stop();
     _source = null;
   }
@@ -436,9 +541,20 @@ class ChatProvider extends ChangeNotifier {
       _meId = svc.meId;
       if (_meId.isEmpty) _meId = await dao.meId();
       await svc.sync();
+      // অন্য ডিভাইস/প্যানেল থেকে ক্লিয়ার হলে লোকাল হিস্টোরি এখানেই সাফ —
+      // খোলা থ্রেডও সঙ্গে সঙ্গে রিফ্রেশ করি (কার্সর পুরোনো সারি আনে না)।
+      if (svc.lastPrunedCount > 0) {
+        final open = openConvId;
+        if (open != null) _threads[open] = const [];
+        _messageVersion++;
+      }
       final convs2 = await dao.loadConversations();
       if (convs2.isNotEmpty) _conversations = _sorted(convs2);
       lastError = null;
+      // Pusher মোডে নতুন কথোপকথনের চ্যানেলে সাবস্ক্রাইব করি
+      if (_source is PusherMessageSource) {
+        _subscribePusherChannels(_source as PusherMessageSource);
+      }
     } on SyncApiException catch (e) {
       lastError = e.isAuth ? 'সেশন শেষ — আবার লগইন করুন' : e.message;
     } finally {
@@ -653,6 +769,74 @@ class ChatProvider extends ChangeNotifier {
   Future<bool> hideForMe(String convId, int seq) =>
       _control(() => _service().hideForMe(convId, seq), convId);
 
+  /// চ্যাটের সব বার্তা ক্লিয়ার করা ('mine' = নিজের জন্য, 'everyone' = সবার জন্য)
+  Future<bool> clearChat(String convId, {String mode = 'mine'}) async {
+    _busy = true;
+    lastError = null;
+    notifyListeners();
+    var ok = false;
+    try {
+      ok = await _service().clearConversation(convId, mode: mode);
+      // **মূল বাগ (ফিল্ড: «চ্যাট ক্লিয়ার হয় না»)**: সার্ভার শুধু
+      // `visible_from_seq` এগিয়ে দিত, কিন্তু এই ফোনের SQLite-এ পুরোনো সারি
+      // থেকে যেত — থ্রেড-স্ক্রিন DAO থেকেই পড়ে, তাই ক্লিয়ারের পরেও সব বার্তা
+      // ফিরে আসত। এখন সফল ক্লিয়ারে লোকাল কপিও মুছি।
+      if (ok) await dao.clearConversation(convId);
+      if (!ok) lastError = 'চ্যাট ক্লিয়ার করা যায়নি';
+    } on SyncApiException catch (e) {
+      lastError = e.message;
+    } finally {
+      _threads[convId] = const [];
+      _conversations = _sorted(await dao.loadConversations());
+      _messageVersion++;
+      _busy = false;
+      notifyListeners();
+    }
+    return ok;
+  }
+
+  /// সম্পূর্ণ কথোপকথন মুছে ফেলা
+  /// **সব কথোপকথনের ইতিহাস ক্লিয়ার** (প্রতিটির জন্য «নিজের» মোড)।
+  ///
+  /// চ্যাট-তালিকার ⋮ মেনু থেকে ডাকা হয়। প্রতিটি কথোপকথন আলাদা সার্ভার-কল,
+  /// তাই একটির ব্যর্থতা বাকিগুলোকে থামায় না; শেষে সফল-সংখ্যা ফেরে।
+  ///
+  /// [removeConversations] = true হলে ১-to-১ কথোপকথনগুলো **তালিকা থেকেও**
+  /// সরানো হয় (`conversation_delete.php` → নিজের `left_at`; বার্তা সার্ভারে
+  /// হাইড)। গ্রুপ অক্ষত থাকে — শুধু বার্তা ক্লিয়ার হয়, যেন ভুলে গ্রুপ-সদস্যতা
+  /// না ভাঙে। পুরোনো ইউজার/নাম তালিকায় পড়ে থাকার অভিযোগের সমাধান এটি।
+  Future<int> clearAllChats({bool removeConversations = false}) async {
+    final convs = _conversations.toList(growable: false);
+    var done = 0;
+    for (final c in convs) {
+      final ok = removeConversations && !c.isGroup
+          ? await deleteConversation(c.id)
+          : await clearChat(c.id, mode: 'mine');
+      if (ok) done++;
+    }
+    return done;
+  }
+
+  Future<bool> deleteConversation(String convId, {bool purge = false}) async {
+    _busy = true;
+    lastError = null;
+    notifyListeners();
+    var ok = false;
+    try {
+      ok = await _service().deleteConversation(convId, purge: purge);
+      if (!ok) lastError = 'কথোপকথন মোছা যায়নি';
+    } on SyncApiException catch (e) {
+      lastError = e.message;
+    } finally {
+      _threads.remove(convId);
+      _conversations = _conversations.where((c) => c.id != convId).toList();
+      _messageVersion++;
+      _busy = false;
+      notifyListeners();
+    }
+    return ok;
+  }
+
   Future<bool> _control(Future<bool> Function() call, String convId) async {
     _busy = true;
     lastError = null;
@@ -704,6 +888,9 @@ class ChatProvider extends ChangeNotifier {
   Future<ChatConversation?> openDirect(String peerUserId) async {
     final conv = await _service().openDirect(peerUserId);
     if (conv != null) {
+      if (_source is PusherMessageSource) {
+        (_source as PusherMessageSource).subscribeConversation(conv.id);
+      }
       _conversations = _sorted(await dao.loadConversations());
       notifyListeners();
     }
@@ -715,6 +902,9 @@ class ChatProvider extends ChangeNotifier {
     try {
       final conv = await _service().createGroup(title, memberIds);
       if (conv != null) {
+        if (_source is PusherMessageSource) {
+          (_source as PusherMessageSource).subscribeConversation(conv.id);
+        }
         _conversations = _sorted(await dao.loadConversations());
         notifyListeners();
       }

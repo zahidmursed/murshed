@@ -22,12 +22,16 @@ class WhatsAppNoticeTemplate {
   });
 
   /// শিক্ষার্থীর তথ্য অনুযায়ী স্বয়ংক্রিয় বার্তা প্রস্তুত করে
+  ///
+  /// [dateLabel] — হাজিরার নির্দিষ্ট দিন (যেমন `১৬ নভেম্বর ২০২৬`)। না-দিলে
+  /// পুরোনো «আজ» লেখাই থাকে, তাই বাল্ক-নোটিশ-স্ক্রিনের আচরণ অপরিবর্তিত।
   String buildMessage({
     required Student student,
     String? institutionName,
     String? teacherName,
     String? teacherMobile,
     int? missingDocsCount,
+    String? dateLabel,
   }) {
     final inst = institutionName != null && institutionName.trim().isNotEmpty
         ? institutionName.trim()
@@ -43,8 +47,11 @@ class WhatsAppNoticeTemplate {
 
     switch (type) {
       case WhatsAppNoticeType.absence:
+        final when = dateLabel == null || dateLabel.trim().isEmpty
+            ? 'আজ'
+            : '${dateLabel.trim()}-এ';
         return 'আসসালামু আলাইকুম ওয়ারাহমাতুল্লাহ,\n\n'
-            'সম্মানিত অভিভাবক, আপনার সন্তান $sName (দাখিলা: $dakhila, শ্রেণি: $cName, ফরিক: $forik) আজ মাদ্রাসায় উপস্থিত হয়নি।\n'
+            'সম্মানিত অভিভাবক, আপনার সন্তান $sName (দাখিলা: $dakhila, শ্রেণি: $cName, ফরিক: $forik) $when মাদ্রাসায় উপস্থিত হয়নি।\n'
             'অনুপস্থিতির কারণ জানালে বা মাদ্রাসায় যোগাযোগ করলে কৃতজ্ঞ থাকব।\n'
             '$teacherInfo\n\n'
             'বিনীত,\n$inst';

@@ -68,16 +68,32 @@ void main() {
     expect(counts['synced'], 1);
     expect(counts['pending'], 0);
 
-    // দ্বিতীয় ডক ব্যর্থ হলে failed — কিন্তু getPendingDocs আবার তাকেই দেয়
+    // দ্বিতীয় ডক ব্যর্থ হলে failed — নতুন নিয়মে সঙ্গে-সঙ্গে পুনঃচেষ্টা নয়
+    // (ব্যাকঅফ ২ মিনিট); সময় পার হলে getPendingDocs আবার তাকেই দেয়।
     await insertDoc('554', 'BIRTH', '/tmp/554_b.jpg');
-    await DatabaseHelper.instance.markDocFailed('554', DocType.BIRTH);
+    await DatabaseHelper.instance.markDocFailed('554', DocType.BIRTH,
+        code: 'FILE_MISSING', reason: 'ফাইলটি নেই');
+    expect(await DatabaseHelper.instance.getPendingDocs(limit: 10), isEmpty,
+        reason: 'ব্যাকঅফ চলাকালীন স্বয়ংক্রিয় কিউতে আসে না');
+    final db = await DatabaseHelper.instance.database;
+    final failedRow = (await db.query('documents',
+            where: 'dakhila = ? AND doc_type = ?',
+            whereArgs: ['554', 'BIRTH']))
+        .first;
+    expect(failedRow['sync_state'], 'failed');
+    expect(failedRow['sync_error_code'], 'FILE_MISSING');
+    expect(failedRow['sync_error'], 'ফাইলটি নেই');
+    expect(failedRow['sync_attempts'], 1);
+    expect(failedRow['next_retry_at'], isNotNull);
+    // ব্যাকঅফ-সময় পেরিয়েছে ধরে নিলে আবার কিউতে
+    await db.rawUpdate(
+        "UPDATE documents SET next_retry_at = '2000-01-01T00:00:00'");
     final pending = await DatabaseHelper.instance.getPendingDocs(limit: 10);
     expect(pending.map((d) => d.type.name), contains('BIRTH'));
 
     // skipped হলে তালিকা থেকে বাদ
-    await DatabaseHelper.instance.markDocSynced(
-        '554', DocType.BIRTH, 'uploads/2026/554_b.jpg', null);
-    final db = await DatabaseHelper.instance.database;
+    await DatabaseHelper.instance
+        .markDocSynced('554', DocType.BIRTH, 'uploads/2026/554_b.jpg', null);
     await db.update('documents', {'sync_state': 'skipped'},
         where: 'dakhila = ? AND doc_type = ?', whereArgs: ['554', 'PHOTO']);
     expect(await DatabaseHelper.instance.getPendingDocs(limit: 10), isEmpty);
@@ -89,6 +105,63 @@ void main() {
     final counts2 = await DatabaseHelper.instance.docSyncCounts();
     expect(counts2['pending'], 1);
     expect(counts2['synced'], 1);
+  });
+
+  test('requeueSyncedDocs: আগের সার্ভারের synced ছবি আবার pending', () async {
+    await openTempDb();
+    await seedStudents(['554', '555', '556']);
+    await insertDoc('554', 'PHOTO', '/tmp/554.jpg');
+    await insertDoc('555', 'PHOTO', '/tmp/555.jpg');
+    final db = await DatabaseHelper.instance.database;
+    await db.update('documents', {'sync_state': 'synced'});
+    // 555 = skipped (ইউজার নিজে বাদ দিয়েছে) — নতুন সার্ভারেও উঠবে না
+    await db.update('documents', {'sync_state': 'skipped'},
+        where: 'dakhila = ?', whereArgs: ['555']);
+    // 556 = synced কিন্তু ডিস্কে ফাইল নেই (ফাঁকা path) — ব্যাজ পচাবে না
+    await db.insert('documents', {
+      'dakhila': '556',
+      'doc_type': 'PHOTO',
+      'file_path': '',
+      'file_ext': 'jpg',
+      'status': 1,
+      'sync_state': 'synced',
+    });
+
+    final n = await DatabaseHelper.instance.requeueSyncedDocs();
+    expect(n, 1, reason: 'কেবল ডিস্কে-ফাইল-থাকা synced রো ফেরে');
+    final rows =
+        await db.query('documents', columns: ['dakhila', 'sync_state']);
+    expect(
+        rows.firstWhere((r) => r['dakhila'] == '554')['sync_state'], 'pending');
+    expect(
+        rows.firstWhere((r) => r['dakhila'] == '555')['sync_state'], 'skipped');
+    expect(
+        rows.firstWhere((r) => r['dakhila'] == '556')['sync_state'], 'synced');
+    final counts = await DatabaseHelper.instance.docSyncCounts();
+    expect(counts['pending'], 1,
+        reason: 'ফাঁকা-পথ রো upload-শর্তেও পড়ে না, তাই ব্যাজ বাড়ে না');
+  });
+
+  test('requeueSyncedDocsNotOnServer: কেবল নতুন সার্ভারে-না-থাকা রো', () async {
+    await openTempDb();
+    await seedStudents(['554', '555', '556']);
+    await insertDoc('554', 'PHOTO', '/tmp/554.jpg'); // সার্ভারে আছে
+    await insertDoc('555', 'PHOTO', '/tmp/555.jpg'); // সার্ভারে নেই
+    await insertDoc('556', 'PHOTO', '/tmp/556.jpg'); // সার্ভারে আছে
+    final db = await DatabaseHelper.instance.database;
+    await db.update('documents', {'sync_state': 'synced'});
+
+    final n = await DatabaseHelper.instance
+        .requeueSyncedDocsNotOnServer({'554|PHOTO', '556|PHOTO'});
+    expect(n, 1);
+    final rows =
+        await db.query('documents', columns: ['dakhila', 'sync_state']);
+    expect(
+        rows.firstWhere((r) => r['dakhila'] == '554')['sync_state'], 'synced');
+    expect(
+        rows.firstWhere((r) => r['dakhila'] == '555')['sync_state'], 'pending');
+    expect(
+        rows.firstWhere((r) => r['dakhila'] == '556')['sync_state'], 'synced');
   });
 
   test('sync_log keeps only last 30 sessions', () async {
@@ -162,6 +235,55 @@ void main() {
     expect(s555, isNull);
   });
 
+  test('ফলাফল-আপডেট → pull: avg_num_2nd ফোনে বসে, দ্বিতীয় ইমপোর্টও আসে',
+      () async {
+    // অ্যাডমিন প্যানেলের `import_results.php` সার্ভারে avg_num_2nd + updated_at
+    // বদলায়; ফোনের pull → applyServerStudents-এ সেই মান বসা উচিত। শিক্ষক
+    // নাম/ঠিকানা এডিট করলেও (is_edited=1) ফলাফল কেন্দ্রীয় ডেটা — তাই
+    // ফলাফল-কলাম merge হয় (নাম-ঠিকানা লোকালই থাকে)।
+    await openTempDb();
+    await seedStudents(['601', '602']);
+    final db = await DatabaseHelper.instance.database;
+    await db.update('students', {'is_edited': 1, 'stu_name': 'শিক্ষকের নাম'},
+        where: 'dakhila = ?', whereArgs: ['602']);
+
+    var stats = await DatabaseHelper.instance.applyServerStudents([
+      {
+        'dakhila': '601',
+        'avg_num_1st': '70',
+        'avg_num_2nd': '78.5',
+        'updated_at': '2026-11-14 10:00:00',
+      },
+      {
+        'dakhila': '602',
+        'stu_name': 'কেন্দ্রীয় নাম', // লোকাল এডিট প্রাধান্য পায়
+        'avg_num_2nd': '88',
+        'updated_at': '2026-11-14 10:00:00',
+      },
+    ]);
+    expect(stats.updated, 2); // দুটোই সত্যি বদলেছে (ফলাফল merge)
+    expect(stats.conflicts, 0);
+    final s601 = await DatabaseHelper.instance.getStudentByDakhila('601');
+    expect(s601!.avg2nd, '78.5');
+    expect(s601.avg1st, '70');
+    // is_edited=1 হলেও ফলাফল কেন্দ্র থেকে বসে, নাম অক্ষত
+    final s602 = await DatabaseHelper.instance.getStudentByDakhila('602');
+    expect(s602!.avg2nd, '88');
+    expect(s602.stuName, 'শিক্ষকের নাম');
+
+    // দ্বিতীয়বার ফলাফল বদলালে (নতুন ইমপোর্ট) আবারও বসে — delta-পুলের ভিত্তি
+    stats = await DatabaseHelper.instance.applyServerStudents([
+      {
+        'dakhila': '601',
+        'avg_num_2nd': '85',
+        'updated_at': '2026-11-14 12:30:00',
+      },
+    ]);
+    expect(stats.updated, 1);
+    expect((await DatabaseHelper.instance.getStudentByDakhila('601'))!.avg2nd,
+        '85');
+  });
+
   test('applyServerDocuments: local update + cloud_docs registry + stats',
       () async {
     await openTempDb();
@@ -228,7 +350,6 @@ void main() {
     expect(s.stuName, 'সালিম মাহমুদ');
   });
 
-
   test('`rejected` (স্থায়ীভাবে অগ্রহণযোগ্য ফাইল) আর পুনঃচেষ্টায় আসে না',
       () async {
     await openTempDb();
@@ -240,7 +361,8 @@ void main() {
     await DatabaseHelper.instance.markDocRejected('554', DocType.PHOTO);
 
     expect(await DatabaseHelper.instance.countPendingDocs(), 0,
-        reason: 'rejected কখনো pending-শর্তে পড়া উচিত নয় (অসীম রিট্রাই বন্ধ)');
+        reason:
+            'rejected কখনো pending-শর্তে পড়া উচিত নয় (অসীম রিট্রাই বন্ধ)');
     expect(await DatabaseHelper.instance.getPendingDocs(limit: 10), isEmpty);
     final counts = await DatabaseHelper.instance.docSyncCounts();
     expect(counts['pending'], 0);
@@ -284,4 +406,132 @@ void main() {
     expect(rows, isEmpty, reason: 'ট্রানজেকশন রোলব্যাক হয়নি');
   });
 
+  test('docBackoff: ২মি → ১০মি → ১ঘ → ৬ঘ → ২৪ঘ (শেষে আটকে)', () {
+    expect(DatabaseHelper.docBackoff(1), const Duration(minutes: 2));
+    expect(DatabaseHelper.docBackoff(2), const Duration(minutes: 10));
+    expect(DatabaseHelper.docBackoff(3), const Duration(hours: 1));
+    expect(DatabaseHelper.docBackoff(4), const Duration(hours: 6));
+    expect(DatabaseHelper.docBackoff(5), const Duration(hours: 24));
+    expect(DatabaseHelper.docBackoff(99), const Duration(hours: 24));
+    expect(DatabaseHelper.docBackoff(0), const Duration(minutes: 2));
+  });
+
+  test('markDocFailed: কারণ জমে, চেষ্টা বাড়ে, সীমায় পৌঁছে থেমে যায়', () async {
+    await openTempDb();
+    await seedStudents(['554']);
+    await insertDoc('554', 'BIRTH', '/tmp/554.jpg');
+
+    await DatabaseHelper.instance.markDocFailed('554', DocType.BIRTH,
+        code: 'SERVER_500', reason: 'সার্ভার ত্রুটি');
+    var row = (await (await DatabaseHelper.instance.database).query('documents',
+            where: 'dakhila = ? AND doc_type = ?',
+            whereArgs: ['554', 'BIRTH']))
+        .first;
+    expect(row['sync_state'], 'failed');
+    expect(row['sync_error_code'], 'SERVER_500');
+    expect(row['sync_attempts'], 1);
+    final firstRetry = DateTime.parse(row['next_retry_at'] as String);
+    expect(
+        firstRetry.isAfter(DateTime.now().add(const Duration(seconds: 60))),
+        isTrue,
+        reason: 'প্রথম ব্যর্থতায় কমপক্ষে ~২ মিনিট অপেক্ষা');
+
+    // সীমা পর্যন্ত (৮) আরও ব্যর্থ
+    for (var i = 2; i <= 8; i++) {
+      await DatabaseHelper.instance.markDocFailed('554', DocType.BIRTH);
+    }
+    row = (await (await DatabaseHelper.instance.database).query('documents',
+            where: 'dakhila = ? AND doc_type = ?',
+            whereArgs: ['554', 'BIRTH']))
+        .first;
+    expect(row['sync_attempts'], 8);
+    expect(row['next_retry_at'], isNull,
+        reason: 'সীমার পরে স্বয়ংক্রিয় চেষ্টা থামে (ব্যবহারকারী চাইলে ছাড়েন)');
+    expect(await DatabaseHelper.instance.getPendingDocs(limit: 10), isEmpty);
+    expect(await DatabaseHelper.instance.countPendingDocs(), 1,
+        reason: 'ব্যাজে এখনো "বাকি" হিসেবেই থাকে');
+  });
+
+  test('NO_STUDENT ব্লক: কিউতে আসে না; clearDocBlocks খোলে', () async {
+    await openTempDb();
+    await seedStudents(['554']);
+    await insertDoc('554', 'PHOTO', '/tmp/554.jpg');
+    await insertDoc('554', 'BIRTH', '/tmp/554_b.jpg');
+    await DatabaseHelper.instance.markDocFailed('554', DocType.PHOTO,
+        code: 'NO_STUDENT', reason: 'ছাত্র নেই');
+
+    final pending = await DatabaseHelper.instance.getPendingDocs(limit: 10);
+    expect(pending.map((d) => d.type.name), isNot(contains('PHOTO')),
+        reason: 'সার্ভারে ছাত্র না-থাকা পর্যন্ত চেষ্টা হয় না');
+    expect(pending.map((d) => d.type.name), contains('BIRTH'));
+
+    final n = await DatabaseHelper.instance.clearDocBlocks(onlyCode: 'NO_STUDENT');
+    expect(n, 1);
+    final after = await DatabaseHelper.instance.getPendingDocs(limit: 10);
+    expect(after.map((d) => d.type.name), contains('PHOTO'));
+    final row = (await (await DatabaseHelper.instance.database).query('documents',
+            where: 'dakhila = ? AND doc_type = ?',
+            whereArgs: ['554', 'PHOTO']))
+        .first;
+    expect(row['sync_state'], 'pending');
+    expect(row['sync_error_code'], isNull);
+    expect(row['sync_attempts'], 0);
+    expect(row['next_retry_at'], isNull);
+  });
+
+  test('updateDocFile: নতুন পথ বসে, pending হয়; PHOTO-তে students.image_path', () async {
+    await openTempDb();
+    await seedStudents(['554']);
+    await insertDoc('554', 'PHOTO', '/old/gone.jpg');
+    await DatabaseHelper.instance.markDocFailed('554', DocType.PHOTO,
+        code: 'FILE_MISSING', reason: 'নেই');
+
+    await DatabaseHelper.instance
+        .updateDocFile('554', DocType.PHOTO, '/new/554.png');
+    final db = await DatabaseHelper.instance.database;
+    final row = (await db.query('documents',
+            where: 'dakhila = ? AND doc_type = ?', whereArgs: ['554', 'PHOTO']))
+        .first;
+    expect(row['file_path'], '/new/554.png');
+    expect(row['file_ext'], 'png');
+    expect(row['mime_type'], 'image/png');
+    expect(row['sync_state'], 'pending');
+    expect(row['sync_error_code'], isNull);
+    final st = (await db.query('students', where: 'dakhila = ?', whereArgs: ['554']))
+        .first;
+    expect(st['image_path'], '/new/554.png');
+    expect(await DatabaseHelper.instance.getPendingDocs(limit: 10),
+        hasLength(1));
+  });
+
+  test('মিল-যাচাইয়ের কী: syncedDocKeys/problemDocKeys/getProblemDocs/requeueDoc',
+      () async {
+    await openTempDb();
+    await seedStudents(['554']);
+    await insertDoc('554', 'PHOTO', '/tmp/554.jpg');
+    await insertDoc('554', 'BIRTH', '/tmp/554_b.jpg');
+    await insertDoc('554', 'FORM', '/tmp/554_f.pdf');
+    await DatabaseHelper.instance
+        .markDocSynced('554', DocType.PHOTO, 'uploads/554/PHOTO.jpg', null);
+    await DatabaseHelper.instance.markDocFailed('554', DocType.BIRTH,
+        code: 'FILE_MISSING', reason: 'ফাইল নেই');
+    await DatabaseHelper.instance.markDocRejected('554', DocType.FORM,
+        code: 'TYPE', reason: 'শুধু JPEG/PNG');
+
+    expect(await DatabaseHelper.instance.syncedDocKeys(), contains('554|PHOTO'));
+    final problemKeys = await DatabaseHelper.instance.problemDocKeys();
+    expect(problemKeys, containsAll(['554|BIRTH', '554|FORM']));
+
+    final problems = await DatabaseHelper.instance.getProblemDocs();
+    expect(problems, hasLength(2));
+    expect(problems.first['doc_type'], 'BIRTH',
+        reason: 'failed আগে, rejected পরে (দেখাতে/ঠিক করতে সহজ)');
+    expect(problems.first['code'], 'FILE_MISSING');
+    expect(problems.first['reason'], 'ফাইল নেই');
+
+    // সার্ভারে অনুপস্থিত পাওয়া synced ডক আবার কিউতে
+    await DatabaseHelper.instance.requeueDoc('554', 'PHOTO');
+    final pending = await DatabaseHelper.instance.getPendingDocs(limit: 10);
+    expect(pending.map((d) => d.type.name), contains('PHOTO'));
+  });
 }

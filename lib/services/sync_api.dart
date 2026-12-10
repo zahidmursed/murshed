@@ -70,6 +70,30 @@ class SyncApi {
       ..idleTimeout = const Duration(seconds: 5);
   }
 
+  /// JSON ও ফাইল-আপলোডের জন্য **পুনর্ব্যবহৃত** ক্লায়েন্ট (keep-alive)।
+  ///
+  /// আগে প্রতিটি কল (`pull`, প্রতি ছবি) নতুন `HttpClient` খুলে বন্ধ করত —
+  /// ৪,৬০০+ ছবিতে প্রতিবার নতুন TCP+TLS handshake, মোবাইল নেটে প্রতি ছবিতে
+  /// কয়েকশো মিলিসেকেন্ড বাড়তি। এখন একই ক্লায়েন্টের সংযোগ পুনর্ব্যবহার হয়।
+  /// ১৫ সে. নিষ্ক্রিয় থাকলে সংযোগ নিজেই বন্ধ হয়; [dispose] দিলে সঙ্গে সঙ্গে।
+  HttpClient? _shared;
+  HttpClient _sharedClient() {
+    final old = _shared;
+    if (old != null) return old;
+    final c = HttpClient(context: LanTls.context)
+      ..connectionTimeout = const Duration(milliseconds: 120000)
+      ..idleTimeout = const Duration(seconds: 15)
+      ..autoUncompress = true;
+    _shared = c;
+    return c;
+  }
+
+  /// ক্লায়েন্ট ও তার সংযোগ বন্ধ (সার্ভিস বদল/লগআউটে)।
+  void dispose() {
+    _shared?.close(force: true);
+    _shared = null;
+  }
+
   Future<Map<String, dynamic>> _json(
     String method,
     String file, {
@@ -81,7 +105,7 @@ class SyncApi {
       throw const SyncApiException(
           0, 'NO_SERVER', 'সার্ভারের ঠিকানা দেওয়া হয়নি');
     }
-    final client = _client(timeoutMs);
+    final client = _sharedClient();
     final limit = Duration(milliseconds: timeoutMs);
     try {
       final req =
@@ -109,8 +133,6 @@ class SyncApi {
           0, 'NETWORK', 'সংযোগ ব্যর্থ: ${e.osError?.message ?? e.message}');
     } catch (e) {
       throw SyncApiException(0, 'IO', 'সংযোগ সমস্যা: $e');
-    } finally {
-      client.close(force: true);
     }
   }
 
@@ -340,6 +362,68 @@ class SyncApi {
     return '${m['message'] ?? 'আবেদন জমা হয়েছে।'}';
   }
 
+  // ---------------------------------------------------------------------
+  // অ্যাকাউন্ট ও প্রোফাইল (২০২৬-১১-১৮) — সবই Bearer-টোকেন-সুরক্ষিত,
+  // `password_reset_request.php` ছাড়া (সেটি লগইন-ছাড়া আবেদন)।
+  // ---------------------------------------------------------------------
+
+  Future<AccountProfile> me() async {
+    final m = await _json('GET', 'me.php');
+    return AccountProfile.fromJson(m);
+  }
+
+  /// নাম বদল — সফলে সার্ভারেই সংরক্ষিত, ফেরত = নতুন প্রোফাইল-শেপ নয় (void)।
+  Future<void> updateName(String fullName) async {
+    await _json('POST', 'account_update.php',
+        body: {'full_name': fullName.trim()});
+  }
+
+  /// নিজের পাসওয়ার্ড বদল — ফেরত: বাতিল হওয়া অন্য-সেশনের সংখ্যা।
+  ///
+  /// চলমান টোকেন টিকে থাকে, তাই সাথে সাথে আবার লগইন করতে হয় না। সফল হলে
+  /// `must_change_password` সার্ভারে ০ হয়ে যায়।
+  Future<int> changePassword({
+    required String current,
+    required String next,
+  }) async {
+    final m = await _json('POST', 'account_password.php', body: {
+      'current': current,
+      'new': next,
+      'confirm': next,
+    });
+    return (m['revoked_other_sessions'] as num?)?.toInt() ?? 0;
+  }
+
+  Future<List<AccountSession>> accountSessions() async {
+    final m = await _json('GET', 'account_sessions.php');
+    return _rows(m['sessions'])
+        .map(AccountSession.fromJson)
+        .toList(growable: false);
+  }
+
+  /// নিজের অন্য একটি সেশন বাতিল (device_id বা ১২-অক্ষরের key দিয়ে)।
+  Future<void> revokeAccountSession({
+    String key = '',
+    String deviceId = '',
+  }) async {
+    await _json('POST', 'account_session_revoke.php', body: {
+      if (deviceId.isNotEmpty) 'device_id': deviceId,
+      if (key.isNotEmpty) 'key': key,
+    });
+  }
+
+  /// সার্ভার-টোকেন বাতিল (লগআউটে best-effort)।
+  Future<void> logoutRemote() async {
+    await _json('POST', 'logout.php', timeoutMs: 8000);
+  }
+
+  /// পাসওয়ার্ড-রিসেট আবেদন — লগইন ছাড়াও চলে; উত্তর অভিন্ন (enumeration নয়)।
+  Future<String> requestPasswordReset(String email) async {
+    final m = await _json('POST', 'password_reset_request.php',
+        body: {'email': email.trim()}, timeoutMs: 15000);
+    return '${m['message'] ?? 'আবেদন জমা হয়েছে।'}';
+  }
+
   /// `login.php`-এর রেসপন্স → [LoginResult] (pure — টেস্টে সরাসরি ডাকা যায়)।
   ///
   /// সার্ভার নাম/ভূমিকা **`user` অবজেক্টের ভেতরে** পাঠায়
@@ -354,10 +438,12 @@ class SyncApi {
         : const <String, dynamic>{};
     final name = '${u['full_name'] ?? m['full_name'] ?? m['name'] ?? ''}';
     final roleRaw = '${u['role'] ?? m['role'] ?? ''}';
+    final mustRaw = u['must_change_password'] ?? m['must_change_password'];
     return LoginResult(
       token: '${m['token'] ?? ''}',
       name: name,
       role: roleRaw.isEmpty ? 'teacher' : roleRaw,
+      mustChangePassword: mustRaw == 1 || mustRaw == true,
     );
   }
 
@@ -413,7 +499,9 @@ class SyncApi {
     if (!await file.exists()) {
       throw const SyncApiException(0, 'NO_FILE', 'ফাইল খুঁজে পাওয়া যায়নি');
     }
-    final bytes = await file.readAsBytes();
+    // ফাইল আর পুরোটা মেমরিতে পড়ি না — বডির শুরু/শেষ টুকরো + ফাইল-স্ট্রিম
+    // ($fileLength এখনই হিসাব করা হয়, যাতে contentLength ঠিক থাকে)।
+    final fileLength = await file.length();
     final boundary =
         '----dakhila${DateTime.now().microsecondsSinceEpoch.toRadixString(16)}';
 
@@ -429,13 +517,10 @@ class SyncApi {
     head.write('Content-Type: $mime\r\n\r\n');
     final tail = '\r\n--$boundary--\r\n';
 
-    final bodyBytes = <int>[
-      ...utf8.encode(head.toString()),
-      ...bytes,
-      ...utf8.encode(tail),
-    ];
+    final headBytes = utf8.encode(head.toString());
+    final tailBytes = utf8.encode(tail);
 
-    final client = _client(timeoutMs);
+    final client = _sharedClient();
     final limit = Duration(milliseconds: timeoutMs);
     try {
       final req = await client.openUrl('POST', _uri(endpoint)).timeout(limit);
@@ -445,8 +530,12 @@ class SyncApi {
       }
       req.headers.set(HttpHeaders.contentTypeHeader,
           'multipart/form-data; boundary=$boundary');
-      req.headers.contentLength = bodyBytes.length;
-      req.add(bodyBytes);
+      req.headers.contentLength =
+          headBytes.length + fileLength + tailBytes.length;
+      req.add(headBytes);
+      // 10MB+ ছবিতেও মেমরি-চাপ নেই, আর স্ট্রিম শেষ না হলে abort-ও পরিষ্কার
+      await req.addStream(file.openRead()).timeout(limit);
+      req.add(tailBytes);
       final res = await req.close().timeout(limit);
       final text = await res.transform(utf8.decoder).join().timeout(limit);
       return _decode(res.statusCode, text);
@@ -460,8 +549,6 @@ class SyncApi {
     } catch (e) {
       if (e is SyncApiException) rethrow;
       throw SyncApiException(0, 'UPLOAD_FAILED', 'আপলোড ব্যর্থ: $e');
-    } finally {
-      client.close(force: true);
     }
   }
 
@@ -492,6 +579,46 @@ class SyncApi {
       skipped: map['skipped'] == true,
       storagePath: '${map['storage_path'] ?? ''}',
     );
+  }
+
+  /// সার্ভারে কোন ছবি/ডকুমেন্ট সত্যিই আছে কি না — সিঙ্ক-শেষের মিলন।
+  ///
+  /// **কেন দরকার:** ফোনে `synced` লেখা থাকলেও সার্ভার-ডেটাবেজ/ফাইল কখনো
+  /// হারাতে পারে; আবার "ব্যর্থ" দেখানো অন্য ছবি আগেই সার্ভারে তুলে থাকতে
+  /// পারে। এই এক-কল যাচাই দুটোই ধরে — কলার তখন [markDocSynced] বা
+  /// [requeueDoc] বসায়। পুরোনো সার্ভারে endpoint নেই (404/HTML) ⇒
+  /// `VERIFY_UNSUPPORTED` — কলার কিছু না-বদলে আগের মতোই শেষ করে।
+  Future<VerifyDocsResult> verifyDocs(List<Map<String, String>> items,
+      {int timeoutMs = 60000}) async {
+    const chunk = 500; // সার্ভার-সীমা; বেশি হলে টুকরো টুকরো
+    final present = <String>{};
+    final missing = <String>{};
+    for (var i = 0; i < items.length; i += chunk) {
+      final part = items.sublist(i, (i + chunk).clamp(0, items.length));
+      final Map<String, dynamic> m;
+      try {
+        m = await _json('POST', 'verify_docs.php',
+            body: {'items': part}, timeoutMs: timeoutMs);
+      } on SyncApiException catch (e) {
+        // পুরোনো/অসম্পূর্ণ সার্ভারে এই ফাইল নেই — HTML 404 হলে BAD_JSON হয়।
+        if (e.status == 404 || e.code == 'BAD_JSON') {
+          throw const SyncApiException(
+              404, 'VERIFY_UNSUPPORTED', 'সার্ভারে যাচাই-সুবিধা নেই');
+        }
+        rethrow;
+      }
+      for (final row in _rows(m['present'])) {
+        final d = '${row['dakhila'] ?? ''}';
+        final t = '${row['doc_type'] ?? ''}';
+        if (d.isNotEmpty && t.isNotEmpty) present.add('$d|$t');
+      }
+      for (final row in _rows(m['missing'])) {
+        final d = '${row['dakhila'] ?? ''}';
+        final t = '${row['doc_type'] ?? ''}';
+        if (d.isNotEmpty && t.isNotEmpty) missing.add('$d|$t');
+      }
+    }
+    return VerifyDocsResult(present: present, missing: missing);
   }
 
   /// শিক্ষকের ছবি সার্ভারে আপলোড → `{storage_path, skipped}`। একই ছবি আগেই
@@ -760,6 +887,57 @@ class SyncApi {
       if (e is SyncApiException) rethrow;
       throw SyncApiException(
           0, 'DOWNLOAD_FAILED', 'ডকুমেন্ট ডাউনলোড ব্যর্থ: $e');
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  /// পাঠ্যসূচি (সিলেবাস) PDF নামায় — `syllabus_download.php?id=…`।
+  ///
+  /// [sha256] দিলে ডাইজেস্ট যাচাই হয় (না মিললে ফাইল মুছে `SHA_MISMATCH`) —
+  /// সিলেবাস সাধারণত একবারই নামানো হয়, তাই অর্ধেক/নষ্ট ফাইল ধরা জরুরি।
+  Future<File> downloadSyllabus({
+    required int id,
+    required String savePath,
+    String? sha256,
+    void Function(int received, int total)? onProgress,
+    int timeoutMs = 120000,
+  }) async {
+    if (baseUrl.isEmpty) {
+      throw const SyncApiException(0, 'NO_SERVER', 'সার্ভারের ঠিকানা দেওয়া হয়নি');
+    }
+    final client = _client(timeoutMs);
+    final limit = Duration(milliseconds: timeoutMs);
+    final dest = File(savePath);
+    if (await dest.exists()) await dest.delete();
+    await dest.parent.create(recursive: true);
+    try {
+      final req = await client
+          .getUrl(_uri('syllabus_download.php', {'id': '$id'}))
+          .timeout(limit);
+      req.headers.set(HttpHeaders.acceptHeader, '*/*');
+      if (token.isNotEmpty) {
+        req.headers.set(HttpHeaders.authorizationHeader, 'Bearer $token');
+      }
+      final res = await req.close().timeout(limit);
+      if (res.statusCode >= 400) {
+        throw SyncApiException(res.statusCode, 'HTTP_${res.statusCode}',
+            'পাঠ্যসূচি নামানো ব্যর্থ (${res.statusCode})');
+      }
+      final headerSha = res.headers.value('x-file-sha256');
+      await _writeResponse(res, dest,
+          onProgress: onProgress, expectSha256: sha256 ?? headerSha);
+      return dest;
+    } on SyncApiException {
+      rethrow;
+    } on TimeoutException {
+      throw const SyncApiException(0, 'TIMEOUT', 'ডাউনলোড টাইমআউট');
+    } on SocketException catch (e) {
+      throw SyncApiException(
+          0, 'NETWORK', 'সংযোগ ব্যর্থ: ${e.osError?.message ?? e.message}');
+    } catch (e) {
+      if (e is SyncApiException) rethrow;
+      throw SyncApiException(0, 'DOWNLOAD_FAILED', 'পাঠ্যসূচি নামানো ব্যর্থ: $e');
     } finally {
       client.close(force: true);
     }

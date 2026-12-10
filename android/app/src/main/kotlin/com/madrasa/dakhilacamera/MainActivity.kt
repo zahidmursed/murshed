@@ -19,8 +19,10 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.media.AudioAttributes
+import android.media.AudioManager
 import android.media.Ringtone
 import android.media.RingtoneManager
+import android.media.ToneGenerator
 import android.os.Handler
 import android.os.Looper
 import android.os.VibrationEffect
@@ -75,6 +77,9 @@ class MainActivity : FlutterActivity() {
         private const val TAG = "JamiatussunnahApps"
         /// বার্তার হেড-আপ নোটিফিকেশনের চ্যানেল (importance HIGH = শব্দসহ)
         private const val CHAT_CHANNEL = "jamiatussunnah_apps_messages"
+        /// নোটিশ-বোর্ডের চ্যানেল — importance HIGH (হেড-আপ), কিন্তু **শব্দহীন**;
+        /// «টং» + ভাইব্রেশন আলাদা `noticeAlert` করে, তাই দ্বৈত শব্দ হয় না।
+        private const val CH_NOTICE = "jamiatussunnah_apps_notices"
     }
 
     /// Keystore থেকে AES কী নেয় (না থাকলে তৈরি করে)।
@@ -382,7 +387,15 @@ class MainActivity : FlutterActivity() {
                         val id = (call.argument<String>("id") ?: call.argument<Any>("id").toString())
                         val title = call.argument<String>("title") ?: "নতুন বার্তা"
                         val body = call.argument<String>("body") ?: ""
-                        result.success(postMessageNotif(id, title, body))
+                        val notice = call.argument<Boolean>("notice") == true
+                        result.success(postMessageNotif(id, title, body, notice))
+                    }
+                    "noticeAlert" -> {
+                        val ms = ((call.argument<Any>("ms") as? Number)?.toInt() ?: 320)
+                            .coerceIn(120, 800)
+                        vibrateFor(260)
+                        playNoticeTone(ms)
+                        result.success(true)
                     }
                     "vibrate" -> {
                         val ms = (call.argument<Any>("ms") as? Number)?.toInt() ?: 250
@@ -842,10 +855,37 @@ class MainActivity : FlutterActivity() {
         nm.createNotificationChannel(channel)
     }
 
+    /**
+     * নোটিশ-চ্যানেল: হেড-আপে দেখা যাবে, কিন্তু চ্যানেল নিজে **নীরব** — শব্দ ও
+     * স্পন্দন `noticeAlert` (ToneGenerator + Vibrator) করে। ফলে ব্যবহারকারী
+     * বার্তা-চ্যানেলের সুর বন্ধ করলেও নোটিশের «টং» ঠিক থাকে, আর দুটি শব্দ
+     * একসাথে বাজে না।
+     */
+    private fun ensureNoticeChannel() {
+        if (Build.VERSION.SDK_INT < 26) return
+        val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
+        if (nm.getNotificationChannel(CH_NOTICE) != null) return
+        val channel = NotificationChannel(
+            CH_NOTICE,
+            "নোটিশ",
+            NotificationManager.IMPORTANCE_HIGH
+        ).apply {
+            description = "প্রাতিষ্ঠানিক নোটিশ — শব্দ অ্যাপ নিজে (সংক্ষিপ্ত টং) করে"
+            enableVibration(false)
+            setSound(null, null)
+        }
+        nm.createNotificationChannel(channel)
+    }
+
     /** একই `id` = একই নোটিফিকেশন — বারবার এলেও স্ট্যাক ভরপূর হয় না, শুধু টেক্সট বদলায়। */
-    private fun postMessageNotif(idStr: String, title: String, body: String): Boolean {
+    private fun postMessageNotif(
+        idStr: String,
+        title: String,
+        body: String,
+        notice: Boolean = false
+    ): Boolean {
         return try {
-            ensureNotifChannel()
+            if (notice) ensureNoticeChannel() else ensureNotifChannel()
             val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
             if (!nm.areNotificationsEnabled()) return false
             val open = packageManager.getLaunchIntentForPackage(packageName)
@@ -853,8 +893,11 @@ class MainActivity : FlutterActivity() {
                 PendingIntent.getActivity(this, 0, open, PendingIntent.FLAG_UPDATE_CURRENT or
                         (if (Build.VERSION.SDK_INT >= 23) PendingIntent.FLAG_IMMUTABLE else 0))
             } else null
-            val n = NotificationCompat.Builder(this, CHAT_CHANNEL)
-                .setSmallIcon(android.R.drawable.ic_dialog_email)
+            val n = NotificationCompat.Builder(this, if (notice) CH_NOTICE else CHAT_CHANNEL)
+                .setSmallIcon(
+                    if (notice) android.R.drawable.ic_dialog_info
+                    else android.R.drawable.ic_dialog_email
+                )
                 .setContentTitle(title.take(80))
                 .setContentText(body.take(200))
                 .setStyle(NotificationCompat.BigTextStyle().bigText(body.take(400)))
@@ -869,6 +912,26 @@ class MainActivity : FlutterActivity() {
         } catch (e: Exception) {
             Log.w(TAG, "notifyMessage failed: ${e.message}")
             false
+        }
+    }
+
+    /**
+     * সংক্ষিপ্ত «টং» — ToneGenerator-এর `TONE_PROP_ACK` (দুই-ধাপের স্বীকৃতি-সুর)।
+     * কোনো অডিও-ফাইল/প্লাগইন লাগে না; STREAM_NOTIFICATION-এ বাজে, তাই ফোনের
+     * নোটিফিকেশন-ভলিউম ও সাইলেন্ট-নীতি মানে। শেষে জেনারেটর ছাড়া হয়।
+     */
+    private fun playNoticeTone(ms: Int) {
+        var tg: ToneGenerator? = null
+        try {
+            tg = ToneGenerator(AudioManager.STREAM_NOTIFICATION, 85)
+            tg.startTone(ToneGenerator.TONE_PROP_ACK, ms)
+            val gen = tg
+            Handler(Looper.getMainLooper()).postDelayed({
+                try { gen.release() } catch (_: Exception) {}
+            }, (ms + 200).toLong())
+        } catch (e: Exception) {
+            try { tg?.release() } catch (_: Exception) {}
+            Log.w(TAG, "notice tone failed: ${e.message}")
         }
     }
 
@@ -1108,7 +1171,7 @@ class MainActivity : FlutterActivity() {
             )
             // রিংটোন + ভাইব্রেশন চ্যানেলেই (CH_CALL) বাঁধা — এখানে আলাদা
             // .sound দিলে পুরনো অ্যান্ড্রয়েডে দ্বৈত-শব্দ হত
-            val n = NotificationCompat.Builder(this, CallGuardService.channelOf("call"))
+            val n = NotificationCompat.Builder(this, CallGuardService.ringChannel())
                 .setSmallIcon(android.R.drawable.ic_btn_speak_now)
                 .setContentTitle(title.take(80))
                 .setContentText(body.take(120))

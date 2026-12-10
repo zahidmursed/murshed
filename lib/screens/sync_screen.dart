@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../models/document.dart' show DocType, DocTypeLabel;
 import '../models/sync_models.dart'
     show DiagCheck, DiagReport, DiagStatus, SyncFix;
 import '../providers/chat_provider.dart';
@@ -11,6 +12,7 @@ import '../utils/gallery_saver.dart';
 import '../utils/task_controller.dart';
 import '../widgets/task_progress_dialog.dart';
 import '../widgets/update_flow.dart';
+import 'account_screen.dart';
 import 'sync_history_screen.dart';
 
 /// S2: ক্লাউড সিঙ্ক স্ক্রিন — লগইন, অবস্থা, ম্যানুয়াল সি্ক ও admin-তালিকা আপলোড।
@@ -150,12 +152,44 @@ class _SyncScreenState extends State<SyncScreen> with WidgetsBindingObserver {
       _passCtrl.clear();
       _setMessage(
           'লগইন সফল ✓ (${res.name} — ${res.role == 'admin' ? "প্রধান" : "শিক্ষক"})');
+      // অস্থায়ী পাসওয়ার্ড দিয়ে ঢুকলে এখনই বদলানোর প্রস্তাব (বাধ্যতামূলক নয় —
+      // পুরোনো APK/সার্ভার-মিসম্যাচে কিছুই ভাঙে না)
+      if (res.mustChangePassword && mounted) {
+        await _promptChangePassword();
+      }
     } on SyncApiException catch (e) {
       _setMessage(e.isAuth ? 'ইমেইল বা পাসওয়ার্ড ভুল' : e.message, ok: false);
     } catch (e) {
       _setMessage('লগইন ব্যর্থ: $e', ok: false);
     } finally {
       if (mounted) setState(() => _loggingIn = false);
+    }
+  }
+
+  /// অস্থায়ী পাসওয়ার্ড-লগইনের পর বদলানোর প্রস্তাব।
+  Future<void> _promptChangePassword() async {
+    final go = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('পাসওয়ার্ড বদলান'),
+        content: const Text(
+            'অস্থায়ী পাসওয়ার্ড দিয়ে লগইন করেছেন। এখনই নিজের পাসওয়ার্ড '
+            'বদলে নিলে অ্যাকাউন্ট নিরাপদ থাকবে।'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(c, false),
+              child: const Text('পরে')),
+          FilledButton(
+              onPressed: () => Navigator.pop(c, true),
+              child: const Text('এখনই বদলান')),
+        ],
+      ),
+    );
+    if (go == true && mounted) {
+      await Navigator.push(
+        context,
+        MaterialPageRoute(builder: (_) => const AccountScreen()),
+      );
     }
   }
 
@@ -258,9 +292,14 @@ class _SyncScreenState extends State<SyncScreen> with WidgetsBindingObserver {
         _diagnose();
         break;
       case SyncFix.retryFailed:
-        await svc.setUploadOldPhotos(true);
+        // আগে `setUploadOldPhotos(true)` ব্যবহার হতো — তাতে "বাদ" করা
+        // (skipped) ছবিও আবার কিউতে ঢুকে অপ্রয়োজনীয় আপলোড হতো। এখন শুধু
+        // ব্যর্থ ডকের ব্যাকঅফ/সীমা ছাড়া হয়।
+        final n = await svc.retryFailedDocs();
         if (!mounted) return;
-        _setMessage('ব্যর্থ ছবিগুলো আবার চেষ্টার তালিকায় যোগ হয়েছে');
+        _setMessage(n > 0
+            ? '$n টি ব্যর্থ ছবি আবার চেষ্টার তালিকায় যোগ হয়েছে'
+            : 'আবার চেষ্টার মতো ব্যর্থ ছবি নেই');
         _diagnose();
         break;
       case SyncFix.none:
@@ -487,8 +526,8 @@ class _SyncScreenState extends State<SyncScreen> with WidgetsBindingObserver {
               const SizedBox(height: 6),
               const Text(
                 'স্কুলের কম্পিউটারে XAMPP চালু থাকতে হবে (Apache + MySQL)। '
-                'একই ওয়াইফাইতে থাকলে সার্ভারের ঠিকানা দিন — যেমন '
-                'http://192.168.100.119/Jamiatussunnah_apps',
+                'লাইভ সার্ভার ব্যবহার করলে ঠিকানা দিন — যেমন '
+                'https://jamiatussunnah.charkamlapurmadrasa.com',
                 style: TextStyle(fontSize: 11, color: Colors.black54),
               ),
               const SizedBox(height: 10),
@@ -516,7 +555,7 @@ class _SyncScreenState extends State<SyncScreen> with WidgetsBindingObserver {
                 keyboardType: TextInputType.url,
                 decoration: const InputDecoration(
                   labelText: 'সার্ভারের ঠিকানা',
-                  hintText: 'http://192.168.100.119/Jamiatussunnah_apps',
+                  hintText: 'https://jamiatussunnah.charkamlapurmadrasa.com',
                   border: OutlineInputBorder(),
                   isDense: true,
                 ),
@@ -618,10 +657,142 @@ class _SyncScreenState extends State<SyncScreen> with WidgetsBindingObserver {
                       : 'নতুন শিক্ষক? অ্যাকাউন্টের আবেদন করুন'),
                 ),
               ),
+              if (!_showRegister)
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton.icon(
+                    onPressed: (_loggingIn || _registering)
+                        ? null
+                        : () => Navigator.push(
+                              context,
+                              MaterialPageRoute(
+                                  builder: (_) => const AccountScreen()),
+                            ),
+                    icon: const Icon(Icons.help_outline, size: 16),
+                    label: const Text('পাসওয়ার্ড ভুলে গেছেন?'),
+                  ),
+                ),
             ],
           ),
         ),
       );
+
+  /// ব্যর্থ/বাদ-ডকের কারণ-তালিকা — দাখিলা · টাইপ · কারণ · চেষ্টা · পরের সময়।
+  ///
+  /// কেন দরকার: ব্যাজে শুধু "ব্যর্থ ৪" দেখালে ব্যবহারকারী বুঝতেন না কী করতে
+  /// হবে (ফাইল নেই? সার্ভারে ছাত্র নেই? সার্ভার ফাইল নিচ্ছে না?)। এখানে
+  /// প্রতিটির নির্দিষ্ট কারণ + "সব আবার চেষ্টা"।
+  Future<void> _openProblemSheet(SyncService sync) async {
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (sheetCtx) => DraggableScrollableSheet(
+        expand: false,
+        initialChildSize: 0.7,
+        maxChildSize: 0.92,
+        builder: (ctx, scroll) => FutureBuilder<List<Map<String, Object?>>>(
+          future: sync.problemDocs(),
+          builder: (ctx, snap) {
+            final rows = snap.data ?? const <Map<String, Object?>>[];
+            return Column(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 8, 6),
+                  child: Row(
+                    children: [
+                      const Expanded(
+                        child: Text('ব্যর্থ ডকের কারণ',
+                            style: TextStyle(
+                                fontSize: 15, fontWeight: FontWeight.bold)),
+                      ),
+                      TextButton.icon(
+                        onPressed: () async {
+                          final n = await sync.retryFailedDocs();
+                          if (!sheetCtx.mounted) return;
+                          Navigator.pop(sheetCtx);
+                          _setMessage(n > 0
+                              ? '$n টি ডক আবার চেষ্টার তালিকায় যোগ হয়েছে — এখন সিঙ্ক করুন'
+                              : 'আবার চেষ্টার মতো ব্যর্থ ডক নেই');
+                        },
+                        icon: const Icon(Icons.refresh, size: 18),
+                        label: const Text('সব আবার চেষ্টা'),
+                      ),
+                    ],
+                  ),
+                ),
+                if (snap.connectionState == ConnectionState.waiting)
+                  const Expanded(
+                      child: Center(child: CircularProgressIndicator()))
+                else if (rows.isEmpty)
+                  const Expanded(
+                      child: Center(child: Text('ব্যর্থ কোনো ডক নেই')))
+                else
+                  Expanded(
+                    child: ListView.separated(
+                      controller: scroll,
+                      itemCount: rows.length,
+                      separatorBuilder: (_, __) => const Divider(height: 1),
+                      itemBuilder: (ctx, i) => _problemTile(rows[i]),
+                    ),
+                  ),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
+
+  Widget _problemTile(Map<String, Object?> r) {
+    final dakhila = '${r['dakhila'] ?? ''}';
+    final label = _docTypeLabel('${r['doc_type'] ?? ''}');
+    final code = '${r['code'] ?? ''}';
+    final reason = '${r['reason'] ?? ''}';
+    final attempts = (r['attempts'] as num?)?.toInt() ?? 0;
+    final next = r['next_retry_at'] as String?;
+    final rejected = '${r['sync_state'] ?? ''}' == 'rejected';
+    const maxAttempts = 8;
+    final String hint;
+    if (rejected) {
+      hint = 'স্থায়ীভাবে বাদ — সার্ভার এই ফাইল গ্রহণ করে না';
+    } else if (code == 'NO_STUDENT') {
+      hint = 'সার্ভারে ছাত্র নেই — তালিকা সিঙ্ক হলে নিজেই আবার চেষ্টা হবে';
+    } else if (next != null && next.isNotEmpty) {
+      hint = 'পরের চেষ্টা: ${_displayTime(next)}';
+    } else if (attempts >= maxAttempts) {
+      hint = 'স্বয়ংক্রিয় চেষ্টা থেমেছে — “সব আবার চেষ্টা” চাপুন';
+    } else {
+      hint = 'পরের সিঙ্কে আবার চেষ্টা হবে';
+    }
+    return ListTile(
+      dense: true,
+      leading: Icon(
+        rejected ? Icons.block : Icons.schedule,
+        color: rejected ? Colors.red.shade400 : Colors.orange.shade700,
+        size: 20,
+      ),
+      title: Text('দাখিলা $dakhila · $label',
+          style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+      subtitle: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (reason.isNotEmpty)
+            Text(code == 'FILE_MISSING' ? 'ফাইল নেই — $reason' : reason,
+                style: const TextStyle(fontSize: 12)),
+          Text('$hint${attempts > 0 ? ' · চেষ্টা $attempts/$maxAttempts' : ''}',
+              style: const TextStyle(fontSize: 11, color: Colors.black54)),
+        ],
+      ),
+    );
+  }
+
+  static String _docTypeLabel(String name) {
+    for (final t in DocType.values) {
+      if (t.name == name) return t.label;
+    }
+    return name;
+  }
 
   /// অবস্থা কার্ড — কে লগইন, কত বাকি, শেষ সিঙ্ক কবে, ম্যানুয়াল বোতাম।
   Widget _statusCard(SyncService sync) {
@@ -667,12 +838,40 @@ class _SyncScreenState extends State<SyncScreen> with WidgetsBindingObserver {
             ),
             const SizedBox(height: 6),
             Text(
-              'মোট ${sync.counts['total'] ?? 0} • পাঠানো হয়েছে '
+              'মোট ${sync.counts['total'] ?? 0} • ফোনের হিসাবে পাঠানো '
               '${sync.counts['synced'] ?? 0} • বাকি $pending • ব্যর্থ '
               '${sync.counts['failed'] ?? 0} • বাদ '
               '${sync.counts['skipped'] ?? 0}',
               style: const TextStyle(fontSize: 11, color: Colors.black54),
             ),
+            if ((sync.counts['failed'] ?? 0) > 0) ...[
+              const SizedBox(height: 2),
+              // ব্যর্থ সংখ্যা আগে "নিঃশব্দ" ছিল — কারণ না জানায় ব্যবহারকারী
+              // কিছু করতে পারতেন না। এখন ট্যাপে দাখিলা-ভিত্তিক কারণের তালিকা।
+              InkWell(
+                onTap: () => _openProblemSheet(sync),
+                borderRadius: BorderRadius.circular(6),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 4),
+                  child: Row(
+                    children: [
+                      Icon(Icons.error_outline,
+                          size: 14, color: Colors.red.shade400),
+                      const SizedBox(width: 4),
+                      Text(
+                        '${sync.counts['failed']} টি ব্যর্থ — কারণ দেখুন',
+                        style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: Colors.red.shade700),
+                      ),
+                      Icon(Icons.chevron_right,
+                          size: 16, color: Colors.red.shade400),
+                    ],
+                  ),
+                ),
+              ),
+            ],
             if (busy) ...[
               const SizedBox(height: 8),
               // ধাপ-প্রগতি — আগে শুধু অনিশ্চিত বার ছিল, এখন কতটা হয়েছে বোঝা যায়
@@ -743,6 +942,34 @@ class _SyncScreenState extends State<SyncScreen> with WidgetsBindingObserver {
                 ),
               ],
             ),
+            const SizedBox(height: 8),
+            SizedBox(
+              width: double.infinity,
+              child: OutlinedButton.icon(
+                onPressed: busy
+                    ? null
+                    : () => Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                              builder: (_) => const AccountScreen()),
+                        ),
+                icon: const Icon(Icons.manage_accounts),
+                label: Text(s.mustChangePassword
+                    ? 'পাসওয়ার্ড বদলান (বাকি আছে)'
+                    : 'আমার অ্যাকাউন্ট ও পাসওয়ার্ড'),
+              ),
+            ),
+            if (s.mustChangePassword)
+              Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: Text(
+                  '⚠️ অস্থায়ী পাসওয়ার্ডে চলছে — নিজের পাসওয়ার্ড বদলে নিন',
+                  style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                      color: Colors.orange.shade800),
+                ),
+              ),
             SwitchListTile(
               dense: true,
               contentPadding: EdgeInsets.zero,
@@ -830,7 +1057,8 @@ class _SyncScreenState extends State<SyncScreen> with WidgetsBindingObserver {
               const SizedBox(height: 6),
               const Text(
                 'ফোনে ইমপোর্ট করা তালিকা সার্ভারে তুলে দিলে সব শিক্ষকের ফোনে '
-                'চলে যাবে — phpMyAdmin/CSV-র দরকার নেই।',
+                'চলে যাবে — phpMyAdmin/CSV-র দরকার নেই। নতুন/খালি সার্ভারে '
+                'একবার চাপলেই পুরনো ছবিগুলোও এই সার্ভারে যাওয়ার তালিকায় পড়ে।',
                 style: TextStyle(fontSize: 11, color: Colors.black54),
               ),
               SwitchListTile(

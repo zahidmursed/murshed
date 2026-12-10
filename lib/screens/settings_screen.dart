@@ -10,7 +10,8 @@ import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/document.dart';
-import '../db/database_helper.dart' show DatabaseHelper, ReplaceReport, ResetScope;
+import '../db/database_helper.dart'
+    show DatabaseHelper, ReplaceReport, ResetScope;
 import '../import/master_import_service.dart';
 import '../providers/student_provider.dart';
 import '../providers/teacher_provider.dart';
@@ -21,13 +22,14 @@ import '../services/sync_service.dart';
 import '../utils/case_notes_guard.dart';
 import '../utils/image_processor.dart';
 import '../utils/task_controller.dart';
+import '../widgets/background_call_sheet.dart';
 import '../widgets/task_progress_dialog.dart';
 import '../widgets/update_flow.dart';
 import 'import_report_screen.dart';
 import 'import_guide_screen.dart';
+import 'account_screen.dart';
 import 'sync_screen.dart';
-import 'teacher_call_screen.dart';
-import 'teacher_manage_screen.dart';
+import 'teachers_hub_screen.dart';
 
 /// সেটিংস: কাস্টম JSON ইমপোর্ট, ডেটা রিসেট, আউটপুট ফোল্ডার।
 class SettingsScreen extends StatefulWidget {
@@ -334,9 +336,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
       context: context,
       builder: (_) => AlertDialog(
         title: const Text('সবকিছু পুনরুদ্ধার করবেন?'),
-        content: const Text(
-            'বর্তমান ডেটাবেস ও ছবি/ডকুমেন্ট ব্যাকআপের কনটেন্ট দিয়ে '
-            'সম্পূর্ণ বদলে যাবে। এটা পরে বাতিল করা যাবে না।'),
+        content:
+            const Text('বর্তমান ডেটাবেস ও ছবি/ডকুমেন্ট ব্যাকআপের কনটেন্ট দিয়ে '
+                'সম্পূর্ণ বদলে যাবে। এটা পরে বাতিল করা যাবে না।'),
         actions: [
           TextButton(
               onPressed: () => Navigator.pop(context, false),
@@ -550,12 +552,21 @@ class _SettingsScreenState extends State<SettingsScreen> {
     var deleteFiles = false;
     final typed = TextEditingController();
     final opts = <(ResetScope, String, String)>[
-      (ResetScope.listsOnly, 'শুধু তালিকা',
-          'ছাত্র · ডক-রেকর্ড · শিক্ষক · কেস-নোট মুছে; প্রতিষ্ঠান-পরিচয় ও ছবি ফাইল অটুট'),
-      (ResetScope.freshMadrasa, 'নতুন মাদ্রাসা (সুপারিশকৃত)',
-          'উপরের সব + সিঙ্ক-ইতিহাস · ক্যাশ · ক্লাস-সংজ্ঞা · প্রতিষ্ঠান-পরিচয় ⇒ এরপর ইমপোর্ট স্ক্রিন আসবে'),
-      (ResetScope.everything, 'সম্পূর্ণ (সেটিংসসহ)',
-          'উপরের সব + অ্যাপের সেটিংস (থিম/লোগো/নাম/সার্ভার-লগইন) — ট্রায়াল-মেয়াদ অটুট'),
+      (
+        ResetScope.listsOnly,
+        'শুধু তালিকা',
+        'ছাত্র · ডক-রেকর্ড · শিক্ষক · কেস-নোট মুছে; প্রতিষ্ঠান-পরিচয় ও ছবি ফাইল অটুট'
+      ),
+      (
+        ResetScope.freshMadrasa,
+        'নতুন মাদ্রাসা (সুপারিশকৃত)',
+        'উপরের সব + সিঙ্ক-ইতিহাস · ক্যাশ · ক্লাস-সংজ্ঞা · প্রতিষ্ঠান-পরিচয় ⇒ এরপর ইমপোর্ট স্ক্রিন আসবে'
+      ),
+      (
+        ResetScope.everything,
+        'সম্পূর্ণ (সেটিংসসহ)',
+        'উপরের সব + অ্যাপের সেটিংস (থিম/লোগো/নাম/সার্ভার-লগইন) — ট্রায়াল-মেয়াদ অটুট'
+      ),
     ];
 
     final go = await showDialog<bool>(
@@ -581,8 +592,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           value: s,
                           title:
                               Text(title, style: const TextStyle(fontSize: 14)),
-                          subtitle: Text(note,
-                              style: const TextStyle(fontSize: 11)),
+                          subtitle:
+                              Text(note, style: const TextStyle(fontSize: 11)),
                         ),
                     ],
                   ),
@@ -649,8 +660,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
     }
     if (!mounted) return;
     if (backupPath == null) {
-      setState(
-          () => _resetStatus = 'বাতিল — ব্যাকআপ নেওয়া হয়নি, কিছুই মোছা হয়নি');
+      setState(() =>
+          _resetStatus = 'বাতিল — ব্যাকআপ নেওয়া হয়নি, কিছুই মোছা হয়নি');
       return;
     }
 
@@ -1017,9 +1028,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 child: ListTile(
                   leading: const Icon(Icons.cloud_sync, color: Colors.blue),
                   title: const Text('সার্ভার সিঙ্ক (অফিসের কম্পিউটার)'),
-                  subtitle: const Text(
-                      'একবার লগইন করলে ছবি নিজে নিজে সার্ভারে যাবে; '
-                      'অফিসে তালিকা বদলালে সব ফোনে চলে আসবে'),
+                  subtitle:
+                      const Text('একবার লগইন করলে ছবি নিজে নিজে সার্ভারে যাবে; '
+                          'অফিসে তালিকা বদলালে সব ফোনে চলে আসবে'),
                   trailing: const Icon(Icons.chevron_right),
                   onTap: () async {
                     await Navigator.push(
@@ -1032,6 +1043,35 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ),
               const SizedBox(height: 12),
               _syncCard(context),
+              const SizedBox(height: 12),
+              Card(
+                child: ListTile(
+                  leading: const Icon(Icons.manage_accounts_outlined,
+                      color: Colors.teal),
+                  title: const Text('আমার অ্যাকাউন্ট ও প্রোফাইল'),
+                  subtitle: const Text(
+                      'নাম বদল, পাসওয়ার্ড, সক্রিয় সেশন ও রিসেট-আবেদন — '
+                      'সব এক জায়গায়'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => Navigator.push(
+                    context,
+                    MaterialPageRoute(builder: (_) => const AccountScreen()),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+              Card(
+                child: ListTile(
+                  leading: const Icon(Icons.notifications_active_outlined,
+                      color: Colors.deepOrange),
+                  title: const Text('ব্যাকগ্রাউন্ড কল ও বার্তা'),
+                  subtitle: const Text(
+                      'কল/বার্তা পেছনে থাকলেও আসবে কি না, নোটিফিকেশন-অনুমতি, '
+                      'লক-স্ক্রিন রিং UI, ব্যাটারি-ছাড়পত্র — এক পাতায় দেখে ঠিক করুন'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => BackgroundCallSheet.show(context),
+                ),
+              ),
               const SizedBox(height: 12),
               Card(
                 child: Padding(
@@ -1260,28 +1300,45 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 child: Column(
                   children: [
                     ListTile(
-                      leading: const Icon(Icons.call, color: Colors.teal),
+                      leading: const Icon(Icons.contact_phone_outlined,
+                          color: Colors.teal),
                       title: const Text('শিক্ষক তালিকা ও কল'),
                       subtitle: const Text(
-                          'সব শিক্ষকের সাধারণ কল ও হোয়াটসঅ্যাপ — '
-                          'ক্লাস/নাম দিয়ে খুঁজে সরাসরি কল করা যায়'),
+                          'এক জায়গায় দুই কাজ — শিক্ষককে কল/হোয়াটসঅ্যাপ, '
+                          'আর তালিকা যোগ/সম্পাদনা/মুছে ফেলা'),
                       onTap: () => Navigator.push(
                         context,
                         MaterialPageRoute(
-                            builder: (_) => const TeacherCallScreen()),
+                            builder: (_) => const TeachersHubScreen()),
                       ),
                     ),
                     const Divider(height: 1),
-                    ListTile(
-                      leading: const Icon(Icons.school, color: Colors.teal),
-                      title: const Text('শিক্ষক তালিকা সম্পাদনা'),
-                      subtitle: const Text(
-                          'রিপোর্ট ফরমে দায়িত্বপ্রাপ্ত শিক্ষকের নাম ও মোবাইল — '
-                          'যোগ/সম্পাদনা/মুছে ফেলা করা যায়'),
-                      onTap: () => Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                            builder: (_) => const TeacherManageScreen()),
+                    Consumer<SyncService>(
+                      builder: (context, sync, _) => SwitchListTile(
+                        secondary:
+                            const Icon(Icons.home_outlined, color: Colors.teal),
+                        title: const Text(
+                            'ওপেনিং পেজে «শিক্ষক তালিকা ও কল» দেখান'),
+                        subtitle: const Text(
+                            'বন্ধ করলে হোম-স্ক্রিনের আইকনটি লুকাবে — '
+                            'সেটিংস থেকে যেকোনো সময় আবার চালু করা যাবে'),
+                        value: sync.settings.showTeachersOnHome,
+                        onChanged: (v) => sync.setShowTeachersOnHome(v),
+                      ),
+                    ),
+                    const Divider(height: 1),
+                    Consumer<SyncService>(
+                      builder: (context, sync, _) => SwitchListTile(
+                        secondary: Icon(Icons.fact_check_outlined,
+                            color: Colors.cyan.shade700),
+                        title: const Text(
+                            'হাজিরা সেভের পরে অভিভাবক-নোটিশের প্রস্তাব'),
+                        subtitle: const Text(
+                            'অনুপস্থিত থাকলে WhatsApp বার্তার তালিকা খুলবে — '
+                            'বন্ধ রাখলে নিজে থেকে কিছু খোলে না; হাজিরা সবসময় '
+                            'ফোনে ও সার্ভারে সংরক্ষিত থাকে'),
+                        value: sync.settings.attendanceNotifyPrompt,
+                        onChanged: (v) => sync.setAttendanceNotifyPrompt(v),
                       ),
                     ),
                     const Divider(height: 1),
@@ -1321,8 +1378,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     const Divider(height: 1),
                     // 📗 কোন কলাম-নামে ফাইল বানাবেন — কোড-মেলানো গাইড
                     ListTile(
-                      leading:
-                          const Icon(Icons.menu_book, color: Colors.green),
+                      leading: const Icon(Icons.menu_book, color: Colors.green),
                       title: const Text('📗 এক্সেল ইমপোর্ট গাইড (কলাম-নাম)'),
                       subtitle: const Text(
                           'কোন শিটে কোন কলাম কী নামে থাকবে — ছাত্র · ক্লাস · '
@@ -1358,8 +1414,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     ),
                     const Divider(height: 1),
                     ListTile(
-                      leading: const Icon(Icons.groups_outlined,
-                          color: Colors.teal),
+                      leading:
+                          const Icon(Icons.groups_outlined, color: Colors.teal),
                       title: const Text('শিক্ষক-তালিকা ফাইল থেকে ইমপোর্ট'),
                       subtitle: const Text(
                           'আপনার মাদ্রাসার শিক্ষক-ফাইল (.xlsx) — ক্লাস-ভিত্তিক ও '

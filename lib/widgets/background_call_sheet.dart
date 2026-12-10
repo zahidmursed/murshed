@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../providers/chat_provider.dart';
+import '../utils/alert_helper.dart';
 import '../utils/call_guard.dart';
 
 /// P৫ — **"অ্যাপ পেছনে থাকলেও কল/বার্তা ধরবে"** পাতা (স্ট্যাটাস + টগল + গাইড)।
@@ -89,6 +90,22 @@ class _BackgroundCallSheetState extends State<BackgroundCallSheet> {
               const SizedBox(height: 6),
               _row('নোটিফিকেশন', notif ? 'চালু' : 'বন্ধ — শব্দ/লক-স্ক্রিন UI হবে না',
                   ok: notif),
+              if (!notif)
+                Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: OutlinedButton.icon(
+                    icon: const Icon(Icons.notifications_active_outlined,
+                        size: 18),
+                    label: const Text('নোটিফিকেশন-অনুমতি দিন'),
+                    onPressed: _askNotifications,
+                  ),
+                ),
+              const SizedBox(height: 6),
+              OutlinedButton.icon(
+                icon: const Icon(Icons.play_circle_outline, size: 18),
+                label: const Text('পরীক্ষামূলক অ্যালার্ট দেখুন'),
+                onPressed: _testNotification,
+              ),
               _row('লক-স্ক্রিনে রিং UI (full-screen intent)',
                   fsi ? 'চালু' : 'আনুমতি দেওয়া নেই — নিচের পাতা থেকে দিন', ok: fsi),
               _row('ব্যাটারি অপ্টিমাইজেশন থেকে ছাড়পত্র',
@@ -147,6 +164,36 @@ class _BackgroundCallSheetState extends State<BackgroundCallSheet> {
         ),
       ),
     );
+  }
+
+  /// নোটিফিকেশন-অনুমতি — একবারই সিস্টেম-ডায়ালগ আসবে; তারপর আবার
+  /// যাচাই করে স্ট্যাটাস হালনাগাদ।
+  Future<void> _askNotifications() async {
+    final r = await AlertHelper.requestNotifications();
+    if (!mounted) return;
+    await _load();
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(r == 'granted'
+          ? 'নোটিফিকেশন-অনুমতি দেওয়া হয়েছে ✓'
+          : 'অনুমতি দেওয়া হয়নি — কল/বার্তার শব্দ ও লক-স্ক্রিন UI আসবে না'),
+    ));
+  }
+
+  /// ব্যবহারকারী নিজেই যাচাই করুন — চ্যানেল/অনুমতি/ভাইব্রেশন ঠিক আছে কি না।
+  Future<void> _testNotification() async {
+    final shown = await AlertHelper.notifyMessage(
+      id: 'bg-self-test',
+      title: 'পরীক্ষা সফল ✓',
+      body: 'নোটিফিকেশন ও শব্দ ঠিকমতো কাজ করছে — কল/বার্তা এখন ব্যাকগ্রাউন্ডেও দেখাবে।',
+    );
+    if (!shown) await AlertHelper.vibrate();
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(shown
+          ? 'নোটিফিকেশন পাঠানো হয়েছে — শেড/হেড-আপ দেখুন'
+          : 'নোটিফিকেশন অনুমতি নেই — অন্তত ভাইব্রেশন পাঠানো হলো'),
+    ));
   }
 
   Widget _row(String label, String value, {required bool ok}) => Padding(

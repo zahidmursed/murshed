@@ -74,7 +74,61 @@ class StorageService {
     ].join('/');
   }
 
-  /// রিভিউ/ম্যানুয়াল ক্রপের জন্য মূল capture অস্থায়ীভাবে রাখা হয়।
+  /// হারিয়ে-যাওয়া ডকুমেন্ট-ফাইলের পথ আবার খোঁজা (স্ব-নিরাময়)।
+  ///
+  /// কখন দরকার: DB-র `file_path` বাসি (পুরনো ইনস্টল/ব্যাকআপ-রিস্টোর, অথবা
+  /// দাখিলা-সারিতে ক্লাস/ফরিক বদল) অথচ ফাইলটি আসলে ডিস্কে আছে। অ্যাপ আগে
+  /// এমন ডক চিরকাল `failed` করে রাখত — ফাইলটা হাতের কাছে থেকেও সার্ভারে
+  /// যেত না।
+  ///
+  /// অনুক্রম: ১) ছাত্রের **বর্তমান** ক্লাস/ফরিক থেকে প্রত্যাশিত পাথ (সব
+  /// গ্রহণযোগ্য এক্সটেনশন); ২) না-পেলে v2-গাছ ঘুরে `<দাখিলা>/<TYPE>/`
+  /// ফোল্ডারের যেকোনো বৈধ ফাইল (ক্লাস/ফরিক অন্য জায়গায় চলে গেলে)।
+  /// ফাইল পেলে তার পাথ, নইলে null (DB কিছুই বদলায় না — কলার ঠিক করে)।
+  static Future<String?> findDocumentFile(
+    String dakhila,
+    DocType type, {
+    String className = '',
+    String forik = '',
+  }) async {
+    if (dakhila.trim().isEmpty) return null;
+    // ১) প্রত্যাশিত পাথ — ext ভেদে (DB-র ext ভুল/পুরনো হতে পারে)
+    if (className.isNotEmpty || forik.isNotEmpty) {
+      for (final ext in type.allowedExtensions) {
+        final p = await peekDocumentPath(className, forik, dakhila, type, ext);
+        if (await File(p).exists()) return p;
+      }
+    }
+    // ২) v2-গাছ: v2/<ক্লাস>/Forik_<n>/<দাখিলা>/<TYPE>/*
+    final appDir = await _baseDir();
+    final root = Directory('${appDir.path}/DakhilaCamera/v2');
+    if (!await root.exists()) return null;
+    try {
+      await for (final cls in root.list(followLinks: false)) {
+        if (cls is! Directory) continue;
+        await for (final fr in cls.list(followLinks: false)) {
+          if (fr is! Directory) continue;
+          final student = Directory('${fr.path}/${_sanitize(dakhila)}');
+          if (!await student.exists()) continue;
+          final typeDir =
+              Directory('${student.path}/${documentFolderName(type)}');
+          if (!await typeDir.exists()) continue;
+          await for (final f in typeDir.list(followLinks: false)) {
+            if (f is! File) continue;
+            final dot = f.path.lastIndexOf('.');
+            final ext =
+                dot >= 0 ? f.path.substring(dot + 1).toLowerCase() : '';
+            if (type.allowedExtensions.contains(ext)) return f.path;
+          }
+        }
+      }
+    } catch (e) {
+      debugPrint('findDocumentFile: $e');
+    }
+    return null;
+  }
+
+  /// রিভিউ/ম্যানুয়াল ক্রপের জন্য মূল capture অস্থায়ীভাবে রাখা হয়।
   /// এটি final student document নয় এবং OS-এর temporary storage পরিষ্কার করতে পারে।
   static Future<String> temporaryCapturePath(String dakhila) async {
     final temp = await getTemporaryDirectory();

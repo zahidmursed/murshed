@@ -192,7 +192,7 @@ void main() {
 
       final db = await DatabaseHelper.instance.database;
       expect(await db.getVersion(), DatabaseHelper.schemaVersion);
-      expect(DatabaseHelper.schemaVersion, 25,
+      expect(DatabaseHelper.schemaVersion, 32,
           reason: 'স্কিমা-সংস্করণ বদলালে এই রক্ষক-টেস্ট নতুন সংস্করণের জন্য হালনাগাদ করুন');
 
       // v22: চ্যাট টেবিল, v23: কিউ-ব্যাকঅফের কলাম, v24: ফাইল-সংযুক্তি —
@@ -217,6 +217,16 @@ void main() {
 
       // ---- ছাত্র: রো-সংখ্যা ও মান অপরিবর্তিত ----
       expect(await _count(db, 'students'), 2);
+      // v30: admin-নিয়ন্ত্রিত স্ট্যাটাস-কলাম পুরনো DB-তে যোগ হলো, ডিফল্ট active
+      final stuCols = (await db.rawQuery('PRAGMA table_info(students)'))
+          .map((r) => '${r['name']}')
+          .toSet();
+      expect(stuCols, containsAll(<String>['status', 'status_date', 'status_note']),
+          reason: 'v30: status কলাম অ্যাডিটিভ ALTER-এ আসবে');
+      expect(
+          (await db.query('students', where: "dakhila = '281'")).single['status'],
+          'active',
+          reason: 'পুরোনো ছাত্রের ডিফল্ট স্ট্যাটাস active — কিছুই হারায় না');
       final s = (await db.query('students',
               where: 'dakhila = ?', whereArgs: ['281']))
           .single;

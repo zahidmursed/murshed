@@ -49,6 +49,15 @@ class CallGuardService : Service() {
         private const val CH_KEEPALIVE = "jamiatussunnah_apps_keepalive"
         private const val CH_CALL = "jamiatussunnah_apps_call"
 
+        /**
+         * চলতি কলের শব্দহীন ongoing ব্যাজ। **আলাদা চ্যানেল কেন:** আগে
+         * foreground service-ও `CH_CALL` (রিংটোন-সুর) ব্যবহার করত — রিসিভের
+         * পর ইন-কল ব্যাজ বসানো মাত্র ফোন আবার রিং বাজাত। এই চ্যানেল IMPORTANCE_LOW
+         * ও শব্দহীন, তাই রিসিভের পর নীরব; আসল ইনকামিং-নোটিফিকেশন (`ringNotify`)
+         * আগের মতোই `CH_CALL`-এ থাকে।
+         */
+        private const val CH_CALL_ONGOING = "jamiatussunnah_apps_call_ongoing"
+
         @Volatile
         var running: Boolean = false
             private set
@@ -79,7 +88,11 @@ class CallGuardService : Service() {
             }
         }
 
-        fun channelOf(m: String): String = if (m == "call") CH_CALL else CH_KEEPALIVE
+        /** foreground-service-এর চ্যানেল: কল চলাকালেও শব্দহীন। */
+        fun channelOf(m: String): String = if (m == "call") CH_CALL_ONGOING else CH_KEEPALIVE
+
+        /** আসল ইনকামিং-কল নোটিফিকেশনের রিংটোন-চ্যানেল (`ringNotify`)। */
+        fun ringChannel(): String = CH_CALL
     }
 
     override fun onCreate() {
@@ -178,6 +191,15 @@ class CallGuardService : Service() {
                 enableVibration(true)
                 vibrationPattern = longArrayOf(0, 400, 250, 400, 250, 400)
                 setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE), null)
+            })
+        }
+        if (nm.getNotificationChannel(CH_CALL_ONGOING) == null) {
+            nm.createNotificationChannel(NotificationChannel(
+                CH_CALL_ONGOING, "চলতি কল", NotificationManager.IMPORTANCE_LOW
+            ).apply {
+                description = "কল চলাকালীন নীরব ongoing ব্যাজ — কোনো রিংটোন নয়"
+                enableVibration(false)
+                setSound(null, null)
             })
         }
     }

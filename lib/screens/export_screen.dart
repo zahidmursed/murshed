@@ -4,7 +4,9 @@ import 'package:provider/provider.dart';
 import '../providers/student_provider.dart';
 import '../services/export_service.dart';
 import '../utils/gallery_saver.dart';
+import '../utils/id_card_pdf.dart';
 import '../utils/task_controller.dart';
+import '../widgets/pdf_actions_sheet.dart';
 import '../widgets/task_progress_dialog.dart';
 
 /// Phase 5A: অফিস এক্সপোর্ট — ZIP, Missing CSV, PDF প্রিন্ট শিট।
@@ -30,9 +32,13 @@ class _ExportScreenState extends State<ExportScreen> {
         provider.selectedClass.isEmpty ? null : provider.selectedClass;
     final forikFilter =
         provider.selectedForik.isEmpty ? null : provider.selectedForik;
-    // S6: ZIP/PDF এক্সপোর্ট ফাইল-প্রতি লুপে চলে — তাই বাতিল করা যায়।
+    // S6: ZIP/PDF/আইডি-কার্ড ফাইল-প্রতি লুপে চলে — তাই বাতিল করা যায়।
     // XLSX/CSV এক ফাইলে একবারেই তৈরি হয়, তাই ওখানে অগ্রগতি দেখানোই অর্থপূর্ণ।
-    final cancellable = kind == 'zip' || kind == 'pdf';
+    final cancellable = kind == 'zip' || kind == 'pdf' || kind == 'idcards';
+    final overlay = Overlay.of(context, rootOverlay: true);
+    final scopeStudents = provider.students.map(provider.withDocs).toList();
+    final institutionName = provider.institutionName;
+    final logoPath = provider.institutionLogoPath;
     setState(() {
       _busy = kind;
       _progressText = 'শুরু হচ্ছে...';
@@ -40,7 +46,24 @@ class _ExportScreenState extends State<ExportScreen> {
     final task = TaskController(label: 'এক্সপোর্ট হচ্ছে...');
     try {
       final String? path;
-      if (cancellable) {
+      if (kind == 'idcards') {
+        if (scopeStudents.isEmpty) {
+          throw StateError('এই স্কোপে কোনো ছাত্র নেই');
+        }
+        path = await TaskRunner.run<String>(
+          context: context,
+          task: task,
+          title: 'আইডি কার্ড PDF',
+          work: () => IdCardPdf.exportBatch(
+            overlay: overlay,
+            students: scopeStudents,
+            institutionName: institutionName,
+            institutionLogoPath: logoPath,
+            onProgress: _onProgress,
+            task: task,
+          ),
+        );
+      } else if (cancellable) {
         path = await TaskRunner.run<String>(
           context: context,
           task: task,
@@ -76,6 +99,14 @@ class _ExportScreenState extends State<ExportScreen> {
         _progressText = '';
       });
       if (path == null) return; // ব্যবহারকারী বাতিল করেছেন
+      if (kind == 'idcards') {
+        await PdfActionsSheet.show(
+          context,
+          path: path,
+          title: '${scopeStudents.length} জনের আইডি কার্ড তৈরি হয়েছে',
+        );
+        return;
+      }
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('সেভ হয়েছে: $path')),
       );
@@ -175,6 +206,17 @@ class _ExportScreenState extends State<ExportScreen> {
                 busy: _busy == 'csv',
                 progress: _busy == 'csv' ? _progressText : '',
                 onTap: _busy != null ? null : () => _run('csv'),
+              ),
+              _tile(
+                icon: Icons.badge_outlined,
+                color: Colors.deepPurple,
+                title: 'স্টুডেন্ট আইডি কার্ড (PDF)',
+                subtitle:
+                    'স্কোপের প্রত্যেকের কার্ড — A4-এ ৮টি করে, প্রকৃত মাপে '
+                    '(৮৫.৬×৫৪ মিমি); প্রিন্ট/শেয়ার',
+                busy: _busy == 'idcards',
+                progress: _busy == 'idcards' ? _progressText : '',
+                onTap: _busy != null ? null : () => _run('idcards'),
               ),
               _tile(
                 icon: Icons.print,

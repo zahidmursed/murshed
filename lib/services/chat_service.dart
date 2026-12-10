@@ -137,8 +137,9 @@ class ChatService {
     required this.settings,
     ChatDao? dao,
     this.enabled = true,
+    @visibleForTesting SyncApi? api,
   }) : dao = dao ?? ChatDao.instance {
-    _api = SyncApi(baseUrl: settings.serverUrl, token: settings.token);
+    _api = api ?? SyncApi(baseUrl: settings.serverUrl, token: settings.token);
   }
 
   /// লগইন/সার্ভার-বদল হলে ক্লায়েন্ট নতুন টোকেন দিয়ে সাজানো।
@@ -152,6 +153,11 @@ class ChatService {
   String _meId = '';
   String get meId => _meId;
 
+  /// শেষ তালিকা-সিঙ্কে `visible_from_seq`-এর নিচে থাকা কতটি লোকাল বার্তা
+  /// মুছে গেল — খোলা থ্রেড-স্ক্রিনকে তাৎক্ষণিক রিফ্রেশ করাতে ব্যবহার হয়।
+  int _lastPruned = 0;
+  int get lastPrunedCount => _lastPruned;
+
   // --- রিড ---------------------------------------------------------------
 
   Future<List<ChatConversation>> loadConversations() async {
@@ -163,6 +169,17 @@ class ChatService {
           .map((e) => ChatConversation.fromServer(e.cast<String, dynamic>()))
           .toList();
       await dao.saveConversations(list);
+      // সার্ভার-তালিকায় নেই এমন পুরোনো কথোপকথন (অ্যাকাউন্ট বদল/গ্রুপ-ত্যাগ/
+      // অন্য ডিভাইস থেকে মোছা) লোকাল থেকে সরিয়ে দিই — নাহলে পুরোনো ইউজার/
+      // সদস্য তালিকায় চিরকাল পড়ে থাকে। সার্ভার স্পষ্ট `conversations` দিলে ও
+      // ১০০-সীমায় না-কাটা হলে তবেই; নেট-ব্যর্থতা/পুরোনো সার্ভারে অফলাইন-কপি
+      // অক্ষত থাকে।
+      if (m['conversations'] is List && list.length < 100) {
+        await dao.pruneConversationsExcept(list.map((c) => c.id).toSet());
+      }
+      // ক্লিয়ার-সীমা (visible_from_seq) সব ডিভাইসে প্রয়োগ — নাহলে অন্য
+      // ফোনে/প্যানেলে ক্লিয়ার করলে এখানে পুরোনো হিস্টোরি পড়ে থাকত।
+      _lastPruned = await dao.pruneBelowVisible(list);
       // "আমি কে" — বার্তা বাম/ডান পাশে দেখাতে; লগইন-পাইপলাইন ছোঁয়া হয় না
       final me = m['me'];
       if (me is Map) {
@@ -220,6 +237,14 @@ class ChatService {
         .whereType<Map>()
         .map((e) => ChatContact.fromServer(e.cast<String, dynamic>()))
         .toList();
+  }
+
+  /// সার্ভার-সাইড সেশন তাজা রাখা (`auth_tokens.last_seen_at = NOW()`)
+  /// যাতে ব্যবহারকারীকে presence/অনলাইনে সবুজ চিহ্নে সক্রিয় দেখায়।
+  Future<void> touch() async {
+    try {
+      await _api.chatPost('ws_touch.php', const {});
+    } catch (_) {}
   }
 
   // --- রাইট --------------------------------------------------------------
@@ -350,6 +375,42 @@ class ChatService {
       return true;
     }
     return false;
+  }
+
+  /// চ্যাটের বার্তা ইতিহাস ক্লিয়ার করা ('mine' = নিজের জন্য, 'everyone' = সবার জন্য)
+  Future<bool> clearConversation(String convId, {String mode = 'mine'}) async {
+    if (!ready || convId.isEmpty) return false;
+    try {
+      final r = await _api.chatPost('conversation_clear.php', {
+        'conversation_id': convId,
+        'mode': mode,
+      });
+      if (r['ok'] == true) {
+        await dao.clearConversation(convId);
+        return true;
+      }
+      return false;
+    } on SyncApiException {
+      return false;
+    }
+  }
+
+  /// কথোপকথন মুছে ফেলা (কিংবা ত্যাগ করা)
+  Future<bool> deleteConversation(String convId, {bool purge = false}) async {
+    if (!ready || convId.isEmpty) return false;
+    try {
+      final r = await _api.chatPost('conversation_delete.php', {
+        'conversation_id': convId,
+        'purge': purge,
+      });
+      if (r['ok'] == true) {
+        await dao.deleteConversation(convId);
+        return true;
+      }
+      return false;
+    } on SyncApiException {
+      return false;
+    }
   }
 
   Future<bool> _deleteMessage(String convId, int seq, String mode) async {

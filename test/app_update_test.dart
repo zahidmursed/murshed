@@ -257,9 +257,10 @@ void main() {
 
     test('ডিফল্ট সার্ভার-URL ঠিক বসে', () {
       final s = SyncSettings();
-      // ফোল্ডার-নাম `dakhila_camera` → `Jamiatussunnah_apps` রেনেমের পর ডিফল্ট
-      // ঠিকানাও ওই ফোল্ডারই দেখায় (SyncSettings.serverUrl-এর ডিফল্ট)
-      expect(s.serverUrl, 'http://192.168.100.119/Jamiatussunnah_apps');
+      // লাইভ হোস্টিংই এখন ডিফল্ট (LAN-ঠিকানা আর ডিফল্ট নয় — সেটি অটো-ফিল
+      // পরিচয়-পাথে আলাদা করে বসে)। ভবিষ্যতে ডোমেইন বদলালে এই টেস্টই
+      // ধরে ফেলবে কোথায় বদলাতে হবে।
+      expect(s.serverUrl, 'https://jamiatussunnah.charkamlapurmadrasa.com');
     });
   });
 

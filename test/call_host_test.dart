@@ -234,6 +234,57 @@ void main() {
     expect(find.byType(CallScreen), findsNothing);
   });
 
+  // টাস্ক #৯৮: "ভিডিও কল রিসিভের পরও রিংটোন বাজে।"
+  // কারণ: CallHost phase বদলালেই টোন থামায়, কিন্তু `accept()`-এ
+  // `notifyListeners()` ছিল `_reportState('active')` HTTP-এর **পরে** — দুর্বল
+  // নেটে ধরা-অবস্থায়ও রিং বাজত। এখন phase বদলানোর সঙ্গে সঙ্গেই জানানো হয়;
+  // এখানে সেই চুক্তিটি (নেটওয়ার্ক ছাড়াই) মাপা হচ্ছে।
+  testWidgets('ধরা-মুহূর্তে রিংটোন সঙ্গে সঙ্গে বন্ধ — অডিও ও ভিডিও (#৯৮)',
+      (tester) async {
+    const guard = MethodChannel('jamiatussunnah_apps/gallery');
+    final seen = <String>[];
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(guard, (call) async {
+      if (call.method == 'ringStart' || call.method == 'ringStop') {
+        seen.add(call.method);
+      }
+      return true;
+    });
+    addTearDown(() => TestDefaultBinaryMessengerBinding.instance
+        .defaultBinaryMessenger
+        .setMockMethodCallHandler(guard, null));
+
+    for (final mode in ['audio', 'video']) {
+      // আগের গাছ পুরো সরিয়ে নিই — provider নতুন CallService পাবে
+      await tester.pumpWidget(const SizedBox());
+      final c = _InstantAcceptCalls(settings: SyncSettings.load(prefs));
+      await tester.pumpWidget(MultiProvider(
+        providers: [
+          ChangeNotifierProvider<ChatProvider>.value(value: chat),
+          ChangeNotifierProvider<CallService>.value(value: c),
+        ],
+        child: CallHost(
+          child: MaterialApp(
+              navigatorKey: rootNavigatorKey,
+              home: const Scaffold(body: Text('মূল পাতা'))),
+        ),
+      ));
+      await tester.pump();
+
+      chat.emitSignalForTest(ring(callId: 'call-$mode', mode: mode));
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(c.phase, CallPhase.incomingRinging, reason: mode);
+      expect(seen, contains('ringStart'), reason: '$mode — রিং শুরু হয়নি');
+
+      await c.accept(); // ব্যবহারকারী «ধরুন» চেপেছেন
+      await tester.pump();
+      expect(c.phase, CallPhase.active, reason: '$mode — ধরা পড়েনি');
+      expect(seen.last, 'ringStop',
+          reason: '$mode — কল ধরা-অবস্থাতেও রিংটোন বাজছে (#৯৮)');
+    }
+  });
+
   testWidgets('#৮৯ বেকার + পুলিং-ট্রান্সপোর্ট → সিগন্যাল-টান নিজে থেকেই চলে',
       (tester) async {
     // লগ-ইন করা সেটিংস + নকল API (নেট-অনুমতি ছাড়াই টান রেকর্ড হয়)
@@ -285,4 +336,19 @@ void main() {
     await tester.pump();
     expect(calls2.signalPolling, isFalse);
   });
+}
+
+/// #৯৮-এর চুক্তি: প্রোডাকশন `accept()`-ও `machine.accept(...)`-এর **পরেই**
+/// `notifyListeners()` ডাকে (মিডিয়া-অংশের আগে)। এখানে WebRTC/নেটওয়ার্ক
+/// ছাড়াই ঠিক সেই ক্রমটুকু করা হচ্ছে, যাতে CallHost-এর টোন-বন্ধ প্রতিক্রিয়া
+/// আলাদাভাবে মাপা যায়।
+class _InstantAcceptCalls extends CallService {
+  _InstantAcceptCalls({required super.settings});
+
+  @override
+  Future<void> accept() async {
+    if (machine.phase != CallPhase.incomingRinging) return;
+    machine.accept(DateTime.now());
+    notifyListeners();
+  }
 }

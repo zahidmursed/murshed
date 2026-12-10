@@ -15,9 +15,12 @@ import 'dart:io';
 import 'package:jamiatussunnah_apps/db/chat_dao.dart';
 import 'package:jamiatussunnah_apps/db/database_helper.dart';
 import 'package:jamiatussunnah_apps/models/chat_models.dart';
+import 'package:jamiatussunnah_apps/models/sync_models.dart';
 import 'package:jamiatussunnah_apps/services/chat_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+
+import 'group_fakes.dart';
 
 void main() {
   setUpAll(() {
@@ -207,7 +210,7 @@ void main() {
           pending: true,
         ));
 
-    test('v23 কলাম দুটো তাজা DB-তেই আছে (মেটা = বর্তমান সংস্করণ 25)', () async {
+    test('v23 কলাম দুটো তাজা DB-তেই আছে (মেটা = বর্তমান সংস্করণ)', () async {
       final db = await DatabaseHelper.instance.database;
       final cols = await db.rawQuery('PRAGMA table_info(chat_messages)');
       final names = {for (final c in cols) '${c['name']}'};
@@ -217,7 +220,7 @@ void main() {
       final meta = await db.query('app_meta', columns: ['value'],
           where: 'key = ?', whereArgs: ['last_version_seen']);
       expect(meta, isNotEmpty);
-      expect(meta.first['value'], '25');
+      expect(meta.first['value'], '${DatabaseHelper.schemaVersion}');
     });
 
     test('ব্যাকঅফে থাকা বার্তা কিউ ফেরায় না, সময় হলে ফেরায়', () async {
@@ -397,7 +400,7 @@ void main() {
   });
 
   group('ফাইল-সংযুক্তি (P৭ / v24)', () {
-    test('attachment_json কলাম তাজা DB-তে আছে (মেটা 25)', () async {
+    test('attachment_json কলাম তাজা DB-তে আছে (মেটা = বর্তমান সংস্করণ)', () async {
       final db = await DatabaseHelper.instance.database;
       final cols = await db.rawQuery('PRAGMA table_info(chat_messages)');
       expect(cols.map((c) => c['name']),
@@ -493,4 +496,113 @@ void main() {
     });
   });
 
+  group('ক্লিয়ার-সীমা প্রুন (visible_from_seq)', () {
+    test('সীমার নিচের সার্ভার-বার্তা মোছে, উপরের/কিউ অটুট', () async {
+      await ChatDao.instance.saveMessages([
+        msg('a1', 'convA', 1),
+        msg('a2', 'convA', 2),
+        msg('a3', 'convA', 3),
+        msg('b1', 'convB', 1),
+      ]);
+      await ChatDao.instance.insertOutgoing(const ChatMessage(
+        clientId: 'pending1',
+        convId: 'convA',
+        serverSeq: 0,
+        authorId: 'u1',
+        body: 'এখনো যায়নি',
+        createdAt: '2026-11-02T11:00:00.000',
+      ));
+
+      final removed = await ChatDao.instance.pruneBelowVisible([
+        const ChatConversation(id: 'convA', visibleFrom: 2),
+        const ChatConversation(id: 'convB', visibleFrom: 0),      ]);
+      expect(removed, 2, reason: 'seq 1,2 মোছে; seq 3 ও কিউ থাকে');
+
+      final a = await ChatDao.instance.loadMessages('convA');
+      expect(a.map((m) => m.serverSeq).toList()..sort(), [0, 3]);
+      expect(await ChatDao.instance.loadMessages('convB'), hasLength(1),
+          reason: 'visibleFrom=0 — কিছুই মোছা যায় না');
+    });
+
+    test('দ্বিতীয়বার চালালে আর কিছু মোছে না (idempotent)', () async {
+      await ChatDao.instance.saveMessages([msg('x1', 'convA', 1)]);
+      const conv = ChatConversation(id: 'convA', visibleFrom: 1);
+      expect(await ChatDao.instance.pruneBelowVisible([conv]), 1);
+      expect(await ChatDao.instance.pruneBelowVisible([conv]), 0);
+    });
+  });
+
+  // #৯৯: «চ্যাটে পুরাতন ইউজার ক্লিয়ার হয় না» — সার্ভার-তালিকা থেকে বাদ-পড়া
+  // কথোপকথন (অ্যাকাউন্ট-বদল, গ্রুপ-ত্যাগ, অন্য ডিভাইস থেকে মোছা) লোকালে
+  // চিরকাল পড়ে থাকত। এখন প্রতি সফল তালিকা-সিঙ্কে সেগুলো মোছে।
+  group('পুরোনো কথোপকথন-প্রুন (#৯৯)', () {
+    test('DAO: keep-তালিকার বাইরের কথোপকথন ও বার্তা মোছে', () async {
+      await ChatDao.instance.saveConversations(const [
+        ChatConversation(id: 'keep', title: 'এখনকার'),
+        ChatConversation(id: 'old', title: 'পুরোনো সদস্য'),
+      ]);
+      await ChatDao.instance.saveMessages([
+        msg('k1', 'keep', 1),
+        msg('o1', 'old', 1),
+      ]);
+
+      final n = await ChatDao.instance.pruneConversationsExcept({'keep'});
+      expect(n, 1);
+      expect(
+          (await ChatDao.instance.loadConversations()).map((c) => c.id).toList(),
+          ['keep']);
+      expect(await ChatDao.instance.loadMessages('old'), isEmpty);
+      expect(await ChatDao.instance.loadMessages('keep'), hasLength(1));
+    });
+
+    test('সার্ভিস: conversations_list-এ না-থাকা কথা নিজে থেকেই সরে', () async {
+      await ChatDao.instance.saveConversations(const [
+        ChatConversation(id: 'old', title: 'পুরোনো সদস্য'),
+      ]);
+      await ChatDao.instance.saveMessages([msg('o1', 'old', 1)]);
+      final api = FakeApi()
+        ..getReplies.add(<String, dynamic>{
+          'ok': true,
+          'me': {'id': 'u2', 'name': 'নতুন'},
+          'conversations': [
+            {
+              'id': 'keep',
+              'kind': 'direct',
+              'title': 'নতুন সহকর্মী',
+              'last_seq': 1,
+              'peers': const [],
+            },
+          ],
+        });
+      final svc = ChatService(
+        settings: SyncSettings(
+            serverUrl: 'http://127.0.0.1/Jamiatussunnah_apps', token: 'tok'),
+        api: api,
+      );
+
+      final list = await svc.loadConversations();
+      expect(list.map((c) => c.id).toList(), ['keep']);
+      expect(
+          (await ChatDao.instance.loadConversations()).map((c) => c.id).toList(),
+          ['keep']);
+      expect(await ChatDao.instance.loadMessages('old'), isEmpty);
+    });
+
+    test('পুরোনো/ভাঙা সার্ভার (conversations key নেই) → লোকাল অটুট', () async {
+      await ChatDao.instance
+          .saveConversations(const [ChatConversation(id: 'offline')]);
+      final api = FakeApi()..getReplies.add(<String, dynamic>{'ok': true});
+      final svc = ChatService(
+        settings: SyncSettings(
+            serverUrl: 'http://127.0.0.1/Jamiatussunnah_apps', token: 'tok'),
+        api: api,
+      );
+
+      await svc.loadConversations();
+      expect(
+          (await ChatDao.instance.loadConversations()).map((c) => c.id).toList(),
+          ['offline'],
+          reason: 'স্পষ্ট তালিকা ছাড়া অফলাইন-কপি মোছা যাবে না');
+    });
+  });
 }

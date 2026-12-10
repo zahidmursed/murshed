@@ -8,6 +8,7 @@ import '../models/chat_models.dart';
 import '../providers/chat_provider.dart';
 import '../widgets/contact_picker_sheet.dart';
 import '../widgets/online_dot.dart';
+import 'call_history_screen.dart';
 import 'chat_thread_screen.dart';
 
 /// বার্তা-তালিকা (P১) — আমার সব কথোপকথন, ১-to-১ ও গ্রুপ।
@@ -104,6 +105,65 @@ class _ChatListScreenState extends State<ChatListScreen>
   }
 
   /// সার্চ-স্ক্রিন: প্রথমে নাম-মিল কথোপকথন, তারপর বার্তার ভেতরের মিল
+  /// চ্যাট-তালিকার «সব চ্যাট ক্লিয়ার» — প্রতিটি কথোপকথনের নিজের-ইতিহাস মুছে।
+  Future<void> _confirmClearAll() async {
+    final chat = _chat;
+    if (chat == null) return;
+    if (chat.conversations.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('মুছতে কোনো বার্তা নেই')));
+      return;
+    }
+    final hasDirect = chat.conversations.any((c) => !c.isGroup);
+    var removeConvs = false;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlg) => AlertDialog(
+          title: const Text('সব চ্যাট ক্লিয়ার করবেন?'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                  'আপনার সব কথোপকথনের বার্তা-ইতিহাস এই ফোন থেকে এবং সার্ভার-অ্যাকাউন্ট '
+                  'থেকে মুছে যাবে। অন্যদের ফোনে কিছুই মুছবে না।'),
+              if (hasDirect)
+                CheckboxListTile(
+                  value: removeConvs,
+                  onChanged: (v) => setDlg(() => removeConvs = v == true),
+                  contentPadding: EdgeInsets.zero,
+                  controlAffinity: ListTileControlAffinity.leading,
+                  title: const Text('১-to-১ কথোপকথন তালিকা থেকেও সরান'),
+                  subtitle: const Text(
+                      'পুরোনো সদস্যদের নাম আর «বার্তা» তালিকায় থাকবে না; '
+                      'গ্রুপগুলো অক্ষত থাকবে'),
+                ),
+            ],
+          ),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('বাতিল')),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              style: FilledButton.styleFrom(backgroundColor: Colors.orange.shade800),
+              child: const Text('সব ক্লিয়ার'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (ok != true || !mounted) return;
+    final done = await chat.clearAllChats(removeConversations: removeConvs);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(done == 0
+          ? (chat.lastError ?? 'কিছুই ক্লিয়ার হয়নি')
+          : '$doneটি কথোপকথনের চ্যাট ক্লিয়ার হয়েছে ✓'),
+    ));
+  }
+
   Widget _searchResults() {
     final chat = _chat;
     final q = _searchCtl.text.trim().toLowerCase();
@@ -328,6 +388,14 @@ class _ChatListScreenState extends State<ChatListScreen>
               onPressed: _openSearch,
             ),
           IconButton(
+            tooltip: 'কল হিস্টোরি',
+            icon: const Icon(Icons.phone_callback_outlined),
+            onPressed: () => Navigator.push(
+              context,
+              MaterialPageRoute(builder: (_) => const CallHistoryScreen()),
+            ),
+          ),
+          IconButton(
             tooltip: 'নতুন ১-to-১ বার্তা',
             icon: const Icon(Icons.person_add_alt),
             onPressed: _startDirect,
@@ -342,6 +410,26 @@ class _ChatListScreenState extends State<ChatListScreen>
             tooltip: 'ব্যাকগ্রাউন্ড কল ও বার্তা',
             icon: const Icon(Icons.notifications_active_outlined),
             onPressed: () => BackgroundCallSheet.show(context),
+          ),
+          PopupMenuButton<String>(
+            tooltip: 'আরও অপশন',
+            icon: const Icon(Icons.more_vert),
+            onSelected: (val) {
+              if (val == 'clear_all') _confirmClearAll();
+            },
+            itemBuilder: (_) => const [
+              PopupMenuItem(
+                value: 'clear_all',
+                child: Row(
+                  children: [
+                    Icon(Icons.cleaning_services_outlined,
+                        size: 20, color: Colors.orange),
+                    SizedBox(width: 10),
+                    Text('সব চ্যাট ক্লিয়ার'),
+                  ],
+                ),
+              ),
+            ],
           ),
           ],
         ],
@@ -475,6 +563,89 @@ class _ChatListScreenState extends State<ChatListScreen>
             builder: (_) => ChatThreadScreen(
                 conversation: c,
                 onOpen: () => provider.openConversation(c.id))),
+      ),
+      onLongPress: () => _showConversationMenu(c, provider),
+    );
+  }
+
+  Future<void> _showConversationMenu(ChatConversation c, ChatProvider provider) async {
+    await showModalBottomSheet<void>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Padding(
+              padding: const EdgeInsets.all(16),
+              child: Text(
+                c.displayName,
+                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+            ListTile(
+              leading: const Icon(Icons.cleaning_services_outlined, color: Colors.orange),
+              title: const Text('চ্যাট হিস্টোরি ক্লিয়ার করুন'),
+              subtitle: const Text('আপনার ডিভাইস থেকে সব পুরোনো বার্তা মুছে যাবে'),
+              onTap: () async {
+                Navigator.pop(ctx);
+                final ok = await showDialog<bool>(
+                  context: context,
+                  builder: (dCtx) => AlertDialog(
+                    title: const Text('চ্যাট ক্লিয়ার করবেন?'),
+                    content: const Text('এই কথোপকথনের সকল বার্তা আপনার ডিভাইস থেকে সাফ হয়ে যাবে।'),
+                    actions: [
+                      TextButton(
+                        onPressed: () => Navigator.pop(dCtx, false),
+                        child: const Text('বাতিল'),
+                      ),
+                      FilledButton(
+                        onPressed: () => Navigator.pop(dCtx, true),
+                        style: FilledButton.styleFrom(backgroundColor: Colors.orange),
+                        child: const Text('ক্লিয়ার করুন'),
+                      ),
+                    ],
+                  ),
+                );
+                if (ok == true && mounted) {
+                  final cleared = await provider.clearChat(c.id);
+                  _say(cleared ? 'চ্যাট সফলভাবে ক্লিয়ার হয়েছে' : (provider.lastError ?? 'ব্যর্থ হয়েছে'));
+                }
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.delete_outline, color: Colors.red),
+              title: const Text('কথোপকথন মুছুন'),
+              subtitle: const Text('তালিকা থেকে এই চ্যাটটি মুছে ফেলুন'),
+              onTap: () async {
+                Navigator.pop(ctx);
+                final ok = await showDialog<bool>(
+                  context: context,
+                  builder: (dCtx) => AlertDialog(
+                    title: const Text('কথোপকথন মুছবেন?'),
+                    content: const Text('এই কথোপকথন এবং এর সকল বার্তা তালিকা থেকে মুছে ফেলা হবে।'),
+                    actions: [
+                      TextButton(
+                        onPressed: () => Navigator.pop(dCtx, false),
+                        child: const Text('বাতিল'),
+                      ),
+                      FilledButton(
+                        onPressed: () => Navigator.pop(dCtx, true),
+                        style: FilledButton.styleFrom(backgroundColor: Colors.red),
+                        child: const Text('মুছে ফেলুন'),
+                      ),
+                    ],
+                  ),
+                );
+                if (ok == true && mounted) {
+                  final deleted = await provider.deleteConversation(c.id);
+                  _say(deleted ? 'কথোপকথন মুছে ফেলা হয়েছে' : (provider.lastError ?? 'ব্যর্থ হয়েছে'));
+                }
+              },
+            ),
+          ],
+        ),
       ),
     );
   }

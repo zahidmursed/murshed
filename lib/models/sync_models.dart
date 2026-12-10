@@ -35,11 +35,24 @@ class SyncSettings {
   /// শেষ সফল pull-এর সার্ভার-সময় (delta sync-এর `since`)।
   String? lastSyncAt;
 
+  /// সার্ভার বলেছে অস্থায়ী পাসওয়ার্ড দিয়ে ঢোকা হয়েছে — পরের সুযোগে
+  /// অ্যাকাউন্ট-স্ক্রিনে নিজের পাসওয়ার্ড বদলানো উচিত (২০২৬-১১-১৮)।
+  bool mustChangePassword;
+
   /// অ্যাপ চালু/তালিকায় ফেরার সময় নিজে নিজে সিঙ্ক করার অনুমতি।
   bool autoSync;
 
+  /// ওপেনিং পেজে «শিক্ষক তালিকা ও কল» টাইল দেখানো হবে কি না (ডিফল্ট: হ্যাঁ)।
+  /// সেটিংসের টগল থেকেই বদলানো যায়; লগইন-করা শিক্ষকও চাইলে এটি চালু রাখতে পারেন।
+  bool showTeachersOnHome;
+
   /// শুধু-ওয়াইফাই আপলোড (মাদ্রাসার মোবাইল-ডেটা বাঁচাতে ডিফল্ট: true)।
   bool wifiOnly;
+
+  /// হাজিরা সেভের পরে অনুপস্থিত শিক্ষার্থীর অভিভাবককে WhatsApp নোটিশের
+  /// প্রস্তাব দেখানো হবে কি না (ডিফল্ট: হ্যাঁ)। বন্ধ করলে শুধু স্ক্রিন থেকে
+  /// নিজে খোলা যায় — কিছুই স্বয়ংক্রিয়ভাবে পাঠানো হয় না (WhatsApp-এর নিয়ম)।
+  bool attendanceNotifyPrompt;
 
   /// আগে ব্যবহার-করা সফল সার্ভার-ঠিকানা (নতুন → পুরোনো), সর্বোচ্চ
   /// [maxServerHistory]টি। সার্ভারের IP বদলে গেলে (রাউটার রিস্টার্ট/DHCP) ইউজার
@@ -50,11 +63,31 @@ class SyncSettings {
   /// বোঝা যায় সার্ভার কবে ছিল (সিঙ্ক ব্যর্থ হলেও সার্ভার জীবিত থাকতে পারে)।
   String? lastOkAt;
 
+  /// যে সার্ভারের বিপরীতে ফোনের ডক-অবস্থা (`synced`) যাচাই করা হয়েছে।
+  /// সার্ভার বদলালে (LAN → লাইভ) এই ঠিকানা আলাদা হয় ⇒ একবার পূর্ণ pull করে
+  /// "সার্ভারে নেই" এমন `synced` ছবিগুলো আবার অপেক্ষমাণ করা হয়। না থাকলে
+  /// পুরনো সার্ভারে পাঠানো ৪৬৪০ ছবি নতুন সার্ভারে চিরকাল অনুপস্থিত থাকত।
+  String docsServerUrl;
+
+  /// ডেটা-মার্জ নীতির একবার-চলানো সংস্করণ-চিহ্ন।
+  ///
+  /// `is_edited=1`-এর কারণে আগের বিল্ডগুলো যে ফলাফল-রো নেয়নি, সেগুলোর cursor
+  /// (lastSyncAt) ততদিনে এগিয়ে গেছে — তাই delta-তে আর আসে না। নতুন মার্জ-নীতি
+  /// চালু হলে [currentPullEpoch] একবার বাড়িয়ে পুরো তালিকা ফেরানো হয়।
+  int pullEpoch;
+
+  /// শেষবার সার্ভার-সঙ্গে ডক-মিলন (`verify_docs.php`) সফল হওয়ার সময়।
+  /// দিনে একবারই চলে — প্রতি সিঙ্কে হাজারো ডকের তালিকা পাঠানোর দরকার নেই।
+  String? verifyAt;
+
+  /// বর্তমান ডেটা-মার্জ সংস্করণ। নতুন একবার-পূর্ণ-pull দরকার হলে বাড়ান।
+  static const int currentPullEpoch = 1;
+
   /// সংরক্ষিত ইতিহাসের সর্বোচ্চ আইটেম।
   static const int maxServerHistory = 5;
 
   SyncSettings({
-    this.serverUrl = 'http://192.168.100.119/Jamiatussunnah_apps',
+    this.serverUrl = 'https://jamiatussunnah.charkamlapurmadrasa.com',
     this.email = '',
     this.token = '',
     this.teacherName = '',
@@ -63,10 +96,16 @@ class SyncSettings {
     this.role = 'teacher',
     this.deviceId = '',
     this.lastSyncAt,
+    this.mustChangePassword = false,
     this.autoSync = true,
+    this.showTeachersOnHome = true,
     this.wifiOnly = true,
+    this.attendanceNotifyPrompt = true,
     this.serverHistory = const [],
     this.lastOkAt,
+    this.docsServerUrl = '',
+    this.pullEpoch = 0,
+    this.verifyAt,
   });
 
   /// একটি কার্যকর ঠিকানা মনে রাখে — **নতুনটি সর্বোচ্চে**, তারপর বর্তমান,
@@ -102,7 +141,8 @@ class SyncSettings {
     // তাই শুধু ওখানে মুছলে না-লগইন করা ফোনে প্লেইনটেক্সট থেকে যেত।
     unawaited(prefs.remove('sync.savedPassword'));
     return SyncSettings(
-      serverUrl: prefs.getString(_kServerUrl) ?? 'http://192.168.100.119/Jamiatussunnah_apps',
+      serverUrl: prefs.getString(_kServerUrl) ??
+          'https://jamiatussunnah.charkamlapurmadrasa.com',
       email: prefs.getString(_kEmail) ?? '',
       token: prefs.getString(_kToken) ?? '',
       teacherName: prefs.getString(_kTeacherName) ?? '',
@@ -111,8 +151,11 @@ class SyncSettings {
       role: prefs.getString(_kRole) ?? 'teacher',
       deviceId: prefs.getString(_kDeviceId) ?? '',
       lastSyncAt: prefs.getString(_kLastSyncAt),
+      mustChangePassword: prefs.getBool(_kMustChangePassword) ?? false,
       autoSync: prefs.getBool(_kAutoSync) ?? true,
+      showTeachersOnHome: prefs.getBool(_kShowTeachersOnHome) ?? true,
       wifiOnly: prefs.getBool(_kWifiOnly) ?? true,
+      attendanceNotifyPrompt: prefs.getBool(_kAttendanceNotify) ?? true,
       // ফাঁকা/ফাঁকা-স্পেস এন্ট্রি বাদ — ইতিহাস-চিপে ভাঙা লিংক দেখাবে না
       serverHistory: (prefs.getStringList(_kServerHistory) ?? const <String>[])
           .map((e) => e.trim())
@@ -121,6 +164,9 @@ class SyncSettings {
           .take(SyncSettings.maxServerHistory)
           .toList(),
       lastOkAt: prefs.getString(_kLastOkAt),
+      docsServerUrl: prefs.getString(_kDocsServerUrl) ?? '',
+      pullEpoch: prefs.getInt(_kPullEpoch) ?? 0,
+      verifyAt: prefs.getString(_kVerifyAt),
     );
   }
 
@@ -139,10 +185,16 @@ class SyncSettings {
     await prefs.setString(_kRole, role);
     await prefs.setString(_kDeviceId, deviceId);
     if (lastSyncAt != null) await prefs.setString(_kLastSyncAt, lastSyncAt!);
+    await prefs.setBool(_kMustChangePassword, mustChangePassword);
     await prefs.setBool(_kAutoSync, autoSync);
+    await prefs.setBool(_kShowTeachersOnHome, showTeachersOnHome);
     await prefs.setBool(_kWifiOnly, wifiOnly);
+    await prefs.setBool(_kAttendanceNotify, attendanceNotifyPrompt);
     await prefs.setStringList(_kServerHistory, serverHistory);
     if (lastOkAt != null) await prefs.setString(_kLastOkAt, lastOkAt!);
+    await prefs.setString(_kDocsServerUrl, docsServerUrl);
+    await prefs.setInt(_kPullEpoch, pullEpoch);
+    await prefs.setString(_kVerifyAt, verifyAt ?? '');
   }
 
   /// লগআউট — সার্ভার-টোকেন মুছে ফেলে (সার্ভার-ঠিকানা/পছন্দ থাকে)।
@@ -152,11 +204,13 @@ class SyncSettings {
     teacherName = '';
     role = 'teacher';
     lastSyncAt = null;
+    mustChangePassword = false;
     await prefs.remove(_kToken);
     await prefs.remove(_kEmail);
     await prefs.remove(_kTeacherName);
     await prefs.remove(_kRole);
     await prefs.remove(_kLastSyncAt);
+    await prefs.remove(_kMustChangePassword);
   }
 
   /// এই ফোনের জন্য স্থায়ী ডিভাইস-আইডি (একবার তৈরি, তারপর অপরিবর্তিত)।
@@ -180,10 +234,16 @@ class SyncSettings {
   static const _kRole = 'sync.role';
   static const _kDeviceId = 'sync.deviceId';
   static const _kLastSyncAt = 'sync.lastSyncAt';
+  static const _kMustChangePassword = 'sync.mustChangePassword';
   static const _kAutoSync = 'sync.autoSync';
+  static const _kShowTeachersOnHome = 'home.showTeachers';
   static const _kWifiOnly = 'sync.wifiOnly';
+  static const _kAttendanceNotify = 'attendance.notifyPrompt';
   static const _kServerHistory = 'sync.serverHistory';
   static const _kLastOkAt = 'sync.lastOkAt';
+  static const _kDocsServerUrl = 'sync.docsServerUrl';
+  static const _kPullEpoch = 'sync.pullEpoch';
+  static const _kVerifyAt = 'sync.verifyAt';
 }
 
 /// ping.php-এর রেসপন্স — সার্ভার/ডাটাবেজ সচল কি না।
@@ -239,8 +299,7 @@ class SyncProgress {
   bool get isIdle => total <= 0;
 
   /// ০..১ — অজানা হলে 0 (indeterminate বার দেখাতে UI এটা ফাঁকা রাখে)।
-  double get fraction =>
-      isIdle ? 0 : (done / total).clamp(0.0, 1.0).toDouble();
+  double get fraction => isIdle ? 0 : (done / total).clamp(0.0, 1.0).toDouble();
 
   /// `৩/২৫` — ব্যাজে দেখানোর ছোট পাঠ।
   String get counter => isIdle ? '' : '$done/$total';
@@ -435,10 +494,15 @@ class LoginResult {
   final String token;
   final String name;
   final String role;
+
+  /// অস্থায়ী পাসওয়ার্ড ইস্যু হয়েছে — নিজের পাসওয়ার্ড বদলানো বাকি।
+  final bool mustChangePassword;
+
   const LoginResult({
     required this.token,
     required this.name,
     required this.role,
+    this.mustChangePassword = false,
   });
 }
 
@@ -482,7 +546,8 @@ class PushTeachersResult {
 class PushTeacherDocResult {
   final bool skipped;
   final String storagePath;
-  const PushTeacherDocResult({required this.skipped, required this.storagePath});
+  const PushTeacherDocResult(
+      {required this.skipped, required this.storagePath});
 }
 
 /// push_doc.php-এর রেসপন্স। [skipped] = একই ছবি (sha256) আগেই সার্ভারে আছে।
@@ -490,6 +555,18 @@ class PushDocResult {
   final bool skipped;
   final String storagePath;
   const PushDocResult({required this.skipped, required this.storagePath});
+}
+
+/// verify_docs.php-এর রেসপন্স — 'dakhila|TYPE' কী-র সেট।
+///
+/// কী-ফরম্যাট ডেটাবেজের `_docKey`-এর হুবহু অনুলিপি, তাই যাচাই-ফল সরাসরি
+/// `markDocSynced`/`requeueDoc`-এ বসানো যায়।
+class VerifyDocsResult {
+  final Set<String> present;
+  final Set<String> missing;
+  const VerifyDocsResult({this.present = const {}, this.missing = const {}});
+
+  static String key(String dakhila, String docType) => '$dakhila|$docType';
 }
 
 /// push_students.php-এর রেসপন্স।
@@ -552,4 +629,85 @@ class SyncReport {
     if (note != null && note!.isNotEmpty) parts.add(note!);
     return parts.isEmpty ? 'সব সিঙ্ক হয়ে আছে ✓' : parts.join(' • ');
   }
+}
+
+/// `me.php`-এর ইউজার-সারসংক্ষেপ (২০২৬-১১-১৮)।
+class AccountProfile {
+  final String id;
+  final String email;
+  final String username;
+  final String fullName;
+  final String role;
+  final bool mustChangePassword;
+  final String lastLoginAt;
+  final String lastLoginIp;
+  final String createdAt;
+
+  const AccountProfile({
+    required this.id,
+    required this.email,
+    required this.username,
+    required this.fullName,
+    required this.role,
+    required this.mustChangePassword,
+    required this.lastLoginAt,
+    required this.lastLoginIp,
+    required this.createdAt,
+  });
+
+  bool get isAdmin => role == 'admin';
+
+  /// JSON → মডেল (pure — টেস্টে সরাসরি ডাকা যায়)।
+  factory AccountProfile.fromJson(Map<String, dynamic> m) {
+    final u = m['user'] is Map ? (m['user'] as Map).cast<String, dynamic>() : m;
+    return AccountProfile(
+      id: '${u['id'] ?? ''}',
+      email: '${u['email'] ?? ''}',
+      username: '${u['username'] ?? ''}',
+      fullName: '${u['full_name'] ?? ''}',
+      role: '${u['role'] ?? 'teacher'}',
+      mustChangePassword: (u['must_change_password'] ?? 0) == 1 ||
+          u['must_change_password'] == true,
+      lastLoginAt: '${u['last_login_at'] ?? ''}',
+      lastLoginIp: '${u['last_login_ip'] ?? ''}',
+      createdAt: '${u['created_at'] ?? ''}',
+    );
+  }
+}
+
+/// `account_sessions.php`-এর একটি সেশন (পূর্ণ টোকেন কখনো আসে না)।
+class AccountSession {
+  final String key;
+  final String label;
+  final String deviceId;
+  final String android;
+  final String appVersion;
+  final String lastSeenAt;
+  final String expiresAt;
+  final bool online;
+  final bool current;
+
+  const AccountSession({
+    required this.key,
+    required this.label,
+    required this.deviceId,
+    required this.android,
+    required this.appVersion,
+    required this.lastSeenAt,
+    required this.expiresAt,
+    required this.online,
+    required this.current,
+  });
+
+  factory AccountSession.fromJson(Map<String, dynamic> m) => AccountSession(
+        key: '${m['key'] ?? ''}',
+        label: '${m['label'] ?? ''}',
+        deviceId: '${m['device_id'] ?? ''}',
+        android: '${m['android'] ?? ''}',
+        appVersion: '${m['app_version'] ?? ''}',
+        lastSeenAt: '${m['last_seen_at'] ?? ''}',
+        expiresAt: '${m['expires_at'] ?? ''}',
+        online: m['online'] == true,
+        current: m['current'] == true,
+      );
 }

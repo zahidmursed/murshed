@@ -35,6 +35,11 @@ class Student {
   int isCaptured;
   int totalDocs;
 
+  /// v30: admin-নিয়ন্ত্রিত অন/অফ স্ট্যাটাস — `active`/`inactive`/`left`/
+  /// `graduated`/`transferred`/`suspended`। **সার্ভারই কর্তা**; এখানে কেবল
+  /// পড়া হয় (toMap-এ নেই, তাই লোকাল এডিট/ইমপোর্ট এটি মুছে দেয় না)।
+  final String status;
+
   Student({
     required this.dakhila,
     required this.stuName,
@@ -66,7 +71,29 @@ class Student {
     this.imagePath,
     this.isCaptured = 0,
     this.totalDocs = 0,
+    this.status = 'active',
   });
+
+  /// শ্রেণিতে সক্রিয় (তালিকা/হাজিরায় গণ্য) কি না।
+  bool get isActive => status == 'active';
+
+  /// UI-তে দেখানোর বাংলা লেবেল; সক্রিয় হলে খালি (ব্যাজ লাগে না)।
+  String get statusLabel {
+    switch (status) {
+      case 'inactive':
+        return 'নিষ্ক্রিয়';
+      case 'left':
+        return 'চলে গেছে';
+      case 'graduated':
+        return 'তাকমিল';
+      case 'transferred':
+        return 'স্থানান্তরিত';
+      case 'suspended':
+        return 'বহিষ্কৃত';
+      default:
+        return '';
+    }
+  }
 
   /// খালি অংশ বাদ দিয়ে ঠিকানার অংশগুলো কমা দিয়ে জোড়া।
   String get addressFull => [
@@ -106,6 +133,7 @@ class Student {
     String? fatherNameAr,
     String? motherNameEn,
     String? motherNameAr,
+    String? status,
   }) {
     return Student(
       dakhila: dakhila,
@@ -138,6 +166,7 @@ class Student {
       imagePath: imagePath,
       isCaptured: isCaptured,
       totalDocs: totalDocs,
+      status: status ?? this.status,
     );
   }
 

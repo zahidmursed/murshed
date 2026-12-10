@@ -1,7 +1,7 @@
 name: jamiatussunnah_apps
 description: Camera app that saves image by DAKHILA value
 publish_to: 'none'
-version: 2.1.2+86
+version: 2.1.20+112
 environment:
   sdk: '>=3.0.0 <4.0.0'
 
@@ -27,6 +27,8 @@ dependencies:
   # APK ডাউনলোডে sha256 যাচাই — অ্যাপটি নিজেই হিসাব করে, তাই সার্ভারে আলাদা কিছু রাখার দরকার নেই।
   crypto: ^3.0.7
   flutter_webrtc: ^1.6.3
+  # Pusher Channels — লাইভ সার্ভারে রিয়েলটাইম চ্যাট (পোলিং ফলব্যাক অটো)
+  pusher_channels_flutter: ^2.1.0
 dev_dependencies:
   flutter_test:
     sdk: flutter

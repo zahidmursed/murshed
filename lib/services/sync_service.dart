@@ -1,8 +1,7 @@
 import 'dart:io';
 
 import 'package:crypto/crypto.dart';
-import 'package:flutter/foundation.dart'
-    show ChangeNotifier, debugPrint;
+import 'package:flutter/foundation.dart' show ChangeNotifier, debugPrint;
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -124,13 +123,33 @@ class SyncService extends ChangeNotifier {
   int _studentCount = 0;
   int get studentCount => _studentCount;
 
+  /// pull-এ ছাত্র-তালিকা যতবার সত্যিই বদলেছে (নতুন/আপডেট/ফলাফল-মার্জ)।
+  /// ListScreen এই সংখ্যা বদলালেই DB থেকে তালিকা আবার পড়ে — নাহলে অটো-সিঙ্কের
+  /// পরেও পর্দায় পুরোনো মান আটকে থাকত (লাইভ ফলাফল-আপডেটের মূল অভিযোগ)।
+  int _studentsRev = 0;
+  int get studentsRev => _studentsRev;
+
   List<Map<String, dynamic>> _logs = [];
   List<Map<String, dynamic>> get recentLogs => List.unmodifiable(_logs);
 
   DateTime? _lastAutoAttempt;
 
-  SyncApi get _api =>
-      SyncApi(baseUrl: _settings.serverUrl, token: _settings.token);
+  /// **সংযোগ-পুনর্ব্যবহারকারী** একটাই SyncApi — `_api`-তে প্রতিবার নতুন
+  /// অবজেক্ট বানালে ভেতরের HttpClient-ও নতুন হতো, অর্থাৎ keep-alive লাভ
+  /// শূন্য। ঠিকানা/টোকেন বদলালে পুরোনোটা [SyncApi.dispose] করে নতুন বানানো
+  /// হয় (পুরোনো সার্ভারের সংযোগ ঝুলে থাকে না)।
+  SyncApi? _apiCache;
+  String _apiCacheKey = '';
+
+  SyncApi get _api {
+    final key = '${_settings.serverUrl}|${_settings.token}';
+    final old = _apiCache;
+    if (old != null && key == _apiCacheKey) return old;
+    old?.dispose();
+    _apiCache = SyncApi(baseUrl: _settings.serverUrl, token: _settings.token);
+    _apiCacheKey = key;
+    return _apiCache!;
+  }
 
   bool get isConfigured => _settings.isLoggedIn;
 
@@ -174,13 +193,31 @@ class SyncService extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// ওপেনিং পেজের «শিক্ষক তালিকা ও কল» টাইল দেখানো/লুকানো।
+  Future<void> setShowTeachersOnHome(bool value) async {
+    _settings.showTeachersOnHome = value;
+    await _settings.save(_prefs);
+    notifyListeners();
+  }
+
+  /// হাজিরা সেভের পরে অনুপস্থিত অভিভাবককে WhatsApp নোটিশের প্রস্তাব।
+  Future<void> setAttendanceNotifyPrompt(bool value) async {
+    _settings.attendanceNotifyPrompt = value;
+    await _settings.save(_prefs);
+    notifyListeners();
+  }
+
   /// সংযোগ পরীক্ষা (লগইন ছাড়াও চলে — ping.php)।
   /// সফল হলে ঠিকানাটি ইতিহাসে মনে রাখা হয় (সার্ভারের IP বদলালে সাহায্য করে)।
   Future<PingResult> testConnection(String rawUrl) async {
     final api = SyncApi(baseUrl: rawUrl);
-    final res = await api.ping();
-    await _rememberServer(res.ok ? rawUrl : null, res.stamp());
-    return res;
+    try {
+      final res = await api.ping();
+      await _rememberServer(res.ok ? rawUrl : null, res.stamp());
+      return res;
+    } finally {
+      api.dispose();
+    }
   }
 
   /// সার্ভার সফল হলে ঠিকানা ইতিহাসে বসানো + `lastOkAt` হালনাগাদ।
@@ -222,13 +259,16 @@ class SyncService extends ChangeNotifier {
     PingResult? ping;
     String? pingError;
     if (s.serverUrl.trim().isNotEmpty) {
+      final pingApi = SyncApi(baseUrl: s.serverUrl);
       try {
-        ping = await SyncApi(baseUrl: s.serverUrl).ping();
+        ping = await pingApi.ping();
         await _rememberServer(s.serverUrl, ping.stamp());
       } on SyncApiException catch (e) {
         pingError = e.message;
       } catch (e) {
         pingError = 'সংযোগ ব্যর্থ: $e';
+      } finally {
+        pingApi.dispose();
       }
     }
 
@@ -281,17 +321,24 @@ class SyncService extends ChangeNotifier {
       throw const SyncApiException(0, 'NO_SERVER', 'সার্ভারের ঠিকানা দিন');
     }
     final api = SyncApi(baseUrl: base);
-    // আগে ping — লগইনের ভুল কেন ব্যর্থ হলো তা স্পষ্ট হয়
-    await api.ping();
-    // device_id যোগ করা হয়েছে যাতে অ্যাডমিন-প্যানেলে কোন ফোন থেকে
-    // লগইন করেছে তা দেখা যায় (সার্ভার ডিভাইস-তথ্যও লগইনের সাথে যায়)।
-    final res = await api.login(email.trim(), password,
-        deviceId: _settings.deviceId);
+    final LoginResult res;
+    try {
+      // আগে ping — লগইনের ভুল কেন ব্যর্থ হলো তা স্পষ্ট হয়
+      await api.ping();
+      // device_id যোগ করা হয়েছে যাতে অ্যাডমিন-প্যানেলে কোন ফোন থেকে
+      // লগইন করেছে তা দেখা যায় (সার্ভার ডিভাইস-তথ্যও লগইনের সাথে যায়)।
+      res =
+          await api.login(email.trim(), password, deviceId: _settings.deviceId);
+    } finally {
+      api.dispose();
+    }
     _settings.serverUrl = base;
     _settings.email = email.trim();
     _settings.token = res.token;
     _settings.teacherName = res.name;
     _settings.role = res.role;
+    // অস্থায়ী পাসওয়ার্ড দিয়ে ঢুকলে নিজের পাসওয়ার্ড বদলানোর তাগাদা দেখাব
+    _settings.mustChangePassword = res.mustChangePassword;
     // লগইন সফল — এই ঠিকানা ভবিষ্যতের জন্য মনে রাখা হল (IP বদলালে কাজে লাগবে)
     _settings.rememberServer(base);
     _settings.lastOkAt = DateTime.now().toIso8601String();
@@ -311,12 +358,84 @@ class SyncService extends ChangeNotifier {
   }
 
   /// লগআউট — টোকেন বাদ। ছবি/ডেটা কিছুই মোছে না (অফলাইন অ্যাপ আগের মতো চলে)।
+  ///
+  /// সার্ভারকে "এই টোকেন বাতিল" জানানোর চেষ্টা হয় (best-effort, ছোট সময়সীমা) —
+  /// নেট না থাকলেও লগআউট কখনো আটকাবে না (টোকেন সার্ভারে মেয়াদ পর্যন্ত থাকলেও
+  /// অ্যাপ আর ব্যবহার করে না)।
   Future<void> logout() async {
+    if (_settings.token.isNotEmpty && _settings.serverUrl.isNotEmpty) {
+      try {
+        await _api.logoutRemote();
+      } catch (_) {
+        // অফলাইন/সার্ভার-নিষ্ক্রিয় — স্থানীয় লগআউটই যথেষ্ট
+      }
+    }
+    _apiCache?.dispose();
+    _apiCache = null;
+    _apiCacheKey = '';
     await _settings.clearSession(_prefs);
     _phase = SyncPhase.notConfigured;
     _status = '';
     _lastError = '';
     notifyListeners();
+  }
+
+  // ---------------------------------------------------------------------
+  // অ্যাকাউন্ট ও প্রোফাইল (২০২৬-১১-১৮)
+  // ---------------------------------------------------------------------
+
+  /// সার্ভার থেকে নিজের প্রোফাইল (me.php)।
+  Future<AccountProfile> loadAccount() async {
+    final p = await _api.me();
+    // সার্ভার-অবস্থাই চূড়ান্ত — তাগাদা-ফ্ল্যাগ মিলিয়ে নেওয়া হয়
+    if (_settings.mustChangePassword != p.mustChangePassword) {
+      _settings.mustChangePassword = p.mustChangePassword;
+      await _settings.save(_prefs);
+      notifyListeners();
+    }
+    return p;
+  }
+
+  /// নাম বদল — সফল হলে লোকাল সেটিংসেও হালনাগাদ (হোম/হেডারে সাথে সাথে দেখা যায়)।
+  Future<void> updateAccountName(String fullName) async {
+    final name = fullName.trim();
+    if (name.isEmpty) {
+      throw const SyncApiException(0, 'ARGS', 'নাম খালি রাখা যাবে না');
+    }
+    await _api.updateName(name);
+    _settings.teacherName = name;
+    await _settings.save(_prefs);
+    notifyListeners();
+  }
+
+  /// নিজের পাসওয়ার্ড বদল। সফলে [SyncSettings.mustChangePassword] মুছে যায়
+  /// এবং পরের লগইনের অটো-ফিলের জন্য নতুন পাসওয়ার্ড (Keystore-এ) সংরক্ষিত হয়।
+  /// ফেরত = বাতিল হওয়া অন্য-ডিভাইসের সংখ্যা।
+  Future<int> changeAccountPassword({
+    required String current,
+    required String next,
+  }) async {
+    final revoked = await _api.changePassword(current: current, next: next);
+    _settings.mustChangePassword = false;
+    _settings.savedPasswordCipher = await GallerySaver.secureStore(next) ?? '';
+    await _settings.save(_prefs);
+    notifyListeners();
+    return revoked;
+  }
+
+  Future<List<AccountSession>> loadAccountSessions() => _api.accountSessions();
+
+  Future<void> revokeAccountSession({String key = '', String deviceId = ''}) =>
+      _api.revokeAccountSession(key: key, deviceId: deviceId);
+
+  /// লগইন ছাড়া রিসেট-আবেদন (লগইন-স্ক্রিনের "পাসওয়ার্ড ভুলে গেছেন")।
+  Future<String> requestPasswordReset(String email) async {
+    final api = SyncApi(baseUrl: _settings.serverUrl);
+    try {
+      return await api.requestPasswordReset(email);
+    } finally {
+      api.dispose();
+    }
   }
 
   // ---------------------------------------------------------------------
@@ -397,18 +516,29 @@ class SyncService extends ChangeNotifier {
     await refresh();
   }
 
+  /// ব্যবহারকারী "সব আবার চেষ্টা" চাপলে — ব্যর্থ ডকের ব্যাকঅফ/সীমা মুছে
+  /// আবার কিউতে ফেলা (`synced`/`skipped`-এ হাত পড়ে না)।
+  Future<int> retryFailedDocs() async {
+    final n = await _db.clearDocBlocks();
+    await refresh();
+    return n;
+  }
+
+  /// "ব্যর্থ" তালিকার রো — দাখিলা · ডক-টাইপ · কারণ · চেষ্টা · পরের সময়।
+  Future<List<Map<String, Object?>>> problemDocs({int limit = 100}) =>
+      _db.getProblemDocs(limit: limit);
+
   /// সার্ভারে পৌঁছানো যায় কি না (TCP-সংযোগ পরীক্ষা, ৪ সেকেন্ড)।
   Future<bool> serverReachable() async {
     if (_settings.serverUrl.isEmpty) return false;
     final uri = Uri.tryParse(_settings.serverUrl);
     final host = uri?.host ?? '';
     if (host.isEmpty) return false;
-    final port = uri?.hasPort == true
-        ? uri!.port
-        : (uri?.scheme == 'https' ? 443 : 80);
+    final port =
+        uri?.hasPort == true ? uri!.port : (uri?.scheme == 'https' ? 443 : 80);
     try {
-      final socket = await Socket.connect(host, port,
-          timeout: const Duration(seconds: 4));
+      final socket =
+          await Socket.connect(host, port, timeout: const Duration(seconds: 4));
       socket.destroy();
       return true;
     } catch (_) {
@@ -442,7 +572,14 @@ class SyncService extends ChangeNotifier {
       final ifaces = await NetworkInterface.list(
           type: InternetAddressType.IPv4, includeLoopback: false);
       const prefixes = [
-        'rmnet', 'r_rmnet', 'ccmni', 'ccnxi', 'pdp', 'mobile', 'wwan', 'gbr',
+        'rmnet',
+        'r_rmnet',
+        'ccmni',
+        'ccnxi',
+        'pdp',
+        'mobile',
+        'wwan',
+        'gbr',
       ];
       return ifaces.any((i) {
         final n = i.name.toLowerCase();
@@ -474,7 +611,8 @@ class SyncService extends ChangeNotifier {
       // অটো-সিঙ্ক চুপচাপ ব্যর্থ — ইউজার চাইলে নিজে চালাবেন
     }
   }
-/// সম্পূর্ণ সিঙ্ক: সার্ভারের হালনাগাদ নামানো → অপেক্ষমাণ ছবি পাঠানো।
+
+  /// সম্পূর্ণ সিঙ্ক: সার্ভারের হালনাগাদ নামানো → অপেক্ষমাণ ছবি পাঠানো।
   /// [uploadStudents] true হলে (admin) পুরো তালিকা সার্ভারে বসানো হয়।
   /// [replaceStudents] true হলে সার্ভারের তালিকা এই ফোনের তালিকায় বদলে যায়।
   /// [force] true হলে "শুধু ওয়াইফাই" নিয়ম উপেক্ষা করা হয় (ম্যানুয়াল চাপ)।
@@ -532,6 +670,7 @@ class SyncService extends ChangeNotifier {
     var teacherListSent = 0; // সার্ভারে পাঠানো শিক্ষক-সারি (নাম-তালিকা)
     var teacherDocSent = 0, teacherDocFailed = 0; // ডকুমেন্ট (ভোটার আইডি/ফরম)
     var teacherDocsTouched = 0; // pull-এ বসানো ডক-রো
+    var auditRequeued = 0; // নতুন সার্ভারে নেই বলে আবার অপেক্ষমাণ ছবি
     var note = '';
 
     try {
@@ -541,13 +680,47 @@ class SyncService extends ChangeNotifier {
         _status = 'সার্ভার থেকে তালিকা নামছে…';
         _step(_status);
         notifyListeners();
-        final res = await api.pull(since: _settings.lastSyncAt);
+        // ফোনের `synced` ডক-অবস্থা কোন সার্ভারের বিপরীতে? সার্ভার বদলালে
+        // (LAN → লাইভ) একবার **পূর্ণ** pull দরকার — delta-তে বাদ পড়া রো
+        // দেখে "সার্ভারে নেই" বোঝা যায় না।
+        final auditDocs = _settings.docsServerUrl != _settings.serverUrl;
+        // SS: নতুন ফলাফল-মার্জ নীতির আগে is_edited=1-এর কারণে বাদ পড়া রো-র
+        // cursor (lastSyncAt) এগিয়ে গেছে — delta-তে সেগুলো আর আসে না। তাই
+        // pullEpoch বাড়ালে একবার **পূর্ণ** pull (since=null) করি।
+        final epochPull = _settings.pullEpoch < SyncSettings.currentPullEpoch;
+        final res = await api.pull(
+            since: (auditDocs || epochPull) ? null : _settings.lastSyncAt);
         final st = await _db.applyServerStudents(res.students);
         added = st.added;
         updated = st.updated;
         conflicts = st.conflicts;
+        if (st.added + st.updated > 0) {
+          _studentsRev++;
+          // তালিকায় নতুন/আপডেটেড ছাত্র এল — NO_STUDENT-এ আটকা ডক আবার
+          // চেষ্টার যোগ্য (আগে সার্ভারে ছাত্রটাই ছিল না)।
+          await _clearNoStudentBlocks('pull');
+        }
         pulledStudents = res.students.length;
         pulledDocs = await _db.applyServerDocuments(res.documents);
+        if (auditDocs) {
+          // পূর্ণ pull-এ সার্ভারের সব ডক-রেজিস্ট্রি আসে — তার সঙ্গে মিলিয়ে
+          // যেগুলো এখানে নেই অথচ ফোনে `synced`, সেগুলো আবার পাঠানোর তালিকায়।
+          final serverKeys = <String>{
+            for (final r in res.documents)
+              if (r['deleted_at'] == null)
+                '${r['dakhila']}|${'${r['doc_type'] ?? ''}'.toUpperCase()}'
+          };
+          auditRequeued = await _db.requeueSyncedDocsNotOnServer(serverKeys);
+          _settings.docsServerUrl = _settings.serverUrl;
+          // সার্ভার বদলেছে — মিল-যাচাইও এখনই একবার চালানো উচিত (নতুন
+          // সার্ভারে কোন ছবি সত্যিই আছে তা দিন-পুরনো ছাপে জানা যায় না)।
+          _settings.verifyAt = null;
+          if (auditRequeued > 0) {
+            note = '$auditRequeued টি পুরনো ছবি এই সার্ভারে নেই — '
+                'আবার পাঠানোর তালিকায়';
+            await refresh(); // pending-সংখ্যা/বার এখনই সঠিক দেখাবে
+          }
+        }
         // শিক্ষক-তালিকা + ছবির মেটাডেটা (v16) — সার্ভার থেকে আসা `cloud`
         // রেকর্ড `download` বাটনে দেখায়, নতুন শিক্ষক তালিকায় জুড়ে যায়
         if (res.teachers.isNotEmpty) {
@@ -558,10 +731,16 @@ class SyncService extends ChangeNotifier {
         // শিক্ষকের ডকুমেন্ট (v17) — ভোটার আইডি/ফরম
         if (res.teacherDocs.isNotEmpty) {
           final t = _teachers;
-          teacherDocsTouched = t != null ? await t.applyServerDocs(res.teacherDocs) : 0;
+          teacherDocsTouched =
+              t != null ? await t.applyServerDocs(res.teacherDocs) : 0;
         }
-        if (res.now.isNotEmpty) {
-          _settings.lastSyncAt = res.now;
+        if (res.now.isNotEmpty) _settings.lastSyncAt = res.now;
+        if (epochPull && res.now.isNotEmpty) {
+          _settings.pullEpoch = SyncSettings.currentPullEpoch;
+        }
+        // docsServerUrl (ডক-অডিটের ছাপ) কমপক্ষে একবার সংরক্ষণ হোক —
+        // নইলে প্রতি সিঙ্কে পূর্ণ pull + অডিট আবার চলবে।
+        if (res.now.isNotEmpty || auditDocs || epochPull) {
           await _settings.save(_prefs);
         }
       }
@@ -571,13 +750,36 @@ class SyncService extends ChangeNotifier {
         _status = 'তালিকা সার্ভারে পাঠানো হচ্ছে…';
         _step(_status, total: 1);
         notifyListeners();
+        // সার্ভারে আগে তালিকা ছিল কি না। ফাঁকা (নতুন লাইভ) হলে এই ফোনে
+        // `synced` হয়ে-থাকা ছবিগুলোও ওখানে যায়নি — নিচে সেগুলো আবার
+        // অপেক্ষমাণ করি। ping-এ students-সংখ্যা আসে, তাই আলাদা কল লাগে না।
+        var serverWasEmpty = false;
+        try {
+          serverWasEmpty = (await api.ping()).students == 0;
+        } catch (_) {
+          // ping ব্যর্থ — তালিকা-পুশই আসল কাজ; requeue-সিদ্ধান্ত বাদ
+        }
         final rows = await _db.getStudentsForUpload();
-        final result = await _pushStudentsInChunks(api, rows, replaceStudents, task: task);
-        note = 'তালিকা: ${result.upserted} টি ওঠেছে'
+        final result =
+            await _pushStudentsInChunks(api, rows, replaceStudents, task: task);
+        final listNote = 'তালিকা: ${result.upserted} টি ওঠেছে'
             '${result.deactivated > 0 ? ', ${result.deactivated} নিষ্ক্রিয়' : ''}'
             '${result.failed.isNotEmpty ? ', ব্যর্থ ${result.failed.length}' : ''}';
+        note = note.isEmpty ? listNote : '$note • $listNote';
         if (result.upserted > 0) {
           await _db.markAllStudentsSynced(_settings.lastSyncAt);
+          // নতুন সার্ভারে সব ছবি কার্যত "পাঠানো নেই", যদিও ফোনের হিসাবে
+          // `synced` — তাই আবার upload-অপেক্ষমাণ করি (sha256-ডেডাপে
+          // সার্ভার-পক্ষে একই ছবি দুবার জমে না)।
+          if (serverWasEmpty) {
+            final requeued = await _db.requeueSyncedDocs();
+            if (requeued > 0) {
+              note += ' • $requeued টি পুরনো ছবি আবার পাঠানোর তালিকায়';
+              await refresh(); // pending-সংখ্যা/বার এখনই সঠিক দেখাবে
+            }
+          }
+          // তালিকা এখন সার্ভারে — আগে NO_STUDENT-এ ব্যর্থ ছবিগুলো আবার যাবে
+          await _clearNoStudentBlocks('তালিকা-পুশ');
         }
         _tick(1, 1);
       }
@@ -591,7 +793,8 @@ class SyncService extends ChangeNotifier {
     // ---- ৩. আপলোড আলাদা ধাপে — pull ব্যর্থ হলেও ফোনের ছবি পাঠানোর
     //         চেষ্টা হয় (নইলে নেট-ঝাঁকুনিতে ছবি দিনের পর দিন আটকে থাকত)।
     if (!_lastError.contains('সেশন শেষ')) {
-      final up = await _uploadPending(api, force: force, startNote: note, task: task);
+      final up =
+          await _uploadPending(api, force: force, startNote: note, task: task);
       uploaded = up.uploaded;
       skipped = up.skipped;
       failed = up.failed;
@@ -636,6 +839,51 @@ class SyncService extends ChangeNotifier {
       note = 'শিক্ষক-ডক: $teacherDocsTouched টি নতুন তথ্য সার্ভার থেকে এসেছে';
     }
 
+    // ---- ৪. সার্ভার-সঙ্গে ডক-মিলন (দিনে একবার) ----
+    // ফোনের `synced` ছাপ আর সার্ভারের বাস্তবতা মিলিয়ে নেওয়া: সার্ভারে
+    // না-থাকা ছবি আবার কিউতে, অথচ সার্ভারে-থাকা "ব্যর্থ" ডক সরাসরি synced।
+    // নতুন করে কিউতে-আসা ছবিগুলো একই সিঙ্কেই আরেক পাসে পাঠানোর চেষ্টা হয়।
+    if (!_lastError.contains('সেশন শেষ')) {
+      final v = await _verifyDocs(api, task: task);
+      if (v.checked > 0) {
+        final info = 'মিল-যাচাই: ${v.checked} টি ডক'
+            '${v.requeued > 0 ? ' · ${v.requeued} টি সার্ভারে নেই (আবার পাঠানো হবে)' : ''}'
+            '${v.marked > 0 ? ' · ${v.marked} টি সার্ভারে ছিল (synced)' : ''}';
+        note = note.isEmpty ? info : '$note • $info';
+      }
+      if (v.requeued > 0) {
+        _phase = SyncPhase.uploading;
+        final again = await _uploadPending(api,
+            force: force, startNote: note, task: task);
+        uploaded += again.uploaded;
+        skipped += again.skipped;
+        failed += again.failed;
+        noStudent += again.noStudent;
+        note = again.note;
+        if (again.error != null) _lastError = again.error!;
+      }
+    }
+
+    // নীরব-ব্যর্থতা নজর: ফোনের হিসাবে সব ছবি `synced`, অথচ এই সার্ভারে
+    // তালিকাই নেই — নতুন সার্ভারে ঢুকে "এখন সিঙ্ক করুন" চাপলে ঠিক এটাই হয়
+    // (ছবি আসলে কোথাও যায় না, কোনো ব্যর্থতাও দেখায় না)। ইউজারকে স্পষ্ট
+    // পথ দেখাই, নইলে "সব সিঙ্ক হয়ে আছে" ভ্রান্ত বার্তায় আটকে থাকেন।
+    if (!_lastError.contains('সেশন শেষ')) {
+      try {
+        final c = await _db.docSyncCounts();
+        if ((c['pending'] ?? 0) == 0 && (c['synced'] ?? 0) > 0) {
+          final p = await api.ping();
+          if (p.students == 0 && _studentCount > 0) {
+            const msg = 'সার্ভারে ছাত্র-তালিকা নেই — প্রধানের ফোন থেকে '
+                '“তালিকা সার্ভারে পাঠান + সিঙ্ক” চালালে ছবিগুলোও যাবে';
+            note = note.isEmpty ? msg : '$note • $msg';
+          }
+        }
+      } catch (_) {
+        // ping ব্যর্থ — নেট-সমস্যা; উপরের বার্তা না দিলেই ভালো
+      }
+    }
+
     try {
       await _db.addSyncLog(
         startedAt: startedAt,
@@ -676,7 +924,9 @@ class SyncService extends ChangeNotifier {
   /// প্রতি রাউন্ডে ২৫টি — একই ডক দুইবার চেষ্টা হয় না, তাই নেট-ঝাঁকুনিতে
   /// infinite loop হয় না।
   Future<_UploadResult> _uploadPending(SyncApi api,
-      {required bool force, String startNote = '', TaskController? task}) async {
+      {required bool force,
+      String startNote = '',
+      TaskController? task}) async {
     var uploaded = 0, skipped = 0, failed = 0, noStudent = 0;
     var note = startNote;
     String? error;
@@ -695,6 +945,23 @@ class SyncService extends ChangeNotifier {
     _phase = SyncPhase.uploading;
     final attempted = <String>{};
     var round = 0;
+    // সার্ভারে তালিকাই নেই → প্রতিটি ছবি NO_STUDENT-এ ব্যর্থ হবে। ৪৬৪০টি
+    // অকারণ রিকোয়েস্ট না করে একবারেই থামি; তালিকা-পুশের পরে (একই সিঙ্কের
+    // পরের ধাপে বা পরের সিঙ্কে) ছবিগুলো নিজেই যাবে। (মাপা: লাইভে
+    // `students=0` অথচ অ্যাপ "সব সিঙ্ক হয়ে আছে" দেখাচ্ছিল।)
+    try {
+      final pre = await _db.docSyncCounts();
+      if ((pre['pending'] ?? 0) > 0) {
+        final p = await api.ping();
+        if (p.students == 0 && _studentCount > 0) {
+          const msg = 'সার্ভারে ছাত্র-তালিকা নেই — প্রধানের ফোন থেকে '
+              '“তালিকা সার্ভারে পাঠান + সিঙ্ক” চালালে ছবিগুলো যাবে';
+          return _UploadResult(note: note.isEmpty ? msg : '$note • $msg');
+        }
+      }
+    } catch (_) {
+      // ping ব্যর্থ (নেট) — মূল লুপ নিজেই ত্রুটি সামলাবে
+    }
     // শুরুতে মোট কতটি ছবি বাকি — বার ও ব্যাজে `৩/২৫` দেখাতে কাজে লাগে।
     // প্রতি রাউন্ডে ২৫টি নেওয়া হয়, তাই শেষ ব্যাচে মোট কম হতে পারে।
     var uploadTotal = _counts['pending'] ?? 0;
@@ -703,8 +970,7 @@ class SyncService extends ChangeNotifier {
     _step(_status, total: uploadTotal);
     while (round++ < 200) {
       final all = await _db.getPendingDocs(limit: 25);
-      final batch =
-          all.where((d) => !attempted.contains(_docKey(d))).toList();
+      final batch = all.where((d) => !attempted.contains(_docKey(d))).toList();
       if (batch.isEmpty) break;
       if (uploadTotal == 0) {
         uploadTotal = attempted.length;
@@ -714,11 +980,20 @@ class SyncService extends ChangeNotifier {
       for (final doc in batch) {
         task?.checkpoint(); // S6: প্রতিটি ছবির আগে বাতিল-চেক
         attempted.add(_docKey(doc));
-        final file = File(doc.filePath);
-        if (!await file.exists()) {
-          await _db.markDocFailed(doc.dakhila, doc.type);
-          failed++;
-          continue;
+        var file = File(doc.filePath);
+        if (!await file.exists() || await file.length() == 0) {
+          // DB-র পাথ বাসি হতে পারে (ক্লাস/ফরিক বদল, ব্যাকআপ-রিস্টোর) অথচ
+          // ফাইলটি ডিস্কে আছে — আগে খুঁজে দেখি; পেলে নতুন পাথ বসিয়ে সেই
+          // ফাইলই পাঠাই। না-পেলে স্পষ্ট কারণসহ থামি (`FILE_MISSING`)।
+          final healed = await _healDocFile(doc);
+          if (healed == null) {
+            await _db.markDocFailed(doc.dakhila, doc.type,
+                code: 'FILE_MISSING',
+                reason: 'ফাইলটি ফোনে নেই বা খালি — আবার ছবি তুলুন');
+            failed++;
+            continue;
+          }
+          file = File(healed);
         }
         final total = _counts['pending'] ?? 0;
         _status = 'ছবি পাঠানো হচ্ছে — দাখিলা ${doc.dakhila} '
@@ -743,13 +1018,17 @@ class SyncService extends ChangeNotifier {
           }
         } on SyncApiException catch (e) {
           if (e.code == 'NO_STUDENT') {
-            await _db.markDocFailed(doc.dakhila, doc.type);
+            // সার্ভারে ছাত্রটাই নেই — তালিকা-পুশ/পুল না হওয়া পর্যন্ত এই ডক
+            // আর চেষ্টা হবে না ([DatabaseHelper.getPendingDocs]-এর ফিল্টার)।
+            await _db.markDocFailed(doc.dakhila, doc.type,
+                code: 'NO_STUDENT', reason: e.message);
             noStudent++;
           } else if (e.code == 'TYPE' || e.code == 'SIZE') {
             // সার্ভার এই ফাইল কখনোই নেবে না (যেমন PHOTO-স্লটের PDF) →
             // `rejected`: আর কখনো পুনঃচেষ্টা হবে না। আগে `failed` হতো, আর
             // pending-শর্তে `failed` থাকায় প্রতি সিঙ্কে চিরকাল লুপ করত।
-            await _db.markDocRejected(doc.dakhila, doc.type);
+            await _db.markDocRejected(doc.dakhila, doc.type,
+                code: e.code, reason: e.message);
             failed++;
             error = '${doc.type.label} পাঠানো গেল না — ${e.message}';
           } else if (e.isAuth) {
@@ -762,7 +1041,10 @@ class SyncService extends ChangeNotifier {
             stopAll = true;
             break;
           } else {
-            await _db.markDocFailed(doc.dakhila, doc.type);
+            // কারণ সংরক্ষণ — ব্যবহারকারী "ব্যর্থ" তালিকায় দেখে সিদ্ধান্ত নেন
+            await _db.markDocFailed(doc.dakhila, doc.type,
+                code: e.status > 0 ? 'SERVER_${e.status}' : e.code,
+                reason: e.message);
             failed++;
           }
         }
@@ -778,6 +1060,95 @@ class SyncService extends ChangeNotifier {
         noStudent: noStudent,
         note: note,
         error: error);
+  }
+
+  /// মিল-যাচাইয়ের বিরতি — দিনে একবারই (`SyncSettings.verifyAt`)।
+  static const Duration verifyInterval = Duration(hours: 24);
+
+  bool get _verifyDue {
+    final s = _settings.verifyAt;
+    if (s == null || s.isEmpty) return true;
+    final t = DateTime.tryParse(s);
+    if (t == null) return true;
+    return DateTime.now().difference(t) >= verifyInterval;
+  }
+
+  /// সার্ভার-সঙ্গে ডক-মিলন — **দিনে একবার**।
+  ///
+  /// ফোনের `sync_state` কেবল ফোনের বিশ্বাস। সার্ভারের ডেটাবেজ-রিস্টোর,
+  /// হোস্ট-মাইগ্রেশন বা অন্য ডিভাইসের কাজে দু-রকম গরমিল হয়:
+  ///  * ফোনে `synced` অথচ সার্ভারে নেই ⇒ আবার `pending` (নতুন করে যাবে);
+  ///  * ফোনে `failed/rejected` অথচ সার্ভারে আছে ⇒ `synced` (অর্থহীন রিট্রাই
+  ///    আর হবে না — যেমন আগের সার্ভারে পাঠানো হয়ে থাকলে)।
+  /// পুরোনো সার্ভারে `verify_docs.php` নেই ⇒ `VERIFY_UNSUPPORTED`, চুপচাপ বাদ
+  /// (একবারই চেষ্টা — প্রতিবার ৪০৪ খাওয়ার দরকার নেই)।
+  Future<_VerifyResult> _verifyDocs(SyncApi api, {TaskController? task}) async {
+    if (!_verifyDue) return const _VerifyResult();
+    List<String> synced, problems;
+    try {
+      synced = await _db.syncedDocKeys();
+      problems = await _db.problemDocKeys();
+    } catch (e) {
+      debugPrint('মিল-যাচাইয়ের কী পড়া ব্যর্থ: $e');
+      return const _VerifyResult();
+    }
+    final keys = <String>{...synced, ...problems}.toList();
+    if (keys.isEmpty) return const _VerifyResult();
+    final syncedSet = synced.toSet();
+    final problemSet = problems.toSet();
+    _status = 'সার্ভারের সঙ্গে মিল-যাচাই হচ্ছে…';
+    _step(_status, total: keys.length);
+    var requeued = 0, marked = 0;
+    try {
+      final items = <Map<String, String>>[
+        for (final k in keys)
+          {
+            'dakhila': k.substring(0, k.indexOf('|')),
+            'doc_type': k.substring(k.indexOf('|') + 1),
+          },
+      ];
+      task?.checkpoint();
+      final res = await api.verifyDocs(items);
+      for (final key in res.missing) {
+        if (!syncedSet.contains(key)) continue;
+        final i = key.indexOf('|');
+        await _db.requeueDoc(key.substring(0, i), key.substring(i + 1));
+        requeued++;
+      }
+      for (final key in res.present) {
+        if (!problemSet.contains(key)) continue;
+        final i = key.indexOf('|');
+        final dakhila = key.substring(0, i);
+        final typeName = key.substring(i + 1);
+        DocType? type;
+        for (final t in DocType.values) {
+          if (t.name == typeName) type = t;
+        }
+        if (type == null) continue;
+        await _db.markDocSyncedFromServer(dakhila, type);
+        marked++;
+      }
+      task?.progress(keys.length, total: keys.length);
+      _tick(keys.length, keys.length);
+      _settings.verifyAt = DateTime.now().toIso8601String();
+      await _settings.save(_prefs);
+      return _VerifyResult(
+          checked: keys.length, requeued: requeued, marked: marked);
+    } on SyncApiException catch (e) {
+      if (e.code == 'VERIFY_UNSUPPORTED') {
+        _settings.verifyAt = DateTime.now().toIso8601String();
+        await _settings.save(_prefs);
+        debugPrint('verify_docs.php নেই — মিল-যাচাই বাদ');
+      } else if (e.isAuth) {
+        _lastError = 'সেশন শেষ — আবার লগইন করুন';
+      } else {
+        debugPrint('মিল-যাচাই ব্যর্থ: ${e.message}');
+      }
+      return _VerifyResult(requeued: requeued, marked: marked);
+    } catch (e) {
+      debugPrint('মিল-যাচাই ব্যর্থ: $e');
+      return _VerifyResult(requeued: requeued, marked: marked);
+    }
   }
 
   /// শিক্ষক-তালিকা (নাম/মোবাইল) সার্ভারে পাঠায় — **ছবি ছাড়াই**।
@@ -927,7 +1298,8 @@ class SyncService extends ChangeNotifier {
     while (round++ < 50) {
       final rows = await _db.pendingTeacherDocs(limit: 20);
       final batch = rows
-          .where((d) => attempted.add('${d.className}|${d.forik}|${d.type.name}'))
+          .where(
+              (d) => attempted.add('${d.className}|${d.forik}|${d.type.name}'))
           .toList();
       if (batch.isEmpty) break;
       if (total == 0) {
@@ -993,15 +1365,16 @@ class SyncService extends ChangeNotifier {
     if (only != null && only != type) {
       throw const SyncApiException(0, 'ARGS', 'ভুল ডক-টাইপ');
     }
-    final token = _settings.token;
-    if (token.isEmpty) {
+    if (!isConfigured) {
       throw const SyncApiException(0, 'NO_AUTH', 'লগইন করা নেই');
     }
-    final api = SyncApi(baseUrl: _settings.serverUrl, token: token);
+    final api = _api;
     final rows = await _db.cloudTeacherDocs();
-    final list = only == null ? rows : rows.where((d) => d.type == only).toList();
+    final list =
+        only == null ? rows : rows.where((d) => d.type == only).toList();
     if (list.isEmpty) {
-      throw const SyncApiException(0, 'NO_CLOUD', 'সার্ভার থেকে নামানোর মতো ডকুমেন্ট নেই');
+      throw const SyncApiException(
+          0, 'NO_CLOUD', 'সার্ভার থেকে নামানোর মতো ডকুমেন্ট নেই');
     }
     File? last;
     for (final d in list) {
@@ -1053,7 +1426,8 @@ class SyncService extends ChangeNotifier {
       var list = await _db.cloudTeacherPhotos();
       if (only != null) {
         list = list
-            .where((t) => t.className == only.className && t.forik == only.forik)
+            .where(
+                (t) => t.className == only.className && t.forik == only.forik)
             .toList();
       }
       for (final t in list) {
@@ -1131,6 +1505,50 @@ class SyncService extends ChangeNotifier {
 
   static String _docKey(StudentDocument d) => '${d.dakhila}|${d.type.name}';
 
+  /// DB-র `file_path` বাসি হলে ডিস্কে ফাইলটি খুঁজে নতুন পাথ বসায়
+  /// ([StorageService.findDocumentFile])। পেলে নতুন পাথ, নইলে null।
+  /// ছাত্র-সারির ক্লাস/ফরিক বদলে যাওয়া বা ব্যাকআপ-রিস্টোরের পরে ডক
+  /// চিরকাল "ফাইল নেই" হয়ে আটকে থাকা এতে সারে।
+  Future<String?> _healDocFile(StudentDocument doc) async {
+    try {
+      String className = '', forik = '';
+      try {
+        final s = await _db.getStudentByDakhila(doc.dakhila);
+        className = s?.className ?? '';
+        forik = s?.forikNo ?? '';
+      } catch (_) {}
+      final path = await StorageService.findDocumentFile(
+        doc.dakhila,
+        doc.type,
+        className: className,
+        forik: forik,
+      );
+      if (path == null) return null;
+      await _db.updateDocFile(doc.dakhila, doc.type, path);
+      return path;
+    } catch (e) {
+      debugPrint('ডক-পাথ স্ব-নিরাময় ব্যর্থ: $e');
+      return null;
+    }
+  }
+
+  /// `NO_STUDENT`-এ আটকে-থাকা ডক আবার কিউতে — তালিকা সত্যিই বদলালে
+  /// (pull-এ নতুন/আপডেটেড ছাত্র এল, বা admin তালিকা পাঠালেন) সার্ভারে
+  /// ছাত্রটি এখন থাকতে পারে। আগে এগুলো পরের সিঙ্কেও চেষ্টা হতো না।
+  Future<int> _clearNoStudentBlocks(String why) async {
+    try {
+      final n = await _db.clearDocBlocks(onlyCode: 'NO_STUDENT');
+      if (n > 0) {
+        debugPrint('NO_STUDENT-ব্লক ছাড়া হলো ($why): $n টি');
+        await refresh();
+      }
+      return n;
+    } catch (e) {
+      debugPrint('NO_STUDENT-ব্লক ছাড়া ব্যর্থ: $e');
+      return 0;
+    }
+  }
+
   /// এক ছাত্রের অপেক্ষমাণ ছবি সাথে সাথে পাঠানো (ছবি তোলার পরে ডাকার জন্য)।
   Future<bool> pushDocsFor(String dakhila, {TaskController? task}) async {
     if (!isConfigured || _busy) return false;
@@ -1187,8 +1605,7 @@ class SyncService extends ChangeNotifier {
       final attempted = <String>{};
       var round = 0;
       while (round++ < 200) {
-        final rows =
-            await _db.importableCloudDocs(dakhila: dakhila, limit: 25);
+        final rows = await _db.importableCloudDocs(dakhila: dakhila, limit: 25);
         final batch =
             rows.where((r) => !attempted.contains(_cloudKey(r))).toList();
         if (batch.isEmpty) break;
@@ -1249,17 +1666,15 @@ class SyncService extends ChangeNotifier {
               type: type,
               filePath: dest,
               ext: ext,
-              mimeType: (row['mime_type'] == null ||
-                      '${row['mime_type']}' == '')
-                  ? null
-                  : '${row['mime_type']}',
+              mimeType:
+                  (row['mime_type'] == null || '${row['mime_type']}' == '')
+                      ? null
+                      : '${row['mime_type']}',
               fileSize: (row['file_size'] as num?)?.toInt(),
               storagePath: storagePath,
-              serverAt:
-                  row['synced_at'] == null ? null : '${row['synced_at']}',
-              capturedBy: row['captured_by'] == null
-                  ? null
-                  : '${row['captured_by']}',
+              serverAt: row['synced_at'] == null ? null : '${row['synced_at']}',
+              capturedBy:
+                  row['captured_by'] == null ? null : '${row['captured_by']}',
             );
             imported++;
           } on SyncApiException catch (e) {
@@ -1355,6 +1770,20 @@ class _TeacherUploadResult {
   final int sent;
   final int failed;
   const _TeacherUploadResult({this.sent = 0, this.failed = 0});
+}
+
+/// মিল-যাচাইয়ের ফল — নোট/লগে দেখানো হয়।
+class _VerifyResult {
+  /// কতটি ডক সার্ভারে জিজ্ঞাসা করা হয়েছে।
+  final int checked;
+
+  /// ফোনে `synced` অথচ সার্ভারে নেই — আবার কিউতে।
+  final int requeued;
+
+  /// ফোনে ব্যর্থ অথচ সার্ভারে আছে — সরাসরি synced।
+  final int marked;
+
+  const _VerifyResult({this.checked = 0, this.requeued = 0, this.marked = 0});
 }
 
 /// আমদানি-সেশনের ফল (Sync স্ক্রিন ও ডকুমেন্ট-ড্যাশবোর্ডের SnackBar)।

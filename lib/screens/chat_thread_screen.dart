@@ -3,11 +3,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';   // কপি-বোর্ড (Clipboard)
 import 'package:provider/provider.dart';
 
+import '../models/call_models.dart' show CallPhase;
 import '../models/chat_models.dart';
 import '../providers/chat_provider.dart';
 import '../services/call_service.dart';
 import 'call_screen.dart';
 import 'group_call_screen.dart';
+import 'video_call_screen.dart';
 import '../widgets/contact_picker_sheet.dart';
 import '../widgets/online_dot.dart';
 import '../widgets/recalled_notice.dart';
@@ -133,8 +135,27 @@ class _ChatThreadScreenState extends State<ChatThreadScreen> {
     _scrollToEnd();
   }
 
+  /// **কল চলাকালীন আরেকটি কল নয়** — নতুন কল-স্ক্রিন খোলার আগেই থামি।
+  ///
+  /// আগে `CallService` ভেতরে নীরবে `false` ফেরাত, কিন্তু স্ক্রিন তবু খুলে
+  /// যেত — ব্যবহারকারী চলতি কলের অবস্থাই নতুন কলের মতো দেখতেন ("কল চলাকালীন
+  /// কল করলে রিং বাজে" অনুরূপ বিভ্রান্তির একটি উৎস)। এখন পরিষ্কার বার্তা,
+  /// স্ক্রিন খোলা হয় না।
+  bool _callBusyGuard() {
+    final calls = context.read<CallService>();
+    if (!calls.busy) return false;
+    final who = calls.peerName.isEmpty ? '' : ' (${calls.peerName})';
+    final msg = calls.phase == CallPhase.incomingRinging
+        ? 'একটি কল আসছে$who — আগে ধরুন বা বাতিল করুন'
+        : 'আপনি ইতিমধ্যে কলে আছেন$who — আগে সেই কলটি শেষ করুন';
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(msg)));
+    return true;
+  }
+
   /// ১-to-১ অডিও কল — রিয়েলটাইম সোর্স না থাকলে স্ক্রিনই কারণ বলে (§২)
   Future<void> _startCall() async {
+    if (_callBusyGuard()) return;
     final provider = context.read<ChatProvider>();
     final conv = provider.conversationOf(widget.conversation.id) ?? widget.conversation;
     if (provider.source == null || !(provider.source?.connected ?? false)) {
@@ -155,12 +176,42 @@ class _ChatThreadScreenState extends State<ChatThreadScreen> {
     await _reload();
   }
 
+  /// ১-to-১ ভিডিও কল — চ্যাট-হেডার থেকেই সোজা।
+  ///
+  /// আগে একমাত্র পথ ছিল অডিও-কল স্ক্রিনের AppBar-এর ক্যামেরা-আইকন, কিন্তু
+  /// কল শুরু হওয়ামাত্র (`outgoingRinging`) সেটি লুকিয়ে যেত — ফলে ব্যবহারকারীর
+  /// কাছে ভিডিও-কলের কোনো দৃশ্যমান পথই থাকত না। ভিডিও-কলের ইতিহাস থেকেও
+  /// redial করা যায়, তবে প্রথম কলটা এখান থেকেই।
+  Future<void> _startVideoCall() async {
+    if (_callBusyGuard()) return;
+    final provider = context.read<ChatProvider>();
+    final conv = provider.conversationOf(widget.conversation.id) ??
+        widget.conversation;
+    if (provider.source == null || !(provider.source?.connected ?? false)) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('কলের জন্য রিয়েলটাইম সার্ভার লাগে — '
+            'node tool/realtime-server/server.js চালু করুন, নইলে ধীরগতিতে চলে'),
+      ));
+    }
+    if (!mounted) return;
+    await Navigator.push(
+        context,
+        MaterialPageRoute(
+            builder: (_) => ChangeNotifierProvider<CallService>.value(
+                  value: context.read<CallService>(),
+                  child: VideoCallScreen(conversation: conv, outgoing: true),
+                )));
+    await _reload();
+  }
+
   /// গ্রুপ কল (P৯, mesh ≤৪): আগে কাউকে বাছুন — ডাকিনীসহ সর্বোচ্চ ৪ জন।
   ///
   /// **কেন আগে-বাছনি:** সার্ভার এক সেশনেই অংশগ্রহণকারীর সারি বানায়
   /// (`call_create.php` → `call_participants`); কল চলতে থাকলে পরে কাউকে
   /// যোগ করার ইভেন্ট এখনো নেই (P১০)।
   Future<void> _startGroupCall() async {
+    if (_callBusyGuard()) return;
     final provider = context.read<ChatProvider>();
     final conv = provider.conversationOf(widget.conversation.id) ??
         widget.conversation;
@@ -385,10 +436,136 @@ class _ChatThreadScreenState extends State<ChatThreadScreen> {
             icon: Icon(conv.isGroup ? Icons.groups : Icons.call),
             onPressed: conv.isGroup ? _startGroupCall : _startCall,
           ),
+          // ১-to-১ ভিডিও-কল — আগে অডিও-কল স্ক্রিনে ঢুকে খুঁজতে হতো
+          if (!conv.isGroup)
+            IconButton(
+              tooltip: provider.anyPeerOnline(conv)
+                  ? 'ভিডিও কল'
+                  : 'ভিডিও কল — প্রতিপক্ষ সদ্যসক্রিয় নয়',
+              icon: const Icon(Icons.videocam_outlined),
+              onPressed: _startVideoCall,
+            ),
           IconButton(
             tooltip: 'সদস্য / তথ্য',
             icon: const Icon(Icons.people_outline),
             onPressed: _showMembers,
+          ),
+          PopupMenuButton<String>(
+            tooltip: 'আরও অপশন',
+            onSelected: (val) async {
+              if (val == 'clear_mine') {
+                final ok = await showDialog<bool>(
+                  context: context,
+                  builder: (ctx) => AlertDialog(
+                    title: const Text('চ্যাট হিস্টোরি ক্লিয়ার করবেন?'),
+                    content: const Text('এই কথোপকথনের সকল বার্তা আপনার ফোন থেকে মুছে ফেলা হবে।'),
+                    actions: [
+                      TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('বাতিল')),
+                      FilledButton(
+                        onPressed: () => Navigator.pop(ctx, true),
+                        style: FilledButton.styleFrom(backgroundColor: Colors.orange),
+                        child: const Text('ক্লিয়ার করুন'),
+                      ),
+                    ],
+                  ),
+                );
+                if (ok == true && mounted) {
+                  final cleared = await provider.clearChat(conv.id, mode: 'mine');
+                  if (!mounted) return;
+                  if (cleared) {
+                    await _reload();
+                    _toast('চ্যাট ক্লিয়ার হয়েছে');
+                  } else {
+                    // আগে নীরবে কিছুই হতো না — সার্ভার-ব্যর্থতাও দেখাই
+                    _toast(provider.lastError ?? 'ক্লিয়ার করা যায়নি');
+                  }
+                }
+              } else if (val == 'clear_everyone') {
+                final ok = await showDialog<bool>(
+                  context: context,
+                  builder: (ctx) => AlertDialog(
+                    title: const Text('সবার জন্য চ্যাট মুছবেন?'),
+                    content: const Text('এই কথোপকথনের সকল বার্তা সকলের জন্য স্থায়ীভাবে মুছে যাবে।'),
+                    actions: [
+                      TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('বাতিল')),
+                      FilledButton(
+                        onPressed: () => Navigator.pop(ctx, true),
+                        style: FilledButton.styleFrom(backgroundColor: Colors.red),
+                        child: const Text('সবার জন্য মুছুন'),
+                      ),
+                    ],
+                  ),
+                );
+                if (ok == true && mounted) {
+                  final cleared = await provider.clearChat(conv.id, mode: 'everyone');
+                  if (!mounted) return;
+                  if (cleared) {
+                    await _reload();
+                    _toast('সবার জন্য সকল বার্তা মুছে ফেলা হয়েছে');
+                  } else {
+                    _toast(provider.lastError ?? 'মুছে ফেলা যায়নি');
+                  }
+                }
+              } else if (val == 'delete_conv') {
+                final nav = Navigator.of(context);
+                final ok = await showDialog<bool>(
+                  context: context,
+                  builder: (ctx) => AlertDialog(
+                    title: const Text('কথোপকথন মুছে ফেলবেন?'),
+                    content: const Text('এই কথোপকথনটি আপনার তালিকা থেকে মুছে যাবে।'),
+                    actions: [
+                      TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('বাতিল')),
+                      FilledButton(
+                        onPressed: () => Navigator.pop(ctx, true),
+                        style: FilledButton.styleFrom(backgroundColor: Colors.red),
+                        child: const Text('মুছে ফেলুন'),
+                      ),
+                    ],
+                  ),
+                );
+                if (ok == true && mounted) {
+                  await provider.deleteConversation(conv.id);
+                  if (mounted) nav.pop();
+                }
+              }
+            },
+            itemBuilder: (ctx) {
+              final isOwnerOrAdmin = conv.peers.any(
+                  (p) => p.isMe && (p.role == 'admin' || p.memberRole == 'owner' || p.memberRole == 'admin'));
+              return [
+                const PopupMenuItem(
+                  value: 'clear_mine',
+                  child: Row(
+                    children: [
+                      Icon(Icons.cleaning_services_outlined, size: 20, color: Colors.orange),
+                      SizedBox(width: 10),
+                      Text('চ্যাট ক্লিয়ার করুন'),
+                    ],
+                  ),
+                ),
+                if (isOwnerOrAdmin)
+                  const PopupMenuItem(
+                    value: 'clear_everyone',
+                    child: Row(
+                      children: [
+                        Icon(Icons.delete_sweep, size: 20, color: Colors.red),
+                        SizedBox(width: 10),
+                        Text('সবার জন্য সব বার্তা মুছুন'),
+                      ],
+                    ),
+                  ),
+                const PopupMenuItem(
+                  value: 'delete_conv',
+                  child: Row(
+                    children: [
+                      Icon(Icons.delete_outline, size: 20, color: Colors.red),
+                      SizedBox(width: 10),
+                      Text('কথোপকথন মুছুন'),
+                    ],
+                  ),
+                ),
+              ];
+            },
           ),
         ],
       ),

@@ -3,13 +3,17 @@ import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'models/sync_models.dart';
+import 'providers/accounts_provider.dart';
+import 'providers/attendance_provider.dart';
 import 'providers/case_notes_provider.dart';
 import 'providers/chat_provider.dart';
 import 'providers/student_provider.dart';
+import 'providers/tambih_provider.dart';
 import 'providers/teacher_provider.dart';
-import 'screens/list_screen.dart';
+import 'screens/home_screen.dart';
 import 'screens/trial_expired_screen.dart';
 import 'services/app_boot.dart';
+import 'services/announcement_service.dart';
 import 'services/call_service.dart';
 import 'services/sync_service.dart';
 import 'services/trial_service.dart';
@@ -26,6 +30,10 @@ Future<void> main() async {
   final trialStatus = await TrialService.load(prefs);
   // F1: LAN CA পিন (https/wss ফিচার্ড ব্যাকআপসহ — অ্যাসেট না-মিললে ডিফল্ট)
   await LanTls.warmUp();
+  // নোটিশ-সিঙ্গলটন: হোম-ব্যাজ/নোটিশ-স্ক্রিন একই তালিকা পড়বে; প্রথম টান
+  // (alert:true) নতুন নোটিশে হেড-আপ দেয়, তারপর ৫ মিনিটের হালকা পুল।
+  AnnouncementService.instance.configure(prefs);
+  AnnouncementService.instance.start();
   runApp(MyApp(prefs: prefs, trialStatus: trialStatus));
 }
 
@@ -44,6 +52,18 @@ class MyApp extends StatelessWidget {
         ChangeNotifierProvider(create: (_) => CaseNotesProvider()),
         // P১: চ্যাট (LAN-স্কোপ) — লগইন না থাকলেও খরে, লোকাল কপি দেখায়
         ChangeNotifierProvider(create: (_) => ChatProvider(prefs: prefs)),
+        // ধাপ ১: দৈনিক হাজিরা — অফলাইন-কিউ + অভিভাবক-নোটিশ; লগইন/নেট
+        // না-থাকলেও টিক-সেভ কাজ করে (ডেটা ফোনে থাকে, পরে সার্ভারে যায়)
+        ChangeNotifierProvider(
+            create: (_) => AttendanceProvider(prefs: prefs)),
+        // ধাপ ২: হিসাব (আদায় · খরচ · ব্যালেন্স) — হাজিরার মতোই অফলাইন-কিউ;
+        // লগইন/নেট না-থাকলেও এন্ট্রি ফোনে জমা হয়, পরে সার্ভারে যায়
+        ChangeNotifierProvider(
+            create: (_) => AccountsProvider(prefs: prefs)),
+        // তাম্বীহ (শিক্ষার্থীর শৃঙ্খলা/সংশোধন) — সার্ভার-সাইড স্কোপ;
+        // ustaz=অ্যাসাইনড ক্লাস, admin=সব (API-তেই এনফোর্স)
+        ChangeNotifierProvider(
+            create: (_) => TambihProvider(prefs: prefs)),
         // P৪: অডিও কল — সিগন্যাল ChatProvider-এর ws সোর্স দিয়েই যায়,
         // রেকর্ড PHP-তে (call_create/call_state); তাই settings শেয়ার হয়
         ChangeNotifierProvider(
@@ -77,7 +97,7 @@ class MyApp extends StatelessWidget {
           builder: (ctx, child) => MessageAlertBanner(child: child ?? const SizedBox.shrink()),
           home: trialStatus.isExpired
               ? TrialExpiredScreen(expiresAt: trialStatus.expiresAt!)
-              : const ListScreen(),
+              : const HomeScreen(),
         ),
         ),
       ),

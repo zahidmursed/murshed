@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/widgets.dart';
 import 'package:provider/provider.dart';
@@ -11,6 +13,8 @@ import '../screens/group_call_screen.dart';
 import '../screens/video_call_screen.dart';
 import '../services/call_ring_policy.dart';
 import '../services/call_service.dart';
+import '../services/pusher_message_source.dart';
+import '../services/ws_message_source.dart';
 import '../utils/alert_helper.dart';
 import '../utils/app_nav.dart';
 import '../utils/call_guard.dart';
@@ -71,7 +75,14 @@ class _CallHostState extends State<CallHost> with WidgetsBindingObserver {
     final calls = context.read<CallService>();
     _chat = chat;
     _calls = calls;
-    _handler = (m) => calls.handleSignal(m);
+    // এক ফ্রেমের ব্যতিক্রম যেন রিয়েলটাইম-স্ট্রিম/বাকি সিগন্যাল না-থামায়
+    _handler = (m) async {
+      try {
+        await calls.handleSignal(m);
+      } catch (e) {
+        debugPrint('signal handler failed: $e');
+      }
+    };
     chat.addSignalHandler(_handler!);
     chat.addListener(_onChatChanged);
     calls.addListener(_onCallChanged);
@@ -124,6 +135,11 @@ class _CallHostState extends State<CallHost> with WidgetsBindingObserver {
     if (!identical(src, _wiredSource)) {
       calls.attachSource(src);
       _wiredSource = src;
+      if (src is PusherMessageSource) {
+        src.onSignalNotice(() {
+          unawaited(calls.pollSignals());
+        });
+      }
     }
     if (chat.meId.isNotEmpty) calls.meId = chat.meId;
   }
@@ -204,8 +220,14 @@ class _CallHostState extends State<CallHost> with WidgetsBindingObserver {
   void _syncSignalPolling() {
     final calls = _calls, chat = _chat;
     if (calls == null || chat == null) return;
+    // #৮৯: টান দরকার কেবল তখনই, যখন **কোনো ট্রান্সপোর্ট আছে কিন্তু ws নয়**
+    // (Pusher/পোলিং)। `source == null` মানে ট্রান্সপোর্টই নেই — তখন টান দিলে
+    // `_send`/ack ও যাবে না, শুধু বাড়তি রিকোয়েস্ট; তাই টান বন্ধ। (`null`-কে
+    // degraded ধরলে detach-এর পরও টাইমার চলত — #৮৯ টেস্টে ধরা পড়া বাগ।)
+    final src = chat.source;
+    final isDegraded = src != null && src is! WebSocketMessageSource;
     final every = CallRingPolicy.signalPollInterval(
-      degraded: chat.polling != null,
+      degraded: isDegraded,
       loggedIn: chat.loggedIn,
       lifecycle: _lifecycle,
       phase: calls.phase,

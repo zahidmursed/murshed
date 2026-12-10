@@ -100,10 +100,12 @@ class StudentApplyStats {
   /// নতুন দাখিলা — এই ফোনে ছিল না।
   int added = 0;
 
-  /// সার্ভারের মান বসানো হলো (লোকালে কোনো সম্পাদনা ছিল না)।
+  /// সার্ভারের মান বসানো হলো — হয় লোকালে সম্পাদনা ছিল না, নয়তো
+  /// is_edited=1 হলেও **ফলাফল-কলাম** (avg_num_*) বদলে গেছে।
   int updated = 0;
 
-  /// শিক্ষক নিজে সম্পাদনা করেছিলেন (is_edited=1) — কেন্দ্রীয় মান চাপানো হলো না।
+  /// শিক্ষক নিজে সম্পাদনা করেছিলেন (is_edited=1) এবং ফলাফলেও কিছু বদলায়নি —
+  /// কেন্দ্রীয় মান চাপানো হলো না, শুধু synced_at হালনাগাদ।
   int conflicts = 0;
 
   /// সার্ভারে soft-delete (deleted_at) → এই ফোনের তালিকা থেকেও বাদ।
@@ -117,9 +119,10 @@ class DatabaseHelper {
 
   /// চলমান DB স্কিমা-সংস্করণ (`openDatabase(version:)`)।
   ///
-  /// ⚠️ এটি বাড়ালে `_upgradeDB`-এ নতুন একটি `_upgradeToV<N>` যোগ করতে হবে, আর
-  /// সেই মাইগ্রেশন **কোনো ডেটা/ফাইল মুছবে না** (নিচের আপডেট-সেফটি চুক্তি দেখুন)।
-  static const int schemaVersion = 25;
+  /// ⚠️ এটি বাড়ালে `_upgradeDB`-এ নতুন একটি `_upgradeToV<N>` যোগ করতে হবে।
+  /// সাধারণত মাইগ্রেশন কোনো ডেটা/ফাইল মুছে না (আপডেট-সেফটি চুক্তি); একমাত্র
+  /// ব্যতিক্রম — সম্পূর্ণ বাদ-দেওয়া মডিউলের অবশিষ্ট টেবিল (v31: হিসাব acc_*)।
+  static const int schemaVersion = 32;
 
   static Database? _database;
   DatabaseHelper._init();
@@ -246,7 +249,11 @@ class DatabaseHelper {
       address_dist TEXT,
       image_path TEXT,
       is_captured INTEGER DEFAULT 0,
-      total_docs INTEGER DEFAULT 0
+      total_docs INTEGER DEFAULT 0,
+      -- v30: সার্ভার-কর্তৃত্বের ছাত্র-স্ট্যাটাস (admin অন/অফ)
+      status TEXT NOT NULL DEFAULT 'active',
+      status_date TEXT,
+      status_note TEXT
     )
     ''');
     await _createIndexes(db);
@@ -270,6 +277,10 @@ class DatabaseHelper {
     await _createClassDefsTable(db);
     // v22: চ্যাট (P১) — টেবিল তৈরি হয়, কোনো তথ্য ঢোকে না
     await _createChatTables(db);
+    // v27: অ্যাপ-হাজিরা (ধাপ ১) — টেবিল তৈরি হয়, কোনো তথ্য ঢোকে না
+    await _createAttendanceTables(db);
+    // v32: হিসাব (অ্যাপ) — অফলাইন-কিউ + সার্ভার-ক্যাশ, কোনো তথ্য ঢোকে না
+    await _createAccountsTables(db);
     // v21: ডায়াগনস্টিক — কোন সংস্করণে তৈরি হলো (কোনো আচরণ বদলায় না)
     await _putMeta(db, MetaKeys.lastVersionSeen, '$version');
   }
@@ -372,6 +383,27 @@ class DatabaseHelper {
     if (oldVersion < 25) {
       await _upgradeToV25(db);
     }
+    if (oldVersion < 26) {
+      await _upgradeToV26(db);
+    }
+    if (oldVersion < 27) {
+      await _upgradeToV27(db);
+    }
+    if (oldVersion < 28) {
+      await _upgradeToV28(db);
+    }
+    if (oldVersion < 29) {
+      await _upgradeToV29(db);
+    }
+    if (oldVersion < 30) {
+      await _upgradeToV30(db);
+    }
+    if (oldVersion < 31) {
+      await _upgradeToV31(db);
+    }
+    if (oldVersion < 32) {
+      await _upgradeToV32(db);
+    }
   }
 
   /// v21 → v22: **চ্যাট (P১)** — লোকাল ফার্স্ট-স্টোরের ৪টি টেবিল।
@@ -471,6 +503,255 @@ class DatabaseHelper {
       await db.execute('ALTER TABLE chat_messages ADD COLUMN hidden_at TEXT');
     }
     await _putMeta(db, MetaKeys.lastVersionSeen, '25');
+  }
+
+  /// v25 → v26: **ডক-আপলোডের কারণ ও ব্যাকঅফ**।
+  ///
+  /// আগে ব্যর্থ ডক শুধু `sync_state='failed'` হতো — কেন ব্যর্থ (ফাইল নেই /
+  /// সার্ভারে দাখিলা নেই / সার্ভার ত্রুটি) কোথাও লেখা থাকত না, আর প্রতিটি
+  /// সিঙ্কে একই ডক আবার চেষ্টা হতো। এখন:
+  /// * `sync_error_code` — মেশিন-পাঠ্য কারণ (`FILE_MISSING`, `NO_STUDENT`, …)
+  /// * `sync_error` — ইউজারকে দেখানোর কারণ
+  /// * `sync_attempts` — কতবার চেষ্টা হয়েছে
+  /// * `next_retry_at` — পরের চেষ্টার সময় (ব্যাকঅফ; ভবিষ্যৎ হলে কিউ এড়ায়)
+  ///
+  /// ⚠️ আপডেট-সেফটি চুক্তি: কেবল `ALTER TABLE ADD COLUMN` + ইনডেক্স।
+  ///
+  /// `documents` টেবিল না-থাকা পুরোনো/আংশিক ইনস্টলেও চলে — আগে CREATE IF NOT
+  /// EXISTS (নতুন কলামসহ, খালি টেবিল) বানিয়ে নেওয়া হয়; থাকলে কিছুই হয় না।
+  Future _upgradeToV26(Database db) async {
+    // টেবিলই না-থাকলে (আংশিক ইনস্টল) নতুন স্কিমায় বানাও — কলাম+ইনডেক্সসহ।
+    // টেবিল থাকলে এখানে কিছুই হয় না, তাই নিচের ALTER-গুলোই কাজ করে
+    // (আগে বানাতে গেলে পুরোনো টেবিলে ইনডেক্স-কলাম না-থাকা অবস্থাতেই
+    // `CREATE INDEX` চেষ্টা হয়ে মাইগ্রেশন ভাঙত)।
+    final exists = await db.rawQuery(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name='documents'");
+    if (exists.isEmpty) await _createDocumentsTable(db);
+    await _addColumnIfMissing(db, 'documents', 'sync_error_code TEXT');
+    await _addColumnIfMissing(db, 'documents', 'sync_error TEXT');
+    await _addColumnIfMissing(
+        db, 'documents', 'sync_attempts INTEGER NOT NULL DEFAULT 0');
+    await _addColumnIfMissing(db, 'documents', 'next_retry_at TEXT');
+    await db.execute(
+        'CREATE INDEX IF NOT EXISTS idx_doc_retry ON documents(next_retry_at)');
+    await _putMeta(db, MetaKeys.lastVersionSeen, '26');
+  }
+
+  /// v26 → v27: **অ্যাপ-হাজিরা (ধাপ ১)** — অফলাইন-ফার্স্ট দৈনিক উপস্থিতি।
+  ///
+  /// * `attendance` — (att_date, dakhila) মূল চাবি; সার্ভারের `attendance`
+  ///   টেবিলের লোকাল-প্রতিচ্ছবি + তিনটি লোকাল-ONLY কলাম:
+  ///   `sync_state` (`pending`/`synced`), `sync_error` (ব্যর্থতার কারণ) ও
+  ///   `attempts`/`next_retry_at` (ব্যাকঅফ — চ্যাট-কিউ-এর মতো)।
+  /// * `attendance_notice_log` — কোন দিনে কোন অভিভাবককে WhatsApp খোলা হয়েছে
+  ///   (একই দিনে বারবার নোটিশ দেখানো ঠেকায়)।
+  /// * `attendance_state` — ছোট key-value (শেষ pull/সার্ভার-ঘড়ি)।
+  ///
+  /// ⚠️ আপডেট-সেফটি চুক্তি: কেবল `CREATE TABLE IF NOT EXISTS` + ইনডেক্স —
+  /// পুরোনো কোনো টেবিল/রো/ছবি ছোঁয়া হয় না।
+  Future _upgradeToV27(Database db) async {
+    await _createAttendanceTables(db);
+    await _putMeta(db, MetaKeys.lastVersionSeen, '27');
+  }
+
+  /// হাজিরার তিনটি টেবিল (v27) — ফ্রেশ ইনস্টল ও আপগ্রেড দুই জায়গাতেই।
+  Future _createAttendanceTables(DatabaseExecutor db) async {    await db.execute('''
+      CREATE TABLE IF NOT EXISTS attendance(
+        att_date      TEXT NOT NULL,                 -- yyyy-MM-dd
+        dakhila       TEXT NOT NULL,
+        status        TEXT NOT NULL,                 -- P | A | L
+        class_name    TEXT NOT NULL DEFAULT '',      -- মার্কের সময়ের snapshot
+        forik_no      TEXT NOT NULL DEFAULT '',
+        marked_by     TEXT NOT NULL DEFAULT '',
+        marked_at     TEXT,
+        updated_at    TEXT,
+        -- লোকাল-ONLY (সার্ভারে নেই): অফলাইন-কিউ ও ব্যাকঅফ
+        sync_state    TEXT NOT NULL DEFAULT 'pending', -- pending | synced
+        sync_error    TEXT,
+        attempts      INTEGER NOT NULL DEFAULT 0,
+        next_retry_at TEXT,
+        PRIMARY KEY(att_date, dakhila)
+      )
+    ''');
+    await db.execute('''
+      CREATE INDEX IF NOT EXISTS idx_att_pending
+        ON attendance(sync_state, next_retry_at)
+    ''');
+    await db.execute('''
+      CREATE INDEX IF NOT EXISTS idx_att_date
+        ON attendance(att_date)
+    ''');
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS attendance_notice_log(
+        att_date  TEXT NOT NULL,
+        dakhila   TEXT NOT NULL,
+        sent_at   TEXT,
+        channel   TEXT NOT NULL DEFAULT 'whatsapp',
+        by_name   TEXT,
+        PRIMARY KEY(att_date, dakhila)
+      )
+    ''');
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS attendance_state(
+        key        TEXT PRIMARY KEY,
+        value      TEXT,
+        updated_at TEXT
+      )
+    ''');
+  }
+
+  /// v27 → v28: (বাদ) হিসাব ও চাঁদা মডিউল ২০২৬-১১-১৯-এ সম্পূর্ণ মুছে ফেলা
+  /// হয়েছে — এই ধাপে আর কোনো টেবিল তৈরি হয় না; শুধু সংস্করণ-চিহ্ন এগোয়।
+  Future _upgradeToV28(Database db) async {
+    await _putMeta(db, MetaKeys.lastVersionSeen, '28');
+  }
+
+  /// v28 → v29: (বাদ) হিসাব-মডিউলের কলাম-যোগ আর প্রযোজ্য নয় (টেবিলই নেই)।
+  Future _upgradeToV29(Database db) async {
+    await _putMeta(db, MetaKeys.lastVersionSeen, '29');
+  }
+
+  /// v29 → v30: **ছাত্র অন/অফ স্ট্যাটাস (ফেজ ১)**।
+  ///
+  /// সার্ভারের `students.status` (`active`/`inactive`/`left`/`graduated`/
+  /// `transferred`/`suspended`) সিঙ্কে নামে। **সার্ভারই কর্তা** — লোকাল এডিট/
+  /// ইমপোর্ট এই কলাম লিখে না, তাই অন-অফ ফোনে নিজে থেকে বদলায় না।
+  ///
+  /// ⚠️ আপডেট-সেফটি চুক্তি: কেবল `_addColumnIfMissing` — কোনো রো/ফাইল ছোঁয়া হয় না।
+  Future _upgradeToV30(Database db) async {
+    await _addColumnIfMissing(
+        db, 'students', "status TEXT NOT NULL DEFAULT 'active'");
+    await _addColumnIfMissing(db, 'students', 'status_date TEXT');
+    await _addColumnIfMissing(db, 'students', 'status_note TEXT');
+    await _putMeta(db, MetaKeys.lastVersionSeen, '30');
+  }
+
+  /// v30 → v31: **হিসাব ও চাঁদা মডিউল সম্পূর্ণ বাদ (২০২৬-১১-১৯)**।
+  ///
+  /// অ্যাপ/সার্ভার থেকে হিসাব-ফিচার মুছে ফেলা হয়েছে; ফোনে পড়ে-থাকা পুরোনো
+  /// `acc_*` লোকাল টেবিল/কিউ/ক্যাশ এই ধাপে পরিষ্কার হয়। অন্য কোনো টেবিল/রো/
+  /// ফাইল ছোঁয়া হয় না — তাই ছাত্র/ছবি/হাজিরা/চ্যাট অক্ষত থাকে।
+  Future _upgradeToV31(Database db) async {
+    const accTables = [
+      'acc_entries_local',
+      'acc_accounts_cache',
+      'acc_categories_cache',
+      'acc_campaigns_cache',
+      'acc_campaign_students_cache',
+      'acc_reminder_log',
+      'acc_state',
+    ];
+    for (final t in accTables) {
+      await db.execute('DROP TABLE IF EXISTS $t');
+    }
+    await _putMeta(db, MetaKeys.lastVersionSeen, '31');
+  }
+
+  /// v31 → v32: **হিসাব (অ্যাপ) ধাপ ২** — অফলাইন-কিউ + সার্ভার-ক্যাশ টেবিল।
+  ///
+  /// v31-এ পুরোনো হিসাব-টেবিল মুছে ফেলা হয়েছিল; এখানে ছোট ও নতুন করে বসানো
+  /// হয় (হাজিরার হুবহু নীতি: সেভ আগে ফোনে, পরে সার্ভারে)। সার্ভার-লজিক
+  /// (`accounts_pull.php` / `account_entry_save.php`) অপরিবর্তিত।
+  ///
+  /// ⚠️ আপডেট-সেফটি চুক্তি: কেবল `CREATE TABLE IF NOT EXISTS` + ইনডেক্স —
+  /// কোনো পুরোনো টেবিল/রো/ছবি ছোঁয়া হয় না।
+  Future _upgradeToV32(Database db) async {
+    await _createAccountsTables(db);
+    await _putMeta(db, MetaKeys.lastVersionSeen, '32');
+  }
+
+  /// হিসাবের ছয়টি টেবিল (v32) — ফ্রেশ ইনস্টল ও আপগ্রেড দুই জায়গাতেই।
+  Future _createAccountsTables(DatabaseExecutor db) async {
+    // এন্ট্রি: ইউজারের না-পাঠানো (pending) ও সার্ভার-আনা (synced) — একই টেবিল।
+    // `client_uuid` ← ইউজার-এন্ট্রির জন্য UUID, সার্ভার-আনার জন্য 'srv-<id>'
+    // (তাই re-pull একই সারি replace করে, ডুপ্লিকেট হয় না)।
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS acc_entries_local(
+        client_uuid   TEXT PRIMARY KEY,
+        server_id     INTEGER,
+        entry_date    TEXT NOT NULL,                 -- yyyy-MM-dd
+        kind          TEXT NOT NULL DEFAULT 'income',
+        category_id   INTEGER NOT NULL DEFAULT 0,
+        campaign_id   INTEGER NOT NULL DEFAULT 0,
+        dakhila       TEXT NOT NULL DEFAULT '',
+        account_id    INTEGER NOT NULL DEFAULT 0,
+        class_name    TEXT NOT NULL DEFAULT '',
+        forik_no      TEXT NOT NULL DEFAULT '',
+        amount        REAL NOT NULL DEFAULT 0,
+        note          TEXT NOT NULL DEFAULT '',
+        created_at    TEXT,
+        -- লোকাল-ONLY (সার্ভারে নেই): অফলাইন-কিউ ও ব্যাকঅফ
+        sync_state    TEXT NOT NULL DEFAULT 'pending', -- pending | synced
+        sync_error    TEXT,
+        attempts      INTEGER NOT NULL DEFAULT 0,
+        next_retry_at TEXT
+      )
+    ''');
+    await db.execute('''
+      CREATE INDEX IF NOT EXISTS idx_acc_entries_pending
+        ON acc_entries_local(sync_state, next_retry_at)
+    ''');
+    await db.execute('''
+      CREATE INDEX IF NOT EXISTS idx_acc_entries_date
+        ON acc_entries_local(entry_date)
+    ''');
+    await db.execute('''
+      CREATE INDEX IF NOT EXISTS idx_acc_entries_dakhila
+        ON acc_entries_local(dakhila)
+    ''');
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS acc_categories_cache(
+        id         INTEGER PRIMARY KEY,
+        kind       TEXT NOT NULL DEFAULT 'income',
+        name       TEXT NOT NULL DEFAULT '',
+        is_active  INTEGER NOT NULL DEFAULT 1,
+        synced_at  TEXT
+      )
+    ''');
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS acc_accounts_cache(
+        id             INTEGER PRIMARY KEY,
+        kind           TEXT NOT NULL DEFAULT 'room',
+        name           TEXT NOT NULL DEFAULT '',
+        class_name     TEXT NOT NULL DEFAULT '',
+        forik_no       TEXT NOT NULL DEFAULT '',
+        custodian_name TEXT NOT NULL DEFAULT '',
+        balance        REAL NOT NULL DEFAULT 0,
+        synced_at      TEXT
+      )
+    ''');
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS acc_campaigns_cache(
+        id             INTEGER PRIMARY KEY,
+        category_id    INTEGER NOT NULL DEFAULT 0,
+        title          TEXT NOT NULL DEFAULT '',
+        default_amount REAL NOT NULL DEFAULT 0,
+        scope          TEXT NOT NULL DEFAULT 'all',
+        class_name     TEXT NOT NULL DEFAULT '',
+        forik_no       TEXT NOT NULL DEFAULT '',
+        starts_on      TEXT NOT NULL DEFAULT '',
+        ends_on        TEXT NOT NULL DEFAULT '',
+        is_closed      INTEGER NOT NULL DEFAULT 0,
+        category_name  TEXT NOT NULL DEFAULT '',
+        synced_at      TEXT
+      )
+    ''');
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS acc_campaign_students_cache(
+        campaign_id     INTEGER NOT NULL,
+        dakhila         TEXT NOT NULL,
+        expected_amount REAL NOT NULL DEFAULT 0,
+        synced_at       TEXT,
+        PRIMARY KEY(campaign_id, dakhila)
+      )
+    ''');
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS acc_state(
+        key        TEXT PRIMARY KEY,
+        value      TEXT,
+        updated_at TEXT
+      )
+    ''');
   }
 
   /// চ্যাট টেবিল — `client_msg_id` লোকাল-ইউনিক (রিট্রাই ডিডুপ), `seq` সার্ভার-নির্ধারিত।
@@ -712,6 +993,10 @@ class DatabaseHelper {
     'teacher_docs',
     'teachers',
     'case_notes',
+    // v27: হাজিরা-লগ/অবস্থাও ছাত্র-তালিকার অংশ — রিসেটে একসাথে যায়
+    'attendance',
+    'attendance_notice_log',
+    'attendance_state',
   ];
 
   /// `freshMadrasa`/`everything`-এ অতিরিক্ত যা খালি হয় (সিঙ্ক-ইতিহাস,
@@ -1972,12 +2257,19 @@ class DatabaseHelper {
       file_size INTEGER,
       status INTEGER DEFAULT 1,
       updated_at TEXT,
+      -- v26: ব্যর্থতার কারণ/ব্যাকঅফ (পুরনো DB-তে _upgradeToV26 যোগ করে)
+      sync_error_code TEXT,
+      sync_error TEXT,
+      sync_attempts INTEGER NOT NULL DEFAULT 0,
+      next_retry_at TEXT,
       FOREIGN KEY(dakhila) REFERENCES students(dakhila) ON DELETE CASCADE,
       UNIQUE(dakhila, doc_type)
     )
     ''');
     await db.execute(
         'CREATE INDEX IF NOT EXISTS idx_doc_dakhila_type ON documents(dakhila, doc_type)');
+    await db.execute(
+        'CREATE INDEX IF NOT EXISTS idx_doc_retry ON documents(next_retry_at)');
   }
 
   /// সার্ভার থেকে আসা সংখ্যা নিরাপদে পড়া।
@@ -2413,6 +2705,11 @@ class DatabaseHelper {
   /// স্তর ৬: কাস্টম ইমপোর্টে অ্যাপে সম্পাদিত (is_edited=1) রেকর্ডের
   /// যে কলামগুলো ইমপোর্টের বদলে সংরক্ষিত থাকে। ক্লাস/ফরিকসহ — নইলে
   /// সম্পাদনার পরে ফাইল নতুন ফোল্ডারে থাকা অবস্থায় ডেটা পুরনো হয়ে যেত।
+  ///
+  /// **ফলাফল-কলাম (avg_num_*) ইচ্ছাকৃতভাবে বাদ** — সেগুলো শিক্ষক এডিট করেন না,
+  /// লাইভ অ্যাডমিন প্যানেল থেকেই আসে। আগে এখানে থাকায় নতুন ফলাফলসহ ফাইল
+  /// ইমপোর্ট করলেও ফোনের পুরনো result ফেরত চাপিয়ে বসত (is_edited=1 হলে);
+  /// এখন ফলাফল সবসময় ফাইল/সার্ভারের মান অনুসরণ করে ([_serverResultCols] দ্রষ্টব্য)।
   static const List<String> _preservedEditableCols = [
     'stu_name',
     'father_name',
@@ -2426,10 +2723,6 @@ class DatabaseHelper {
     'exam_year',
     'birth_date',
     'birth_certificate_no',
-    'avg_num_month',
-    'avg_num_1st',
-    'avg_num_2nd',
-    'avg_num_final',
     'address_vill',
     'address_po',
     'address_ps',
@@ -2570,6 +2863,23 @@ class DatabaseHelper {
     'father_name_en', 'father_name_ar', 'mother_name_en', 'mother_name_ar',
     'avg_num_month', 'avg_num_1st', 'avg_num_2nd', 'avg_num_final',
     'address_vill', 'address_po', 'address_ps', 'address_dist',
+    // v30: admin-নিয়ন্ত্রিত অন/অফ (সার্ভারই কর্তা; খালি এলে লোকাল মান থাকে)
+    'status', 'status_date', 'status_note',
+  ];
+
+  /// **সার্ভার-কর্তৃত্বের কলাম** — কেন্দ্রীয়ভাবে লাইভ অ্যাডমিন প্যানেল থেকে
+  /// আপডেট হয়।
+  ///
+  /// `is_edited=1` (শিক্ষক আগে কিছু এডিট করেছেন) হলে pull পুরো রো বাদ দিত; ফলে
+  /// লাইভে ফলাফল বদলালেও ফোনে কখনো পৌঁছাত না (মাপা: ৩,৯৯৮ জন আটকে ছিল)।
+  /// এখন এই কলামগুলো শুধু সার্ভারের মান দিয়ে মার্জ হয় — বাকি লোকাল সম্পাদনা
+  /// (নাম/ঠিকানা/মোবাইল) আগের মতোই সুরক্ষিত থাকে।
+  ///
+  /// v30: `status*` — admin-এর অন/অফ/অবস্থা **সবসময় সার্ভারের মান** (এডিট
+  /// করা রেকর্ডেও), নইলে নিষ্ক্রিয় ছাত্র ফোনে চিরকাল সক্রিয় দেখাত।
+  static const List<String> _serverResultCols = [
+    'avg_num_month', 'avg_num_1st', 'avg_num_2nd', 'avg_num_final',
+    'status', 'status_date', 'status_note',
   ];
 
   /// সার্ভার থেকে নামানো তালিকা বসানোর ফল।
@@ -2623,10 +2933,28 @@ class DatabaseHelper {
               conflictAlgorithm: ConflictAlgorithm.ignore);
           stats.added++;
         } else if ((local['is_edited'] as int?) == 1) {
-          // শিক্ষকের সম্পাদনা প্রাধান্য পায়; কেন্দ্রীয় মান চাপানো হয় না
-          await txn.update('students', {'synced_at': m['synced_at']},
-              where: 'dakhila = ?', whereArgs: [dakhila]);
-          stats.conflicts++;
+          // শিক্ষকের সম্পাদনা প্রাধান্য পায় — তবে **ফলাফল নয়**: ফলাফল
+          // কেন্দ্রীয় (লাইভ অ্যাডমিন) ডেটা, তাই is_edited=1 হলেও শুধু
+          // avg_num_* কলামগুলো সার্ভারের মান দিয়ে মার্জ করি। সার্ভারে খালি
+          // মান লোকাল মান মুছে না (নিচের m-এ খালি বাদ দেওয়া আছে)।
+          final merged = <String, dynamic>{'synced_at': m['synced_at']};
+          var resultsMerged = 0;
+          for (final col in _serverResultCols) {
+            final v = m[col];
+            if (v == null) continue; // সার্ভারে খালি/NULL → লোকাল মান থাকুক
+            if ('${local[col] ?? ''}' == '$v') continue;
+            merged[col] = v;
+            resultsMerged++;
+          }
+          if (resultsMerged > 0) {
+            await txn.update('students', merged,
+                where: 'dakhila = ?', whereArgs: [dakhila]);
+            stats.updated++; // ডেটা সত্যিই বদলেছে
+          } else {
+            await txn.update('students', {'synced_at': m['synced_at']},
+                where: 'dakhila = ?', whereArgs: [dakhila]);
+            stats.conflicts++;
+          }
         } else {
           await txn.update('students', m,
               where: 'dakhila = ?', whereArgs: [dakhila]);
@@ -2804,10 +3132,25 @@ class DatabaseHelper {
         where: 'dakhila = ? AND doc_type = ?', whereArgs: [dakhila, type.name]);
   }
 
+  /// আপলোডের জন্য ডক — **ব্যাকঅফে থাকা ও ব্লকড ডক বাদে**।
+  ///
+  /// * `next_retry_at` ভবিষ্যতে → এখনই চেষ্টা নয় (বারবার একই ডকে সময়/ডেটা
+  ///   নষ্ট হয় না; [markDocFailed]-এর ব্যাকঅফ)।
+  /// * `sync_error_code='NO_STUDENT'` → তালিকা-পুশ/আপডেট না হওয়া পর্যন্ত
+  ///   চেষ্টা নয় (সার্ভারে ছাত্রটাই নেই; প্রতিটি সিঙ্কে ৪০৪ খাওয়ার দরকার নেই)।
+  /// * [maxDocAttempts] ছাড়ানো → ব্যবহারকারীর "আবার চেষ্টা" পর্যন্ত থামে।
+  ///
+  /// ব্যাজে এরা এখনো "বাকি/ব্যর্থ" হিসেবেই থাকে ([docSyncCounts]) — কেবল
+  /// স্বয়ংক্রিয় চেষ্টা থেকে বিরতি।
   Future<List<StudentDocument>> getPendingDocs({int limit = 25}) async {
     final db = await database;
-    final rows = await db.query('documents',
-        where: _pendingDocWhere,
+    final rows = await db.query(
+        'documents',
+        where: '$_pendingDocWhere '
+            "AND COALESCE(sync_error_code, '') <> 'NO_STUDENT' "
+            'AND COALESCE(sync_attempts, 0) < ? '
+            'AND (next_retry_at IS NULL OR next_retry_at <= ?)',
+        whereArgs: [maxDocAttempts, DateTime.now().toIso8601String()],
         orderBy: 'updated_at ASC',
         limit: limit);
     return rows.map(StudentDocument.fromRow).toList();
@@ -2862,27 +3205,139 @@ class DatabaseHelper {
         'storage_path': storagePath,
         'server_at': DateTime.now().toIso8601String(),
         'captured_by': capturedBy,
+        // সফল হলে পুরনো ব্যর্থতার চিহ্ন মুছে যায় — নইলে UI-তে ভুল "কারণ" থাকত
+        'sync_error_code': null,
+        'sync_error': null,
+        'sync_attempts': 0,
+        'next_retry_at': null,
       },
       where: 'dakhila = ? AND doc_type = ?',
       whereArgs: [dakhila, type.name],
     );
   }
 
-  /// ব্যর্থ (বা সার্ভারে ছাত্রই নেই) — `failed` অবস্থা, পরে আবার চেষ্টা হবে।
-  Future<void> markDocFailed(String dakhila, DocType type) async {
+  /// স্বয়ংক্রিয় চেষ্টার সর্বোচ্চ সীমা — এর পর আর নিজে থেকে চেষ্টা হয় না
+  /// (কেবল ব্যবহারকারীর "আবার চেষ্টা" বা মিল-যাচাই সত্যি পেলে)। চ্যাট-কিউয়ের
+  /// `ChatDao.maxAttempts`-এর মতোই।
+  static const int maxDocAttempts = 8;
+
+  /// ব্যর্থতার পরের অপেক্ষা: ২মি → ১০মি → ১ঘ → ৬ঘ → ২৪ঘ (তারপর ২৪ঘ)।
+  static Duration docBackoff(int attempt) {
+    const steps = [
+      Duration(minutes: 2),
+      Duration(minutes: 10),
+      Duration(hours: 1),
+      Duration(hours: 6),
+      Duration(hours: 24),
+    ];
+    final i = attempt <= 0 ? 0 : (attempt - 1).clamp(0, steps.length - 1);
+    return steps[i];
+  }
+
+  /// ব্যর্থ (বা সার্ভারে ছাত্রই নেই) — কারণ + চেষ্টা-সংখ্যা + পরের সময় লেখে।
+  ///
+  /// [code] মেশিন-পাঠ্য (`FILE_MISSING`, `NO_STUDENT`, `SERVER_500`, …);
+  /// [reason] ইউজারকে দেখানো বাংলা বার্তা। একই ডক বারবার ব্যর্থ হলে
+  /// [docBackoff] অনুযায়ী অপেক্ষা বাড়ে, আর [maxDocAttempts]-এর পরে নিজে
+  /// থেকে আর চেষ্টা হয় না — দুর্বল নেটে ব্যাটারি/ডেটা নষ্ট হয় না।
+  Future<void> markDocFailed(String dakhila, DocType type,
+      {String code = 'FAILED', String reason = ''}) async {
     final db = await database;
-    await db.update('documents', {'sync_state': 'failed'},
-        where: 'dakhila = ? AND doc_type = ?', whereArgs: [dakhila, type.name]);
+    final rows = await db.query('documents',
+        columns: ['sync_attempts'],
+        where: 'dakhila = ? AND doc_type = ?',
+        whereArgs: [dakhila, type.name],
+        limit: 1);
+    final prev = rows.isEmpty ? 0 : (rows.first['sync_attempts'] as int? ?? 0);
+    final attempt = prev + 1;
+    final retryAt = attempt >= maxDocAttempts
+        ? null
+        : DateTime.now().add(docBackoff(attempt)).toIso8601String();
+    await db.update(
+      'documents',
+      {
+        'sync_state': 'failed',
+        'sync_error_code': code,
+        'sync_error': reason,
+        'sync_attempts': attempt,
+        'next_retry_at': retryAt,
+      },
+      where: 'dakhila = ? AND doc_type = ?',
+      whereArgs: [dakhila, type.name],
+    );
   }
 
   /// S2: সার্ভার এই ফাইল **কখনোই** নেবে না (যেমন PDF — সার্ভারে কেবল
   /// JPEG/PNG) বা ফাইল সীমার বাইরে। `rejected` কখনো [_pendingDocWhere]-এ
   /// পড়ে না, তাই প্রতি সিঙ্কে অসীম পুনঃচেষ্টা হয় না (আগে `failed` হয়ে
-  /// চিরকাল লুপ করত)।
-  Future<void> markDocRejected(String dakhila, DocType type) async {
+  /// চিরকাল লুপ করত)। কারণও সংরক্ষিত থাকে — UI-তে দেখানো যায়।
+  Future<void> markDocRejected(String dakhila, DocType type,
+      {String code = 'REJECTED', String reason = ''}) async {
     final db = await database;
-    await db.update('documents', {'sync_state': 'rejected'},
-        where: 'dakhila = ? AND doc_type = ?', whereArgs: [dakhila, type.name]);
+    await db.update(
+      'documents',
+      {
+        'sync_state': 'rejected',
+        'sync_error_code': code,
+        'sync_error': reason,
+        'next_retry_at': null,
+      },
+      where: 'dakhila = ? AND doc_type = ?',
+      whereArgs: [dakhila, type.name],
+    );
+  }
+
+  /// **নতুন/খালি সার্ভারে** প্রথম তালিকা-আপলোডের পরে: আগের সার্ভারে
+  /// `synced` হয়ে-থাকা ছবিগুলো নতুন সার্ভারে নেই — তাই আবার `pending` করি।
+  ///
+  /// `sync_state` কেবল ফোনের বিশ্বাস — কোন সার্ভারে উঠেছিল তা মনে রাখে না।
+  /// সার্ভার বদলালে (যেমন LAN → লাইভ) তাই এই রো-গুলো চিরকাল `synced` পড়ে
+  /// থাকত, অথচ লাইভে একটি ছবিও নেই (মাপা: মোবাইল "পাঠানো ৪৬৪০", লাইভে
+  /// `students=0`)। `skipped`/`cloud`/`rejected` ছোঁয়া হয় না; ডিস্কে ফাইল
+  /// নেই এমন রো-ও বাদ — নইলে ব্যাজে চিরকাল pending দেখাত।
+  Future<int> requeueSyncedDocs() async {
+    final db = await database;
+    return await db.rawUpdate(
+      "UPDATE documents SET sync_state = 'pending', sync_error_code = NULL, "
+      'sync_error = NULL, sync_attempts = 0, next_retry_at = NULL '
+      "WHERE sync_state = 'synced' "
+      "AND file_path IS NOT NULL AND file_path <> ''",
+    );
+  }
+
+  /// পূর্ণ pull-এ পাওয়া সার্ভার-রেজিস্ট্রির সঙ্গে মিলিয়ে: ফোনে `synced` কিন্তু
+  /// **এই সার্ভারে নেই** এমন ছবি আবার `pending`। পুরনো সার্ভার থেকে আসা
+  /// ফোন-অবস্থা নতুন সার্ভারে অচল ছিল — এটিই তার সমাধান, আর সঠিক সার্ভারে
+  /// হলে কিছুই বদলায় না (ব্যান্ডউইথ নষ্ট হয় না)।
+  Future<int> requeueSyncedDocsNotOnServer(Set<String> serverKeys) async {
+    final db = await database;
+    var requeued = 0;
+    await db.transaction((txn) async {
+      final rows = await txn.query(
+        'documents',
+        columns: ['dakhila', 'doc_type'],
+        where: "sync_state = 'synced' "
+            "AND file_path IS NOT NULL AND file_path <> ''",
+      );
+      for (final r in rows) {
+        final dakhila = (r['dakhila'] ?? '').toString();
+        final type = (r['doc_type'] ?? '').toString().toUpperCase();
+        if (serverKeys.contains('$dakhila|$type')) continue;
+        await txn.update(
+            'documents',
+            {
+              'sync_state': 'pending',
+              'sync_error_code': null,
+              'sync_error': null,
+              'sync_attempts': 0,
+              'next_retry_at': null,
+            },
+            where: 'dakhila = ? AND doc_type = ?',
+            whereArgs: [r['dakhila'], r['doc_type']]);
+        requeued++;
+      }
+    });
+    return requeued;
   }
 
   /// পুরনো ছবি সার্ভারে যাবে কি না — এক কমান্ডে সব ডক সামলানো।
@@ -2891,8 +3346,130 @@ class DatabaseHelper {
   Future<int> setAllDocsSyncState(bool uploadAll) async {
     final db = await database;
     return await db.rawUpdate(
-      "UPDATE documents SET sync_state = ? WHERE sync_state != 'synced'",
+      "UPDATE documents SET sync_state = ?, sync_error_code = NULL, "
+      'sync_error = NULL, sync_attempts = 0, next_retry_at = NULL '
+      "WHERE sync_state != 'synced'",
       [uploadAll ? 'pending' : 'skipped'],
+    );
+  }
+
+  /// ব্যবহারকারী "সব আবার চেষ্টা" চাপলে বা ছাত্র-তালিকা সত্যিই বদলালে:
+  /// `NO_STUDENT`-ব্লকড ও চেষ্টা-সীমা-ছাড়ানো ডক আবার কিউতে ফেরে।
+  ///
+  /// [onlyCode] দিলে কেবল সেই কারণের ডক; না দিলে সব failed ডক।
+  Future<int> clearDocBlocks({String? onlyCode}) async {
+    final db = await database;
+    final codeFilter =
+        onlyCode == null ? '' : 'AND sync_error_code = ?';
+    return await db.rawUpdate(
+      "UPDATE documents SET sync_state = 'pending', sync_error_code = NULL, "
+      'sync_error = NULL, sync_attempts = 0, next_retry_at = NULL '
+      "WHERE sync_state = 'failed' $codeFilter",
+      onlyCode == null ? null : [onlyCode],
+    );
+  }
+
+  /// আপলোডের আগে DB-র ফাইল-পথ বদলিয়ে দেয় (স্ব-নিরাময়: ক্লাস/ফরিক বদলে বা
+  /// রিস্টোরের পরে ফাইল নতুন ঠিকানায় মিললে একই ডক আবার কাজ করে)।
+  Future<void> updateDocFile(String dakhila, DocType type, String path) async {
+    final db = await database;
+    final dot = path.lastIndexOf('.');
+    final ext = dot >= 0 ? path.substring(dot + 1).toLowerCase() : 'jpg';
+    await db.update(
+      'documents',
+      {
+        'file_path': path,
+        'file_ext': ext,
+        'mime_type': StudentDocument.mimeTypeForExt(ext),
+        // নতুন ঠিকানায় ফাইল পাওয়া গেছে — পুরনো ব্যর্থতার চিহ্ন মুছে দিই
+        'sync_state': 'pending',
+        'sync_error_code': null,
+        'sync_error': null,
+        'sync_attempts': 0,
+        'next_retry_at': null,
+      },
+      where: 'dakhila = ? AND doc_type = ?',
+      whereArgs: [dakhila, type.name],
+    );
+    if (type == DocType.PHOTO) {
+      await db.update('students', {'image_path': path},
+          where: 'dakhila = ?', whereArgs: [dakhila]);
+    }
+  }
+
+  /// UI-র "ব্যর্থ ডকের কারণ" তালিকা — failed + rejected।
+  Future<List<Map<String, Object?>>> getProblemDocs({int limit = 100}) async {
+    final db = await database;
+    return await db.rawQuery(
+      "SELECT dakhila, doc_type, sync_state, COALESCE(sync_error_code, '') AS "
+      'code, COALESCE(sync_error, \'\') AS reason, COALESCE(sync_attempts, 0) '
+      'AS attempts, next_retry_at, file_path FROM documents '
+      "WHERE sync_state IN ('failed','rejected') "
+      "ORDER BY CASE sync_state WHEN 'failed' THEN 0 ELSE 1 END, "
+      'updated_at ASC LIMIT ?',
+      [limit],
+    );
+  }
+
+  /// `synced` ডকের কী-তালিকা (`dakhila|TYPE`) — সার্ভারের সঙ্গে মিল-যাচাইয়ের জন্য।
+  Future<List<String>> syncedDocKeys() async {
+    final db = await database;
+    final rows = await db.query('documents',
+        columns: ['dakhila', 'doc_type'],
+        where: "sync_state = 'synced' AND file_path IS NOT NULL AND file_path <> ''");
+    return [
+      for (final r in rows)
+        '${r['dakhila']}|${'${r['doc_type'] ?? ''}'.toUpperCase()}',
+    ];
+  }
+
+  /// ব্যর্থ ডকের কী-তালিকা — সার্ভারে এগুলো আসলে আছে কি না দেখে
+  /// স্বয়ংক্রিয়ভাবে `synced` করা যায় (আগের সার্ভার-বদল/অসম্পূর্ণ অডিটের দাগ)।
+  Future<List<String>> problemDocKeys() async {
+    final db = await database;
+    final rows = await db.query('documents',
+        columns: ['dakhila', 'doc_type'],
+        where: "sync_state IN ('failed','rejected')");
+    return [
+      for (final r in rows)
+        '${r['dakhila']}|${'${r['doc_type'] ?? ''}'.toUpperCase()}',
+    ];
+  }
+
+  /// মিল-যাচাইয়ে "সার্ভারে আছে" প্রমাণিত হলে ব্যর্থ ডককে আপলোড **ছাড়াই**
+  /// `synced` করে। `markDocSynced`-এর মতো `storage_path`/`server_at`/
+  /// `captured_by` মুছে ফেলে না — এই মেথডের কাছে সার্ভারের আসল মান নেই,
+  /// তাই বিদ্যমান তথ্য অটুট রাখাই নিরাপদ।
+  Future<void> markDocSyncedFromServer(String dakhila, DocType type) async {
+    final db = await database;
+    await db.update(
+      'documents',
+      {
+        'sync_state': 'synced',
+        'sync_error_code': null,
+        'sync_error': null,
+        'sync_attempts': 0,
+        'next_retry_at': null,
+      },
+      where: 'dakhila = ? AND doc_type = ?',
+      whereArgs: [dakhila, type.name],
+    );
+  }
+
+  /// একটি ডক আবার কিউতে (মিল-যাচাইয়ে সার্ভারে অনুপস্থিত পাওয়া গেলে)।
+  Future<void> requeueDoc(String dakhila, String docType) async {
+    final db = await database;
+    await db.update(
+      'documents',
+      {
+        'sync_state': 'pending',
+        'sync_error_code': null,
+        'sync_error': null,
+        'sync_attempts': 0,
+        'next_retry_at': null,
+      },
+      where: 'dakhila = ? AND doc_type = ?',
+      whereArgs: [dakhila, docType],
     );
   }
 
@@ -2984,6 +3561,7 @@ class DatabaseHelper {
       imagePath: m['image_path'] as String?,
       isCaptured: (m['is_captured'] as int?) ?? 0,
       totalDocs: (m['total_docs'] as int?) ?? 0,
+      status: (m['status'] as String?) ?? 'active',
     );
   }
 

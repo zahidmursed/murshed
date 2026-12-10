@@ -54,6 +54,32 @@ class ChatDao {
     return rows.map(ChatConversation.fromMap).toList();
   }
 
+  /// সার্ভার-তালিকায় **নেই** এমন লোকাল কথোপকথন মুছে ফেলা — অ্যাকাউন্ট বদল,
+  /// গ্রুপ-ত্যাগ বা অন্য ডিভাইস থেকে কথোপকথন মোছার পরে পুরোনো নাম/সদস্য যেন
+  /// তালিকায় পড়ে না থাকে (ফিল্ড: «পুরাতন ইউজার ক্লিয়ার হয় না»)।
+  ///
+  /// [keep] = সার্ভার এইমাত্র যে কথোপকথনগুলো ফেরত দিয়েছে। শুধু তখনই ডাকা হয়
+  /// যখন সার্ভার স্পষ্ট তালিকা দিয়েছে (নেট-ব্যর্থতায় নয়), তাই অফলাইন-কপি
+  /// নিরাপদ। বার্তাও সঙ্গে মোছে — সার্ভারে সেগুলো আর দৃশ্যমান নয়।
+  Future<int> pruneConversationsExcept(Set<String> keep) async {
+    final db = await _db;
+    final rows =
+        await db.query('chat_conversations', columns: ['conv_id']);
+    final gone = <String>[
+      for (final r in rows)
+        if (!keep.contains((r['conv_id'] ?? '').toString()))
+          (r['conv_id'] ?? '').toString(),
+    ]..removeWhere((id) => id.isEmpty);
+    if (gone.isEmpty) return 0;
+    final batch = db.batch();
+    for (final id in gone) {
+      batch.delete('chat_messages', where: 'conv_id = ?', whereArgs: [id]);
+      batch.delete('chat_conversations', where: 'conv_id = ?', whereArgs: [id]);
+    }
+    await batch.commit(noResult: true);
+    return gone.length;
+  }
+
   /// সার্ভার-এসা বার্তা সংরক্ষণ (dup = প্রতিস্থাপন)। soft-delete-ও এখানেই বসে,
   /// নাহলে সার্ভারে-মোছা বার্তা ফোনে চিরকাল থেকে যায়।
   ///
@@ -119,6 +145,52 @@ class ChatDao {
     final db = await _db;
     return db.delete('chat_messages',
         where: 'client_msg_id = ? AND pending = 1', whereArgs: [clientId]);
+  }
+
+  /// কথোপকথনের সব বার্তা লোকাল ডেটাবেজ থেকে মুছে ফেলা (চ্যাট ক্লিয়ার)।
+  Future<void> clearConversation(String convId) async {
+    final db = await _db;
+    await db.delete('chat_messages', where: 'conv_id = ?', whereArgs: [convId]);
+    await db.rawUpdate(
+        'UPDATE chat_conversations SET preview = NULL, preview_at = NULL, unread = 0 WHERE conv_id = ?',
+        [convId]);
+  }
+
+  /// সার্ভারের `visible_from_seq`-এর নিচের লোকাল বার্তা মুছে ফেলা।
+  ///
+  /// কেন: "চ্যাট ক্লিয়ার" সার্ভারে ওই ব্যবহারকারীর `visible_from_seq` এগিয়ে
+  /// দেয় (mode=mine), আর everyone-এ সব সদস্যের। কিন্তু ফোনে আগে-নামানো সারি
+  /// থেকে যায় — পুল-কার্সর পুরোনো id-তে ফেরে না বলে ক্লিয়ার অন্য ডিভাইসে
+  /// (বা রিইনস্টলের পরে) "হয়নি" দেখাত। প্রতি তালিকা-সিঙ্কে এই সীমা প্রয়োগ
+  /// করলে সব ডিভাইসে হিস্টোরি সত্যিই মুছে যায়।
+  ///
+  /// `server_seq = 0` (এখনো-না-পাঠানো কিউ) কখনো মোছে না।
+  Future<int> pruneBelowVisible(List<ChatConversation> convs) async {
+    final jobs = [
+      for (final c in convs)
+        if (c.visibleFrom > 0) c,
+    ];
+    if (jobs.isEmpty) return 0;
+    final db = await _db;
+    final batch = db.batch();
+    for (final c in jobs) {
+      batch.delete('chat_messages',
+          where: 'conv_id = ? AND server_seq > 0 AND server_seq <= ?',
+          whereArgs: [c.id, c.visibleFrom]);
+    }
+    final res = await batch.commit();
+    var removed = 0;
+    for (final r in res) {
+      if (r is int && r > 0) removed += r;
+    }
+    return removed;
+  }
+
+  /// সম্পূর্ণ কথোপকথন এবং তার সব বার্তা লোকাল থেকে মুছে ফেলা।
+  Future<void> deleteConversation(String convId) async {
+    final db = await _db;
+    await db.delete('chat_messages', where: 'conv_id = ?', whereArgs: [convId]);
+    await db.delete('chat_conversations', where: 'conv_id = ?', whereArgs: [convId]);
   }
 
   /// একটি কথোপকথনের সব বার্তা, সার্ভার-ক্রমে (লোকাল কিউ সবশেষে)।

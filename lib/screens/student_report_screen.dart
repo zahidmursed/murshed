@@ -11,6 +11,7 @@ import '../providers/teacher_provider.dart';
 import '../utils/case_notes_guard.dart';
 import '../utils/contact_helper.dart';
 import '../utils/gallery_saver.dart';
+import '../utils/id_card_launcher.dart';
 import '../utils/report_pdf.dart';
 import 'case_notes_screen.dart';
 import 'student_edit_screen.dart';
@@ -106,6 +107,17 @@ class StudentReportScreen extends StatelessWidget {
               context,
               MaterialPageRoute(
                   builder: (_) => StudentEditScreen(student: current)),
+            ),
+          ),
+          IconButton(
+            tooltip: 'আইডি কার্ড PDF (প্রিন্ট/শেয়ার)',
+            icon: const Icon(Icons.badge_outlined),
+            onPressed: () => IdCardLauncher.exportOne(
+              context,
+              swd: swd,
+              institutionName: context.read<StudentProvider>().institutionName,
+              institutionLogoPath:
+                  context.read<StudentProvider>().institutionLogoPath,
             ),
           ),
           IconButton(

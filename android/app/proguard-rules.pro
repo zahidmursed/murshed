@@ -6,3 +6,7 @@
 
 # sqflite / প্লাগইনগুলোর জন্য সাধারণ নিরাপত্তা
 -keep class com.tekartik.sqflite.** { *; }
+
+# pusher_channels_flutter — R8 missing class warning fix
+# (org.slf4j শুধু logging-এর জন্য, runtime-এ দরকার নেই)
+-dontwarn org.slf4j.impl.StaticLoggerBinder

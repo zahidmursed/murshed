@@ -22,7 +22,6 @@ import '../utils/task_controller.dart';
 class StudentProvider extends ChangeNotifier {
   StudentProvider({SharedPreferences? prefs}) : _prefs = prefs {
     if (_prefs == null) return;
-    isPassportMode = _prefs!.getBool('passportMode') ?? isPassportMode;
     isSerialMode = _prefs!.getBool('serialMode') ?? isSerialMode;
     isGridMode = _prefs!.getBool('gridMode') ?? isGridMode;
     isAutoEnhancementEnabled =
@@ -53,10 +52,19 @@ class StudentProvider extends ChangeNotifier {
   final SharedPreferences? _prefs;
 
   List<Student> _students = [];
+  List<Student> _allStudentsMaster = [];
   List<Student> _filtered = [];
+
+  List<List<Student>> get _allLists => [
+        _students,
+        _filtered,
+        if (_allStudentsMaster.isNotEmpty) _allStudentsMaster,
+      ];
   bool isLoading = true;
   String selectedForik = '';
-  bool isPassportMode = true; // true = passport size 431x531 + auto enhance
+  /// PHOTO সবসময় পাসপোর্ট সাইজে (431×531 + auto-enhance) — ওপেন পেজের
+  /// টগল সরানো হয়েছে, তাই এটি আর বদলায় না।
+  final bool isPassportMode = true;
   bool isSerialMode = true;
   bool isGridMode = true;
   bool isAutoEnhancementEnabled = true;
@@ -76,6 +84,10 @@ class StudentProvider extends ChangeNotifier {
   }
 
   String selectedClass = '';
+  /// ফেজ ১: স্ট্যাটাস-ফিল্টার — `''` = সব, `active` = সক্রিয়, `inactive` = নিষ্ক্রিয়।
+  ///
+  /// ক্লায়েন্ট-সাইডে প্রয়োগ হয়, তাই সার্চ-ফলাফলেও প্রযোজ্য; ডেটা লোড বাড়ে না।
+  String selectedStatus = '';
   List<String> classes = [];
   List<String> foriks = [];
 
@@ -90,11 +102,30 @@ class StudentProvider extends ChangeNotifier {
   /// Phase 6: dakhila → (DocType → StudentDocument) — অনুপস্থিত = বাকি
   Map<String, Map<DocType, StudentDocument>> _docs = {};
 
-  List<Student> get students => _filtered;
+  /// স্ট্যাটাস-ফিল্টার প্রয়োগ করা বর্তমান দৃশ্যমান তালিকা।
+  List<Student> get _statusView => selectedStatus.isEmpty
+      ? _filtered
+      : _filtered
+          .where((s) => selectedStatus == 'active' ? s.isActive : !s.isActive)
+          .toList();
+
+  List<Student> get students => _statusView;
+
+  /// সব ছাত্র (সার্চ/ক্লাস/ফরিক ফিল্টার-নিরপেক্ষ) — বাল্ক টুল (হোয়াটসঅ্যাপ নোটিশ,
+  /// আইডি কার্ড, হিসাব ও চাঁদা) নিজের ক্লাস/ফরিক বাছার জন্য ব্যবহার করে।
+  List<Student> get allStudents =>
+      _allStudentsMaster.isNotEmpty ? _allStudentsMaster : _students;
+
   List<ForikStat> get forikStats => _forikStats;
-  int get total => _filtered.length;
-  int get captured => _filtered.where((s) => s.isCaptured == 1).length;
+  int get total => _statusView.length;
+  int get captured => _statusView.where((s) => s.isCaptured == 1).length;
   int get remaining => total - captured;
+
+  /// পুরো তালিকার হিসাব (সার্চ/ক্লাস-ফিল্টার নিরপেক্ষ) — হোম-টাইলের ব্যাজ
+  /// ফিল্টার করা সাবসেটের ওপর নির্ভর করে ভুল দেখানো উচিত নয়।
+  int get totalAll => allStudents.length;
+  int get capturedAll => allStudents.where((s) => s.isCaptured == 1).length;
+  int get remainingAll => totalAll - capturedAll;
 
   /// Phase 6: ডকুমেন্ট হেল্পার
   StudentDocument? docOf(String dakhila, DocType type) => _docs[dakhila]?[type];
@@ -109,7 +140,7 @@ class StudentProvider extends ChangeNotifier {
   /// দাখিলা দিয়ে হালনাগাদ ছাত্র — মাস্টার তালিকা আগে, তারপর ফিল্টারড।
   /// সম্পাদনার পরে রিপোর্ট ফরম এটা দিয়ে সদ্য-সংরক্ষিত মান দেখায়।
   Student? findStudent(String dakhila) {
-    for (final list in [_students, _filtered]) {
+    for (final list in _allLists) {
       final i = list.indexWhere((s) => s.dakhila == dakhila);
       if (i != -1) return list[i];
     }
@@ -122,7 +153,7 @@ class StudentProvider extends ChangeNotifier {
     try {
       await DatabaseHelper.instance
           .updateStudentInfo(updated.dakhila, updated.toMap());
-      for (final list in [_students, _filtered]) {
+      for (final list in _allLists) {
         final i = list.indexWhere((s) => s.dakhila == updated.dakhila);
         if (i != -1) list[i] = updated;
       }
@@ -320,7 +351,7 @@ class StudentProvider extends ChangeNotifier {
         debugPrint('Heal DB update failed (${entry.key}): $e');
       }
     }
-    for (final list in [_students, _filtered]) {
+    for (final list in _allLists) {
       for (final s in list) {
         final p2 = fixed[s.dakhila];
         if (p2 != null) {
@@ -419,7 +450,7 @@ class StudentProvider extends ChangeNotifier {
           .bulkSaveNameFields(updates, cacheRows);
       // ইন-মেমোরি তালিকা হালনাগাদ (Student ক্ষেত্র final — কপি বসানো হয়)
       for (final u in updates) {
-        for (final list in [_students, _filtered]) {
+        for (final list in _allLists) {
           final i = list.indexWhere((s) => s.dakhila == u.dakhila);
           if (i != -1) {
             list[i] = list[i].copyWith(stuNameEn: u.en, stuNameAr: u.ar);
@@ -500,10 +531,15 @@ class StudentProvider extends ChangeNotifier {
       foriks = await DatabaseHelper.instance.getForiksForClass(
         className: classFilter,
       );
-      _students = await DatabaseHelper.instance.getAllStudents(
-        forikFilter: selectedForik.isEmpty ? null : selectedForik,
-        classFilter: classFilter,
-      );
+      _allStudentsMaster = await DatabaseHelper.instance.getAllStudents();
+      if (classFilter == null && selectedForik.isEmpty) {
+        _students = _allStudentsMaster;
+      } else {
+        _students = await DatabaseHelper.instance.getAllStudents(
+          forikFilter: selectedForik.isEmpty ? null : selectedForik,
+          classFilter: classFilter,
+        );
+      }
       // ফিক্স: heal-এর আগে ডকুমেন্ট-ম্যাপ লোড — PHOTO স্লটই photo-state-এর
       // মূল সত্য; নইলে ডক আছে কিন্তু is_captured=0 এমন রেকর্ড মেরামত হতো না
       // (হেডারের তোলা/বাকি, ফরিক chip ও ZIP export ভুল দেখাত)।
@@ -557,10 +593,18 @@ class StudentProvider extends ChangeNotifier {
     load();
   }
 
-  /// ক্লাস + ফরিক দুটোই রিসেট ("All" বাটন)।
+  /// `''` / `active` / `inactive` — ডেটা আবার পড়া লাগে না, ইন-মেমোরি ফিল্টার।
+  void setStatus(String s) {
+    if (selectedStatus == s) return;
+    selectedStatus = s;
+    notifyListeners();
+  }
+
+  /// ক্লাস + ফরিক + স্ট্যাটাস সব রিসেট ("All" বাটন)।
   void resetFilters() {
     selectedClass = '';
     selectedForik = '';
+    selectedStatus = '';
     load();
   }
 
@@ -586,12 +630,6 @@ class StudentProvider extends ChangeNotifier {
           );
     if (requestId != _searchRequest) return; // পুরনো (stale) ফলাফল বাদ
     _filtered = results;
-    notifyListeners();
-  }
-
-  void togglePassport(bool v) {
-    isPassportMode = v;
-    _prefs?.setBool('passportMode', v);
     notifyListeners();
   }
 
@@ -656,6 +694,7 @@ class StudentProvider extends ChangeNotifier {
     institutionLogoPath = null;
     selectedClass = '';
     selectedForik = '';
+    selectedStatus = '';
     _query = '';
     _students = <Student>[];
     _filtered = <Student>[];
@@ -708,7 +747,7 @@ class StudentProvider extends ChangeNotifier {
       ext: path.contains('.') ? path.split('.').last.toLowerCase() : 'jpg',
       status: 1,
     );
-    for (final list in [_students, _filtered]) {
+    for (final list in _allLists) {
       final i = list.indexWhere((s) => s.dakhila == dakhila);
       if (i != -1) list[i].totalDocs = _docs[dakhila]?.length ?? 0;
     }
@@ -731,7 +770,7 @@ class StudentProvider extends ChangeNotifier {
     );
     await DatabaseHelper.instance.upsertDocument(doc);
     _docs.putIfAbsent(dakhila, () => {})[type] = doc;
-    for (final list in [_students, _filtered]) {
+    for (final list in _allLists) {
       final i = list.indexWhere((x) => x.dakhila == dakhila);
       if (i != -1) list[i].totalDocs = _docs[dakhila]?.length ?? 0;
     }
@@ -769,7 +808,7 @@ class StudentProvider extends ChangeNotifier {
 
     await DatabaseHelper.instance.clearImage(dakhila);
     _docs[dakhila]?.remove(DocType.PHOTO);
-    for (final list in [_students, _filtered]) {
+    for (final list in _allLists) {
       final idx = list.indexWhere((s) => s.dakhila == dakhila);
       if (idx != -1) {
         list[idx].imagePath = null;
@@ -880,7 +919,7 @@ class StudentProvider extends ChangeNotifier {
       ext: 'jpg',
       status: 1,
     );
-    for (final list in [_students, _filtered]) {
+    for (final list in _allLists) {
       final idx = list.indexWhere((s) => s.dakhila == dakhila);
       if (idx != -1) {
         list[idx].imagePath = dest;
@@ -940,7 +979,7 @@ class StudentProvider extends ChangeNotifier {
           ext: 'jpg',
           status: 1,
         );
-        for (final list in [_students, _filtered]) {
+        for (final list in _allLists) {
           final idx = list.indexWhere((x) => x.dakhila == s.dakhila);
           if (idx != -1) {
             list[idx].imagePath = dest;
@@ -1021,7 +1060,7 @@ class StudentProvider extends ChangeNotifier {
               status: doc.status,
             ));
           }
-          for (final list in [_students, _filtered]) {
+          for (final list in _allLists) {
             final i = list.indexWhere((x) => x.dakhila == student.dakhila);
             if (i != -1 && doc.type == DocType.PHOTO) {
               list[i].imagePath = newPath;
@@ -1125,7 +1164,7 @@ class StudentProvider extends ChangeNotifier {
       await DatabaseHelper.instance.upsertDocument(doc);
     }
     _docs.putIfAbsent(dakhila, () => {})[type] = doc;
-    for (final list in [_students, _filtered]) {
+    for (final list in _allLists) {
       final i = list.indexWhere((x) => x.dakhila == dakhila);
       if (i != -1) {
         if (type == DocType.PHOTO) {
@@ -1166,7 +1205,7 @@ class StudentProvider extends ChangeNotifier {
       await GallerySaver.deleteFromGallery(fileName: fileName);
     }
     _docs[dakhila]?.remove(type);
-    for (final list in [_students, _filtered]) {
+    for (final list in _allLists) {
       final i = list.indexWhere((x) => x.dakhila == dakhila);
       if (i != -1) {
         if (type == DocType.PHOTO) {

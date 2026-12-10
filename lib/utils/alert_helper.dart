@@ -36,15 +36,35 @@ class AlertHelper {
 
   /// হেড-আপ নোটিফিকেশন (সিস্টেম-সুর + ভাইব্রেশন)। [id] একই থাকলে বার্তা
   /// *আপডেট* হয়, নতুন স্ট্যাক জমা হয় না।
+  ///
+  /// [notice] = নোটিশ-বোর্ডের আলাদা, **নীরব** চ্যানেল। শব্দ ও স্পন্দন তখন
+  /// `noticeAlert()` নিজে করে — নোটিশে দুটি শব্দ একসাথে বাজে না, আর ব্যবহারকারী
+  /// চ্যাট-চ্যানেলের সুর বদলালেও নোটিশের «টং» একই থাকে।
   static Future<bool> notifyMessage({
     required String id,
     required String title,
     required String body,
+    bool notice = false,
   }) async {
     try {
-      return await _ch.invokeMethod<bool>('notifyMessage',
-              {'id': id, 'title': title, 'body': body}) ??
+      return await _ch.invokeMethod<bool>('notifyMessage', {
+        'id': id,
+        'title': title,
+        'body': body,
+        if (notice) 'notice': true,
+      }) ??
           false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// নতুন নোটিশের নিজস্ব «টং» + এক-ঝাপটা স্পন্দন (নেটিভ ToneGenerator)।
+  /// নোটিফিকেশন-অনুমতি বন্ধ থাকলেও কাজ করে — অ্যাপ প্রসেস বেঁচে থাকলেই।
+  /// নেটিভ পথ না-থাকলে (ডেস্কটপ/পুরোনো বিল্ড) `false`।
+  static Future<bool> noticeAlert({int ms = 320}) async {
+    try {
+      return await _ch.invokeMethod<bool>('noticeAlert', {'ms': ms}) ?? false;
     } catch (_) {
       return false;
     }

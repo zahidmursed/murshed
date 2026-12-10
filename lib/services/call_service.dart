@@ -5,9 +5,11 @@ import 'package:flutter_webrtc/flutter_webrtc.dart';
 
 import '../models/call_models.dart';
 import '../models/sync_models.dart';
+import 'call_ice_restart.dart';
 import 'call_peer_link.dart';
 import 'call_ring_policy.dart';
 import 'chat_service.dart';
+import 'pusher_message_source.dart';
 import 'remote_video_route.dart';
 import 'rtc_peer_engine.dart';
 import 'signal_outbox.dart';
@@ -57,6 +59,22 @@ class CallService extends ChangeNotifier {
   /// `setRemoteDescription`-এর আগে-আসা ICE ক্যান্ডিডেট — WebRTC সিকোয়েন্স
   /// LAN-এ প্রায়ই ভুল ক্রমে আসে; ধরে রেখে পরে বসায়
   final List<RTCIceCandidate> _pendingIce = [];
+
+  // ---- নেট-হান্ডওভারে ICE পুনঃস্থাপন (১-to-১) -------------------------
+  /// UI-তে "সংযোগ পুনঃস্থাপন হচ্ছে…" দেখানোর পতাকা।
+  bool reconnecting = false;
+
+  /// এই কলের জন্য শুরু করা পুনঃস্থাপন-চেষ্টার সংখ্যা (UI/ডিবাগ)।
+  int _iceRestartAttempts = 0;
+  int get iceRestartAttempts => _iceRestartAttempts;
+  int get maxIceRestartAttempts => CallIceRestartPolicy.maxAttempts;
+
+  Timer? _iceRestartTimer;
+  Timer? _iceRestartWatchdog;
+
+  /// শেষ পুনঃস্থাপন-চেষ্টার সময় — পুরোনো/ডুপ্লিকেট অনুরোধে অকারণ
+  /// renegotiation এড়াতে ৮ সে.-র কুলডাউন।
+  DateTime? _lastIceRestartAt;
   bool _remoteReady = false;
 
   String? lastError;
@@ -140,6 +158,8 @@ class CallService extends ChangeNotifier {
     final s = source;
     if (s is PollingMessageSource) {
       s.onSend ??= _outboxFor().enqueue;
+    } else if (s is PusherMessageSource) {
+      s.onSend ??= _outboxFor().enqueue;
     }
   }
 
@@ -222,7 +242,17 @@ class CallService extends ChangeNotifier {
       final list = r['signals'];
       if (list is List) {
         for (final s in list) {
-          if (s is Map) await handleSignal(s);
+          if (s is! Map) continue;
+          // একটা সিগন্যাল ব্যর্থ হলেও বাকিগুলো যেন না হারায়। আগে `await`
+          // সোজা ছুড়ে দিলে একই ব্যাচের পরের সিগন্যাল (বিশেষত `offer`-এর
+          // পরে আসা `answer`) প্রসেস না-হয়ে আটকে যেত — লাইভে মিডিয়া
+          // জোড়া না-লাগার অন্যতম কারণ।
+          try {
+            await handleSignal(s);
+          } catch (e) {
+            debugPrint('signal handle failed '
+                '(${s['event']}#${s['call_id']}): $e');
+          }
         }
       }
       final max = (r['max_id'] as num?)?.toInt() ?? _sigCursor;
@@ -277,7 +307,13 @@ class CallService extends ChangeNotifier {
       notifyListeners();
       return false;
     }
-    if (machine.busy) return false;
+    if (machine.busy) {
+      // আগে নীরব `false` — ব্যবহারকারী বুঝতেই পারতেন না কেন কল হচ্ছে না,
+      // আর স্ক্রিনটা চলতি কলের অবস্থাই দেখাত।
+      lastError = 'আপনি ইতিমধ্যে কলে আছেন — আগে সেই কলটি শেষ করুন';
+      notifyListeners();
+      return false;
+    }
 
     // F5: মাইক আগে চেক করো
     final mic = await PermissionHelper.requestMicrophone();
@@ -300,18 +336,38 @@ class CallService extends ChangeNotifier {
     // ১) DB রেকর্ড তৈরি করো (PHP)
     String callId;
     try {
-      final r = await _api.chatPost('call_create.php', {
-        'conversation_id': targetConv,
-        'callee_user_id': calleeId,
-        'mode': mode.name, // 'audio' | 'video'
-      });
-      callId = (r['call_id'] ?? '').toString();
-      if (callId.isEmpty) {
-        lastError = 'কল শুরু করা যায়নি';
+      callId = await _createCallRow(targetConv, calleeId, mode);
+    } on SyncApiException catch (e) {
+      // #১০২ (লাইভ-বাগ ১৪/Nov): পুরোনো/অন্য সার্ভারের conversation id হলে
+      // (LAN→লাইভ বদল, বা ক্যাশে-থাকা thread) সার্ভারে সেই conv-এ সদস্যপদ
+      // থাকে না → 403 NOT_MEMBER, ফলে কল **শুরুই** হয় না: "আপনি এই
+      // কথোপকথনের সদস্য নন — বা থ্রেডটি এখনো সার্ভারে তৈরি হয়নি…"।
+      // প্রতিপক্ষের id দিয়ে সার্ভারে direct thread খুলে (conversations_open)
+      // একবারই আবার চেষ্টা — সেটাই আসল conv, ring/history-তেও এটি-ই যায়।
+      if (e.code == 'NOT_MEMBER' || e.code == 'NOT_FOUND') {
+        final fresh = await _openDirectConvId(calleeId);
+        if (fresh != null) {
+          targetConv = fresh;
+          try {
+            callId = await _createCallRow(fresh, calleeId, mode);
+          } on SyncApiException catch (e2) {
+            lastError = e2.message;
+            notifyListeners();
+            return false;
+          }
+        } else {
+          lastError = e.message;
+          notifyListeners();
+          return false;
+        }
+      } else {
+        lastError = e.message;
+        notifyListeners();
         return false;
       }
-    } on SyncApiException catch (e) {
-      lastError = e.message;
+    }
+    if (callId.isEmpty) {
+      lastError = 'কল শুরু করা যায়নি';
       notifyListeners();
       return false;
     }
@@ -322,8 +378,8 @@ class CallService extends ChangeNotifier {
     if (mode == CallMode.video) videoOn = true;
     notifyListeners();
 
-    // ২) রিং আগে পাঠাও (mode সহ, ক্যালি জানুক ভিডিও কি না)
-    _send({'event': 'ring', 'to': calleeId, 'mode': mode.name});
+    // ২) রিং আগে পাঠাও (mode সহ, ক্যালি জানুক ভিডিও কি না, conv সহ)
+    _send({'event': 'ring', 'to': calleeId, 'mode': mode.name, 'conv': targetConv});
 
     // ৩) WebRTC + offer
     try {
@@ -337,6 +393,36 @@ class CallService extends ChangeNotifier {
       return false;
     }
     return true;
+  }
+
+  /// একবারের কল-সারি তৈরি (`call_create.php`) — `call_id` ফেরায়, ব্যর্থতায়
+  /// `SyncApiException` ছোড়ে (NOT_MEMBER সেল্ফ-হিলের জন্য, #১০২)।
+  Future<String> _createCallRow(
+      String conv, String callee, CallMode mode) async {
+    final r = await _api.chatPost('call_create.php', {
+      'conversation_id': conv,
+      'callee_user_id': callee,
+      'mode': mode.name, // 'audio' | 'video'
+    });
+    return (r['call_id'] ?? '').toString();
+  }
+
+  /// প্রতিপক্ষের id দিয়ে সার্ভারে direct thread খুলে তার id ফেরায় (#১০২)।
+  /// ব্যর্থ হলে null — তখন কলের আসল ত্রুটিই ব্যবহারকারীকে দেখানো হবে।
+  Future<String?> _openDirectConvId(String peerId) async {
+    if (peerId.isEmpty) return null;
+    try {
+      final r = await _api.chatPost(
+          'conversations_open.php', {'peer_user_id': peerId});
+      final c = r['conversation'];
+      if (c is Map) {
+        final id = (c['id'] ?? '').toString();
+        if (id.isNotEmpty) return id;
+      }
+    } on SyncApiException catch (e) {
+      debugPrint('call: conversations_open ব্যর্থ (${e.code})');
+    }
+    return null;
   }
 
   // ----------------------------------------------------- সিগন্যাল ইনপুট
@@ -365,6 +451,7 @@ class CallService extends ChangeNotifier {
         }
         final t = machine.receiveIncoming(s.callId, s.from, now, mode: s.mode);
         if (t.accepted) {
+          lastError = null;
           convId = (raw['conv'] ?? '').toString();
           peerName = s.from;
           notifyListeners();
@@ -382,10 +469,15 @@ class CallService extends ChangeNotifier {
         break;
 
       case 'accept':
-        // callee ধরেছে — caller এখন answer পাঠাবে
+        // ক্যালি ধরেছে — **অ্যানসার ক্যালিই পাঠায়** (`accept()` → `_makeAnswer`:
+        // accept তারপর answer)। আগে ডাকিনী-পক্ষও এখানে `_makeAnswer()` ডাকত;
+        // তখন `createAnswer()` "have-local-offer" অবস্থায় ব্যর্থ হয়ে ব্যতিক্রম
+        // ছুড়ত। ws-এ ফ্রেম আলাদা আসায় দোষটা চাপা পড়ত, কিন্তু লাইভের
+        // HTTP-পোলিংয়ে accept আর answer একই ব্যাচে আসে — ব্যতিক্রমে পুরো
+        // ব্যাচ থেমে যেত, answer কখনো বসত না → মিডিয়া জোড়া লাগত না,
+        // কিছুক্ষণ পর কল কেটে যেত। (লাইভ: «রিসিভ হয়ে কেটে যায়, কথা শোনা যায় না»)
         if (machine.callId == s.callId &&
             machine.phase == CallPhase.outgoingRinging) {
-          await _makeAnswer();
           await _reportState('active');
         }
         break;
@@ -395,22 +487,55 @@ class CallService extends ChangeNotifier {
         final desc = RTCSessionDescription(
             p is Map ? p['sdp']?.toString() : null,
             p is Map ? p['type']?.toString() : null);
+        final isRestart =
+            p is Map && (p['restart'] == 1 || p['restart'] == true);
         if (machine.phase == CallPhase.incomingRinging) {
           // ক্যালি এখনো ধরে না — offer মুলতুবি রাখি
           _pendingOffer = desc;
-        } else {
+        } else if (isRestart &&
+            machine.phase == CallPhase.active &&
+            machine.callId == s.callId) {
+          // ICE-পুনঃস্থাপনের renegotiation (ডাকিনীর নতুন credentials) —
+          // কল আগেই সক্রিয়, তাই `accept`-রাজ্য বদল নয়; শুধু SDP বসিয়ে
+          // নতুন answer ফেরত। ব্যর্থ হলে watchdog পরের চেষ্টা করবে।
+          // ওপাশ ইতিমধ্যে শুরু করেছে — নিজের অপেক্ষমাণ অনুরোধ বাতিল করি
+          // (দুই পাশে পরপর renegotiation = অকারণ SDP-চক্র)।
+          _iceRestartTimer?.cancel();
+          _iceRestartTimer = null;
+          try {
+            await _applyRemote(desc);
+            await _makeRenegotiationAnswer();
+          } catch (e) {
+            debugPrint('ICE-restart offer প্রয়োগ ব্যর্থ: $e');
+          }
+        } else if (!isRestart) {
           if (_pc == null) await _initPeer(mode: machine.mode);
           await _applyRemote(desc);
         }
         break;
 
-      case 'answer':
-        final t = machine.onAnswer(s.callId, now);
-        if (!t.accepted) return;
+      case 'answer': {
         final p2 = s.payload;
         final desc = RTCSessionDescription(
             p2 is Map ? p2['sdp']?.toString() : null,
             p2 is Map ? p2['type']?.toString() : null);
+        final isRestart =
+            p2 is Map && (p2['restart'] == 1 || p2['restart'] == true);
+        if (isRestart &&
+            machine.phase == CallPhase.active &&
+            machine.callId == s.callId) {
+          // পুনঃস্থাপনের অ্যাংসার — `machine.onAnswer` শুধু ringing-এ বৈধ;
+          // সক্রিয় কলে এলে সেটি হেলাফেলা উপেক্ষা করত (ICE কখনো ফিরত না)
+          try {
+            await _applyRemote(desc);
+          } catch (e) {
+            debugPrint('ICE-restart answer প্রয়োগ ব্যর্থ: $e');
+          }
+          notifyListeners();
+          return;
+        }
+        final t = machine.onAnswer(s.callId, now);
+        if (!t.accepted) return;
         try {
           await _applyRemote(desc);
         } catch (e) {
@@ -420,6 +545,7 @@ class CallService extends ChangeNotifier {
         }
         notifyListeners();
         break;
+      }
 
       case 'ice':
         final c = s.payload;
@@ -439,6 +565,27 @@ class CallService extends ChangeNotifier {
         } catch (e) {
           debugPrint('addICECandidate failed: $e');
         }
+        break;
+
+      case 'ice_restart':
+        // ক্যালি নেট-সমস্যা টের পেয়ে অনুরোধ পাঠিয়েছে। গ্লেয়ার এড়াতে offer
+        // কেবল ডাকিনীই করে (CallIceRestartPolicy) — তাই এখানে কেবল ডাকিনী
+        // সাড়া দেয়; গ্রুপ-কলে প্রতি-লিংক আলাদা পথ (এখন ১-to-১-স্কোপ)।
+        if (machine.isGroup) break;
+        if (machine.outgoing != true) break;
+        if (machine.phase != CallPhase.active ||
+            (s.callId.isNotEmpty && machine.callId != s.callId)) {
+          break;
+        }
+        // ইতিমধ্যে পুনঃস্থাপন চলছে বা এইমাত্র শেষ হয়েছে — ডুপ্লিকেট অনুরোধে
+        // আরেকটি SDP-চক্র নয় (ক্যালির ব্যাকঅফ-রিট্রাইও এখানে শান্ত হয়)
+        if (reconnecting) break;
+        final last = _lastIceRestartAt;
+        if (last != null &&
+            DateTime.now().difference(last) < const Duration(seconds: 8)) {
+          break;
+        }
+        _scheduleIceRestart(immediate: true);
         break;
 
       case 'hangup':
@@ -528,10 +675,24 @@ class CallService extends ChangeNotifier {
     try {
       await _initPeer(mode: machine.mode);
       machine.accept(DateTime.now());
-      if (_pendingOffer != null) {
-        await _applyRemote(_pendingOffer!);
-        _pendingOffer = null;
+      // রিসিভ-মুহূর্তেই CallHost টোন বন্ধ করবে। আগে notifyListeners() ছিল
+      // কেবল `_reportState('active')`-এর পরে — দুর্বল নেটে সেই HTTP দেরি হলে
+      // কল ধরা-অবস্থাতেও রিংটোন বাজত (ভিডিও-কলে বেশি চোখে পড়া অভিযোগ)।
+      notifyListeners();
+      // #১০২: ring আর offer আলাদা ফ্রেমে/টানে আসে। ব্যবহারকারী খুব দ্রুত
+      // "ধরুন" চাপলে offer তখনো `_pendingOffer`-এ না-পৌঁছেও হতে পারে — তখন
+      // `createAnswer()` "stable" অবস্থায় ব্যর্থ হয়ে "কল ধরা যায়নি: …
+      // PeerConnection cannot create an answer…" দেখাত (মাপা: APK ৮৯)।
+      // অল্পক্ষণ (সর্বোচ্চ ১.৫ সে.) offer-এর জন্য অপেক্ষা করি।
+      final offer =
+          _pendingOffer ?? await _waitPendingOffer(const Duration(milliseconds: 1500));
+      if (offer == null) {
+        // offer একেবারেই আসেনি — createAnswer() "stable"-এ ব্যর্থ হতো, তার
+        // চেয়ে স্পষ্ট কারণ; প্রেরককে নিচের catch-এই hangup জানিয়ে দেওয়া হয়
+        throw StateError('ওপাশ থেকে কল-বিবরণ (offer) আসেনি');
       }
+      await _applyRemote(offer);
+      _pendingOffer = null;
       await _makeAnswer();
     } catch (e) {
       lastError = 'কল ধরা যায়নি: $e';
@@ -738,7 +899,11 @@ class CallService extends ChangeNotifier {
       notifyListeners();
       return false;
     }
-    if (machine.busy) return false;
+    if (machine.busy) {
+      lastError = 'আপনি ইতিমধ্যে কলে আছেন — আগে সেই কলটি শেষ করুন';
+      notifyListeners();
+      return false;
+    }
     if (invitees.isEmpty) {
       lastError = 'কমপক্ষে একজনকে ডাকুন';
       notifyListeners();
@@ -837,6 +1002,8 @@ class CallService extends ChangeNotifier {
     }
     joinBlocked = null;
     machine.selfJoined(now);
+    // গ্রুপেও টোন এখনই বন্ধ — নেট-আপডেটের অপেক্ষা নয়
+    notifyListeners();
     _sendGroupSignal(creatorId, {'event': 'accept'});
     await _reportPeer('active');
     // গ্রুপে স্পিকার ডিফল্ট চালু (#৮১) — যোগ দেওয়ার মুহূর্তেই রাউটিং সেট হয়
@@ -1026,6 +1193,7 @@ class CallService extends ChangeNotifier {
         final t = machine.receiveGroupIncoming(s.callId, s.from, s.from, now,
             others: invited, mode: s.mode);
         if (t.accepted) {
+          lastError = null;
           // ডাকিনীর পরিচয় **শুধু গ্রহণের পরেই** বসে — ব্যস্ত অবস্থায় উপেক্ষিত
           // ডাক আগের কলের ডাকিনীকে নড়ালে বাকি সিগন্যাল ভুল পাশে যেত
           creatorId = s.from;
@@ -1251,16 +1419,127 @@ class CallService extends ChangeNotifier {
       }
     };
     _pc!.onAddStream = (s) => _attachRemote(s);
-    _pc!.onIceConnectionState = (st) {
-      if (st == RTCIceConnectionState.RTCIceConnectionStateFailed) {
-        // কারণটি সার্ভারে `end_reason`-এ যায় — নাহলে প্যানেলে কেবল `failed`
-        // দেখাত, «কেন» অদৃশ্য থাকত (টাস্ক #৯৪; মাপা ০৭/Nov: ৩টি ভিডিও কল
-        // `failed`, `connected_at=NULL`, কারণ লগে কোথাও ছিল না)
-        _fail(cause: 'ice_failed');
-      }
-    };
+    // নেট-হান্ডওভার (Wi-Fi ↔ ডেটা, রাউটার রিস্টার্ট): আগে `failed` এলেই কল
+    // শেষ — ব্যবহারকারীর অভিজ্ঞতা "হঠাৎ কেটে যায়"। এখন আগে **একই
+    // PeerConnection-এ ICE পুনঃস্থাপন** চেষ্টা হয়; কেবল সর্বোচ্চ ৩ চেষ্টাও
+    // ব্যর্থ হলে কল শেষ, কারণ `ice_restart_failed` সার্ভারে লেখা হয় (#৯৪)।
+    _pc!.onIceConnectionState = (st) => _onIceState(st);
     // ভিডিওতে স্পিকার-ডিফল্ট চালু (দৃশ্যমান মুখ), অডিও ১-to-১-এ ইয়ারপিস
     await _applySpeaker(defaultOn: mode == CallMode.video);
+  }
+
+  /// ICE-অবস্থার সিদ্ধান্ত — কে কখন পুনঃস্থাপন শুরু করবে।
+  ///
+  /// * `connected`/`completed` → সব টাইমার বাতিল, UI-পতাকা নামে
+  /// * `disconnected` → সাধারণত ক্ষণিক; ৩ সে. ছাড় দিয়ে তারপর চেষ্টা
+  /// * `failed` → দেরি না করে এখনই চেষ্টা
+  ///
+  /// কেবল **চলা কল**-এ (`active`) — রিং-পর্যায়ে ICE ব্যর্থ হলে সেটি আলাদা
+  /// সমস্যা (SDP/মিডিয়া), সেখানে পুনঃস্থাপনের অর্থ নেই।
+  void _onIceState(RTCIceConnectionState st) {
+    // রিং-পর্যায়ে `failed` = SDP/মিডিয়া-সমস্যা (পুনঃস্থাপনের বিষয় নয়) —
+    // পুরোনো আচরণই রাখা হলো, নাহলে কল ৪০ সে. রিং-টাইমআউট পর্যন্ত ঝুলে থাকত
+    if (st == RTCIceConnectionState.RTCIceConnectionStateFailed &&
+        machine.phase != CallPhase.active) {
+      if (machine.phase != CallPhase.idle && machine.phase != CallPhase.ended) {
+        _fail(cause: 'ice_failed');
+      }
+      return;
+    }
+    if (machine.phase != CallPhase.active) return;
+    if (st == RTCIceConnectionState.RTCIceConnectionStateConnected ||
+        st == RTCIceConnectionState.RTCIceConnectionStateCompleted) {
+      final wasReconnecting = reconnecting;
+      _stopIceRecovery(resetAttempts: true);
+      if (wasReconnecting) {
+        lastError = null;
+        notifyListeners();
+      }
+      return;
+    }
+    if (st == RTCIceConnectionState.RTCIceConnectionStateDisconnected) {
+      _scheduleIceRestart();
+    } else if (st == RTCIceConnectionState.RTCIceConnectionStateFailed) {
+      _scheduleIceRestart(immediate: true);
+    }
+  }
+
+  /// পুনঃস্থাপনের সময়-নিয়ন্ত্রণ — একই সময়ে একটির বেশি চেষ্টা নয়।
+  void _scheduleIceRestart({bool immediate = false}) {
+    if (machine.phase != CallPhase.active || _pc == null) return;
+    if (_iceRestartTimer != null) return; // ইতিমধ্যে অপেক্ষমাণ
+    if (!CallIceRestartPolicy.canRetry(_iceRestartAttempts)) {
+      _abortIceRecovery();
+      return;
+    }
+    reconnecting = true;
+    notifyListeners();
+    final wait = immediate
+        ? Duration.zero
+        : CallIceRestartPolicy.waitBeforeAttempt(_iceRestartAttempts);
+    _iceRestartTimer = Timer(wait, () {
+      _iceRestartTimer = null;
+      _runIceRestart();
+    });
+  }
+
+  /// এক চেষ্টা: ডাকিনী নতুন ICE-credentials দিয়ে offer, ক্যালি অনুরোধ।
+  Future<void> _runIceRestart() async {
+    if (machine.phase != CallPhase.active || _pc == null) return;
+    _iceRestartAttempts++;
+    _lastIceRestartAt = DateTime.now();
+    reconnecting = true;
+    notifyListeners();
+    debugPrint('ICE পুনঃস্থাপন চেষ্টা $_iceRestartAttempts/'
+        '${CallIceRestartPolicy.maxAttempts}');
+    try {
+      if (CallIceRestartPolicy.isInitiator(outgoing: machine.outgoing == true)) {
+        await _makeOffer(iceRestart: true);
+      } else {
+        // গ্লেয়ার-মুক্ত নিয়ম: ক্যালি নিজে offer দেয় না — ডাকিনীকে অনুরোধ
+        _sendSignalTo(machine.peerId ?? '', {
+          'event': 'ice_restart',
+          'call_id': machine.callId ?? '',
+        });
+      }
+    } catch (e) {
+      debugPrint('ICE পুনঃস্থাপন শুরু করা যায়নি: $e');
+    }
+    _armIceWatchdog();
+  }
+
+  /// চেষ্টার ফল না এলে (এখনো ICE কানেক্টেড নয়) পরের চেষ্টা বা শেষ।
+  void _armIceWatchdog() {
+    _iceRestartWatchdog?.cancel();
+    if (machine.phase != CallPhase.active) return;
+    _iceRestartWatchdog = Timer(
+        CallIceRestartPolicy.watchdogFor(_iceRestartAttempts), () {
+      _iceRestartWatchdog = null;
+      if (machine.phase != CallPhase.active || !reconnecting) return;
+      if (CallIceRestartPolicy.canRetry(_iceRestartAttempts)) {
+        _scheduleIceRestart(immediate: true);
+      } else {
+        _abortIceRecovery();
+      }
+    });
+  }
+
+  /// সব চেষ্টা শেষ — এখন সৎভাবে কল ব্যর্থ (কারণ সার্ভারে যায়)।
+  Future<void> _abortIceRecovery() async {
+    _stopIceRecovery(resetAttempts: false);
+    lastError = 'নেটওয়ার্ক বদলেছে — সংযোগ ফেরানো যায়নি';
+    notifyListeners();
+    // #৯৪: কারণটি `end_reason`-এ — প্যানেলে «কেন কেটেছে» দৃশ্যমান
+    await _fail(cause: 'ice_restart_failed');
+  }
+
+  void _stopIceRecovery({required bool resetAttempts}) {
+    _iceRestartTimer?.cancel();
+    _iceRestartTimer = null;
+    _iceRestartWatchdog?.cancel();
+    _iceRestartWatchdog = null;
+    reconnecting = false;
+    if (resetAttempts) _iceRestartAttempts = 0;
   }
 
   /// রিমোট স্ট্রিম/ট্র্যাক মিলিয়ে **ভিডিও-সহ স্ট্রিমটি** রেন্ডারারে বাঁধে (#৯৫)।
@@ -1394,9 +1673,22 @@ class CallService extends ChangeNotifier {
     }
   }
 
-  Future<void> _makeOffer() async {
+  /// [iceRestart] = true হলে **একই PC-তে নতুন ICE-credentials** — `restartIce()`
+  /// পরের `createOffer()`-কে নতুন ufrag/pwd.generate করতে বলে (WebRTC-নির্দিষ্ট
+  /// নিয়ম; শুধু `createOffer` আবার ডাকলে পুরোনো জোড়াই আসে)। পেলোডে
+  /// `restart:1` যায়, যাতে ওপাশে এটিকে renegotiation হিসেবে চেনা যায়।
+  Future<void> _makeOffer({bool iceRestart = false}) async {
     final pc = _pc;
     if (pc == null) return;
+    if (iceRestart) {
+      try {
+        await pc.restartIce();
+      } catch (e) {
+        // পুরোনো প্লাগিনে `restartIce` না-থাকলেও offer পরে যাবে — তবে ICE
+        // নতুন হবে না; watchdog পরের চেষ্টা/শেষ ঠিক করবে
+        debugPrint('restartIce() ব্যর্থ: $e');
+      }
+    }
     final offer = await pc.createOffer({
       'offerToReceiveAudio': 1,
       if (machine.isVideo) 'offerToReceiveVideo': 1,
@@ -1404,7 +1696,33 @@ class CallService extends ChangeNotifier {
     await pc.setLocalDescription(offer);
     _send({'event': 'offer',
         'call_id': machine.callId ?? '',
-        'payload': {'sdp': offer.sdp, 'type': offer.type}});
+        'payload': {
+          'sdp': offer.sdp,
+          'type': offer.type,
+          if (iceRestart) 'restart': 1,
+        }});
+  }
+
+  /// পুনঃস্থাপন-offer-এর উত্তর (ক্যালি) — `accept`-সংকেত নয়, কারণ কল
+  /// ইতিমধ্যে সক্রিয়; শুধু নতুন SDP-অ্যাংসার।
+  Future<void> _makeRenegotiationAnswer() async {
+    final pc = _pc;
+    if (pc == null) return;
+    final answer = await pc.createAnswer();
+    await pc.setLocalDescription(answer);
+    _send({'event': 'answer',
+        'call_id': machine.callId ?? '',
+        'payload': {'sdp': answer.sdp, 'type': answer.type, 'restart': 1}});
+  }
+
+  /// `_pendingOffer` এলে (বা [max] সময় শেষ হলে) সেটিই ফেরায়।
+  /// accept-এর দৌড়-শর্ত কমানোর জন্য (#১০২) — ১০০ মি.সে. ধাপে দেখে।
+  Future<RTCSessionDescription?> _waitPendingOffer(Duration max) async {
+    final until = DateTime.now().add(max);
+    while (_pendingOffer == null && DateTime.now().isBefore(until)) {
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    }
+    return _pendingOffer;
   }
 
   Future<void> _makeAnswer() async {
@@ -1439,10 +1757,12 @@ class CallService extends ChangeNotifier {
   void _send(Map<String, dynamic> part) {
     final src = _source;
     if (src == null || convId.isEmpty) return;
+    final to = (part['to'] ?? machine.peerId ?? '').toString();
     src.send({
       'type': 'signal',
       'conv': convId,
       'call_id': machine.callId ?? '',
+      if (to.isNotEmpty) 'to': to,
       ...part,
     });
   }
@@ -1507,6 +1827,9 @@ class CallService extends ChangeNotifier {
   }
 
   Future<void> _teardown() async {
+    // ICE-পুনঃস্থাপনের টাইমার/পতাকা — কল শেষে অবশ্যই বাতিল, নইলে পুরোনো
+    // টাইমার পরের কলে offer পাঠাত
+    _stopIceRecovery(resetAttempts: true);
     // #৯৪: ট্র্যাক **আলাদা করে `stop()`** দরকার — `MediaStream.dispose()`
     // Android-এ ক্যামেরা/মাইক ছেড়ে দেয় না, ফলে পরের ডাকে `getUserMedia`
     // ব্যর্থ হতো (মাপা: `ringing → failed` ১ সে.-এর মধ্যে, ডাকিনীর পক্ষ থেকে)
@@ -1548,6 +1871,8 @@ class CallService extends ChangeNotifier {
   /// স্ক্রিন বন্ধ হলে/নতুন কলের জন্য
   void startFresh() {
     machine.reset();
+    _stopIceRecovery(resetAttempts: true);
+    _lastIceRestartAt = null;
     peerName = '';
     convId = '';
     lastError = null;

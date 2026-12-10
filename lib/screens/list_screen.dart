@@ -1,3 +1,6 @@
+import '../widgets/announcement_banner.dart';
+import '../widgets/batch_scan_launcher.dart';
+import '../widgets/institution_app_bar_title.dart';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -10,7 +13,9 @@ import '../providers/chat_provider.dart';
 import '../providers/student_provider.dart';
 import '../services/sync_service.dart';
 import '../utils/contact_helper.dart';
-import 'batch_scan_screen.dart';
+import '../utils/id_card_launcher.dart';
+import 'bulk_notice_screen.dart';
+import 'call_history_screen.dart';
 import 'call_screen.dart';
 import 'camera_screen.dart';
 import 'chat_list_screen.dart';
@@ -30,16 +35,25 @@ import '../widgets/online_dot.dart';
 import '../widgets/whatsapp_notice_dialog.dart';
 
 
-enum _AppBarAction { autoFillNames, batchScan, gallery, export, chat, settings }
+enum _AppBarAction { batchScan, bulkNotice, gallery, export, chat, settings }
 
 class ListScreen extends StatefulWidget {
-  const ListScreen({super.key});
+  /// true হলে খোলার সঙ্গে সঙ্গে সার্চ-ফিল্ডে কার্সর বসবে (হোমের সার্চ আইকন)।
+  final bool focusSearch;
+
+  const ListScreen({super.key, this.focusSearch = false});
   @override
   State<ListScreen> createState() => _ListScreenState();
 }
 
 class _ListScreenState extends State<ListScreen> {
   final _searchCtrl = TextEditingController();
+  final _searchFocus = FocusNode();
+
+  /// সিঙ্ক-লিসেনার: pull-এ তালিকা বদলালে পর্দা নিজেই হালনাগাদ হবে।
+  late final StudentProvider _provider;
+  late final SyncService _sync;
+  int _seenStudentsRev = 0;
 
   /// DB v19/v20: ওনবোর্ডিং বাকি থাকলে এই স্ক্রিনের বদলে ওনবোর্ডিং দেখানো হয়।
   ///
@@ -52,20 +66,45 @@ class _ListScreenState extends State<ListScreen> {
   void initState() {
     super.initState();
     // async gap-এর আগেই provider capture — use_build_context_synchronously এড়াতে
-    final provider = context.read<StudentProvider>();
-    final sync = context.read<SyncService>();
+    _provider = context.read<StudentProvider>();
+    _sync = context.read<SyncService>();
+    _seenStudentsRev = _sync.studentsRev;
+    _sync.addListener(_onSyncChanged);
     // S1: প্রথম ফ্রেম আঁকা হয়ে যাওয়ার **পরে** ডেটা আনি — খোলার মুহূর্তে
     // পর্দা আটকে থাকে না (আগে microtask ব্লক করত)।
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      provider.loadFast();
+      if (widget.focusSearch) _searchFocus.requestFocus();
+      _provider.loadFast();
       // S2: অ্যাপ খুললেই সুযোগ পেলে নিজে নিজে সিঙ্ক — তবে প্রথম ফ্রেম ও ডেটা-পাঠ
       // শেষ হওয়ার পরে, যাতে খোলার মুহূর্তে I/O প্রতিযোগিতা না হয়।
       Future.delayed(const Duration(seconds: 3), () {
-        if (mounted) sync.maybeAutoSync();
+        if (mounted) _sync.maybeAutoSync();
       });
     });
     _verifyOnboarding();
+  }
+
+  /// pull-এ নতুন/আপডেট/ফলাফল-মার্জ হলে DB থেকে তালিকা আবার পড়ি।
+  ///
+  /// আগে সিঙ্ক সফল হলেও `StudentProvider`-এর ইন-মেমরি তালিকা পুরোনোই থাকত —
+  /// শিক্ষক অ্যাপ রিস্টার্ট না করলে নতুন ফলাফল দেখতেন না। এখন সিঙ্ক-শেষে
+  /// `studentsRev` বাড়ে, আর এখানে সঙ্গে সঙ্গে `loadFast()` চলে।
+  void _onSyncChanged() {
+    if (_sync.studentsRev == _seenStudentsRev) return;
+    _seenStudentsRev = _sync.studentsRev;
+    if (!mounted) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _provider.loadFast();
+    });
+  }
+
+  @override
+  void dispose() {
+    _sync.removeListener(_onSyncChanged);
+    _searchCtrl.dispose();
+    _searchFocus.dispose();
+    super.dispose();
   }
 
   /// DB-র সত্য (`app_meta.onboarding_done`) ক্যাশের সঙ্গে মিলিয়ে দেখি — UI আটকায় না।
@@ -103,42 +142,10 @@ class _ListScreenState extends State<ListScreen> {
     }
     return Scaffold(
       appBar: AppBar(
-        title: Consumer<StudentProvider>(
-          builder: (_, p, __) {
-            final logo = p.institutionLogoPath;
-            final hasLogo = logo != null && File(logo).existsSync();
-            return Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (hasLogo) ...[
-                  Image.file(File(logo),
-                      width: 30, height: 30, fit: BoxFit.contain),
-                  const SizedBox(width: 8),
-                ],
-                Flexible(
-                  child: Text(
-                    p.institutionName.isEmpty
-                        ? 'Jamiatussunnah Apps'
-                        : p.institutionName,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-              ],
-            );
-          },
-        ),
+        // হোম থেকে পুশ করা পেজ — বাম কোণে ব্যাক-বাটন (ঘড়ি এখন হোম-হেডারে)।
+        title: const InstitutionAppBarTitle(),
         backgroundColor: Colors.teal,
         actions: [
-          Consumer<StudentProvider>(
-              builder: (_, p, __) => Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const Text('Passport'),
-                      Switch(
-                          value: p.isPassportMode,
-                          onChanged: (v) => p.togglePassport(v)),
-                    ],
-                  )),
           Consumer<SyncService>(builder: (_, sync, __) {
             final pending = sync.pendingDocs;
             // সিঙ্ক চলাকালীন ব্যাজে বাস্তব ধাপ-প্রগতি (`৩/২৫`) দেখানো হয়;
@@ -222,12 +229,12 @@ class _ListScreenState extends State<ListScreen> {
             onSelected: _onAppBarAction,
             itemBuilder: (_) => const [
               PopupMenuItem(
-                value: _AppBarAction.autoFillNames,
-                child: Text('নাম অটো-ফিল (ইংরেজি/আরবী — নির্বাচিত স্কোপে)'),
-              ),
-              PopupMenuItem(
                 value: _AppBarAction.batchScan,
                 child: Text('ব্যাচ ডকুমেন্ট স্ক্যান'),
+              ),
+              PopupMenuItem(
+                value: _AppBarAction.bulkNotice,
+                child: Text('হোয়াটসঅ্যাপ বাল্ক নোটিশ (ব্যাচ)'),
               ),
               PopupMenuItem(
                 value: _AppBarAction.gallery,
@@ -270,34 +277,11 @@ class _ListScreenState extends State<ListScreen> {
                           color: Colors.red),
                     ],
                   ),
-                  const SizedBox(height: 10),
-                  if (provider.selectedForik.isEmpty &&
-                      provider.forikStats.isNotEmpty)
-                    SizedBox(
-                      height: 44,
-                      child: ListView.builder(
-                        scrollDirection: Axis.horizontal,
-                        itemCount: provider.forikStats.length,
-                        itemBuilder: (context, i) {
-                          final st = provider.forikStats[i];
-                          return Padding(
-                            padding: const EdgeInsets.only(right: 8),
-                            child: ActionChip(
-                              label: Text(
-                                  'ফরিক ${st.forik}: ${st.captured}/${st.total}'),
-                              backgroundColor: st.isComplete
-                                  ? Colors.green.shade100
-                                  : (st.captured > 0
-                                      ? Colors.orange.shade100
-                                      : null),
-                              onPressed: () => provider.setForik(st.forik),
-                            ),
-                          );
-                        },
-                      ),
-                    ),
+                  const SizedBox(height: 8),
+                  const AnnouncementBanner(),
                   TextField(
                     controller: _searchCtrl,
+                    focusNode: _searchFocus,
                     decoration: const InputDecoration(
                         hintText: 'দাখিলা বা নাম দিয়ে সার্চ...',
                         prefixIcon: Icon(Icons.search),
@@ -345,12 +329,26 @@ class _ListScreenState extends State<ListScreen> {
                           child: const Text('All')),
                     ],
                   ),
-                  Row(children: [
-                    const Text('Serial'),
-                    Switch(
-                        value: provider.isSerialMode,
-                        onChanged: (v) => provider.toggleSerial(v))
-                  ])
+                  const SizedBox(height: 6),
+                  // ফেজ ১: অন/অফ ছাত্র — ডিফল্ট «সব», নিষ্ক্রিয়রা আলাদা দেখার সুযোগ
+                  Row(
+                    children: [
+                      for (final opt in const [
+                        ('', 'সব'),
+                        ('active', 'সক্রিয়'),
+                        ('inactive', 'নিষ্ক্রিয়'),
+                      ])
+                        Padding(
+                          padding: const EdgeInsets.only(right: 6),
+                          child: ChoiceChip(
+                            label: Text(opt.$2),
+                            selected: provider.selectedStatus == opt.$1,
+                            visualDensity: VisualDensity.compact,
+                            onSelected: (_) => provider.setStatus(opt.$1),
+                          ),
+                        ),
+                    ],
+                  ),
                 ],
               ),
             ),
@@ -428,7 +426,34 @@ class _ListScreenState extends State<ListScreen> {
                     subtitle: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text('${s.className} | ফরিক ${s.forikNo}'),
+                        Row(
+                          children: [
+                            Flexible(
+                              child: Text(
+                                  '${s.className} | ফরিক ${s.forikNo}'),
+                            ),
+                            if (s.statusLabel.isNotEmpty) ...[
+                              const SizedBox(width: 6),
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 6, vertical: 1),
+                                decoration: BoxDecoration(
+                                  color: Colors.red.shade50,
+                                  borderRadius: BorderRadius.circular(8),
+                                  border:
+                                      Border.all(color: Colors.red.shade200),
+                                ),
+                                child: Text(
+                                  s.statusLabel,
+                                  style: TextStyle(
+                                      fontSize: 10,
+                                      color: Colors.red.shade700,
+                                      fontWeight: FontWeight.bold),
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
                         const SizedBox(height: 3),
                         Row(
                           children: [
@@ -536,11 +561,12 @@ class _ListScreenState extends State<ListScreen> {
     }
     _lastActionAt = now;
     switch (action) {
-      case _AppBarAction.autoFillNames:
-        _batchAutoFillNames(context);
-        break;
       case _AppBarAction.batchScan:
-        _pickBatchType();
+        launchBatchScan(context);
+        break;
+      case _AppBarAction.bulkNotice:
+        Navigator.push(context,
+            MaterialPageRoute(builder: (_) => const BulkNoticeScreen()));
         break;
       case _AppBarAction.gallery:
         Navigator.push(context,
@@ -686,6 +712,27 @@ class _ListScreenState extends State<ListScreen> {
                   }
                 },
               ),
+              const Divider(height: 1),
+              ListTile(
+                leading: Container(
+                  width: 44,
+                  height: 44,
+                  decoration: BoxDecoration(
+                    color: Colors.indigo.shade50,
+                    shape: BoxShape.circle,
+                  ),
+                  child: Icon(Icons.history, color: Colors.indigo.shade700),
+                ),
+                title: const Text('📋 পূর্ববর্তী কলের রেকর্ড / হিস্টোরি'),
+                subtitle: const Text('সকল অডিও ও ভিডিও কলের তালিকা দেখুন ও মুছুন'),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(builder: (_) => const CallHistoryScreen()),
+                  );
+                },
+              ),
             ],
           ),
         ),
@@ -694,35 +741,6 @@ class _ListScreenState extends State<ListScreen> {
   }
 
   /// ব্যাচ স্ক্যান — ধরন (BIRTH/FORM) বাছাই করে ব্যাচ-স্ক্রিনে যায়।
-  Future<void> _pickBatchType() async {
-    final type = await showDialog<DocType>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('ব্যাচ ডকুমেন্ট স্ক্যান'),
-        content: const Text(
-            'কোন ধরনের ডকুমেন্ট স্ক্যান করবেন?\n'
-            'লিস্টে শুধু যাদের এই ডকুমেন্ট এখনো নেই তারাই দেখাবে।'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext),
-            child: const Text('বাতিল'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, DocType.BIRTH),
-            child: const Text('জন্মসনদ'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, DocType.FORM),
-            child: const Text('নিবন্ধন ফরম'),
-          ),
-        ],
-      ),
-    );
-    if (type == null || !mounted) return;
-    Navigator.push(
-        context, MaterialPageRoute(builder: (_) => BatchScanScreen(type: type)));
-  }
-
   Widget _stat(String label, String value, {Color? color}) {
     return Column(children: [
       Text(value,
@@ -805,6 +823,19 @@ class _ListScreenState extends State<ListScreen> {
               },
             ),
             ListTile(
+              leading: const Icon(Icons.badge_outlined, color: Colors.deepPurple),
+              title: const Text('আইডি কার্ড (PDF — প্রিন্ট/শেয়ার)'),
+              onTap: () {
+                Navigator.pop(sheet);
+                IdCardLauncher.exportOne(
+                  context,
+                  swd: provider.withDocs(s),
+                  institutionName: provider.institutionName,
+                  institutionLogoPath: provider.institutionLogoPath,
+                );
+              },
+            ),
+            ListTile(
               leading: const Icon(Icons.edit, color: Colors.indigo),
               title: const Text('তথ্য সম্পাদনা'),
               onTap: () {
@@ -869,59 +900,5 @@ class _ListScreenState extends State<ListScreen> {
               onPressed: () => provider.restoreFromTrash(s.dakhila, trash),
             ),
     ));
-  }
-
-  /// ব্যাচ নাম-অটো-ফিল — ফিল্টার-স্কোপের সব ছাত্রের খালি En/Ar নাম ভরা।
-  Future<void> _batchAutoFillNames(BuildContext context) async {
-    final provider = context.read<StudentProvider>();
-    final messenger = ScaffoldMessenger.of(context);
-    final nav = Navigator.of(context);
-    final progress =
-        ValueNotifier<({int done, int total})?>((done: 0, total: 0));
-    showDialog(
-      context: context,
-      barrierDismissible: false,
-      builder: (_) => ValueListenableBuilder<({int done, int total})?>(
-        valueListenable: progress,
-        builder: (_, p, __) => Center(
-          child: Card(
-            child: Padding(
-              padding: const EdgeInsets.all(20),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const CircularProgressIndicator(color: Colors.teal),
-                  const SizedBox(height: 12),
-                  Text(p == null
-                      ? 'শুরু হচ্ছে...'
-                      : 'নাম পূরণ হচ্ছে... ${p.done}/${p.total}'),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-    try {
-      final res = await provider.batchAutoFillNames(
-          onProgress: (done, total) =>
-              progress.value = (done: done, total: total));
-      nav.pop();
-      if (res.filled == 0) {
-        messenger.showSnackBar(const SnackBar(
-            content: Text('এই স্কোপে সবার ইংরেজি/আরবী নাম আগেই আছে ✓')));
-        return;
-      }
-      messenger.showSnackBar(SnackBar(
-        content: Text('✨ ${res.filled} জনের নাম পূরণ — '
-            '${res.cacheHits} জন ক্যাশ থেকে'
-            '${res.repaired > 0 ? '; 🔧 ${res.repaired} জনের ভাঙা নাম নতুন করে পূরণ' : ''}'
-            '${res.unknownTokens > 0 ? '; ⚠️ ${res.unknownTokens} টোকেন অনুমিত (যাচাই করুন)' : ''}'),
-      ));
-    } catch (e) {
-      nav.pop();
-      debugPrint('Batch name autofill failed: $e');
-      messenger.showSnackBar(SnackBar(content: Text('ব্যর্থ: $e')));
-    }
   }
 }

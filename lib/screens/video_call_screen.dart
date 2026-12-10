@@ -51,6 +51,13 @@ class _VideoCallScreenState extends State<VideoCallScreen> {
     if (chat == null || calls == null || !mounted) return;
     calls.attachSource(chat.source);
     calls.meId = chat.meId;
+    // চলতি/রিং-অবস্থায় নতুন আউটগোয়িং ভিডিও-স্ক্রিন নয় — পুরোনো কলের UI
+    // দেখানোই বিভ্রান্তির কারণ ছিল।
+    if (widget.outgoing && calls.busy) {
+      _say('আপনি ইতিমধ্যে কলে আছেন — আগে সেই কলটি শেষ করুন');
+      Navigator.of(context).maybePop();
+      return;
+    }
     _ticker = Timer.periodic(const Duration(seconds: 1), (_) async {
       if (!mounted) return;
       await calls.tick();
@@ -71,6 +78,8 @@ class _VideoCallScreenState extends State<VideoCallScreen> {
       final ok = await calls.placeVideo(
           widget.conversation.id, peer.id, peer.name);
       if (!ok && mounted && calls.lastError != null) _say(calls.lastError!);
+    } else {
+      calls.lastError = null;
     }
   }
 
@@ -395,6 +404,10 @@ class _VideoCallScreenState extends State<VideoCallScreen> {
       case CallPhase.incomingRinging:
         return '📹 ভিডিও কল incoming';
       case CallPhase.active:
+        if (c.reconnecting) {
+          return 'নেটওয়ার্ক বদলেছে — সংযোগ পুনঃস্থাপন হচ্ছে… '
+              '(${c.iceRestartAttempts}/${c.maxIceRestartAttempts})';
+        }
         final e = c.machine.elapsed(DateTime.now());
         return '${e.inMinutes.toString().padLeft(2, '0')}:'
             '${(e.inSeconds % 60).toString().padLeft(2, '0')} · ভিডিও সক্রিয়';

@@ -113,6 +113,36 @@ void main() {
         reason: 'ব্যর্থ টানের পরেও কার্সর শূন্যই থাকতে হবে (ইভেন্ট হারানো চলবে না)');
   });
 
+  test('ব্যর্থ সিগন্যাল পরের সিগন্যাল আটকায় না — ব্যাচ শেষে কার্সর এগোয়',
+      () async {
+    // লাইভ-বাগ (#১০১): accept-এর হ্যান্ডলার ব্যতিক্রম ছুড়লে একই HTTP-ব্যাচের
+    // `answer`/`hangup` প্রসেস না-হয়ে আটকে যেত — কার্সর না-এগিয়ে ডাক আবার
+    // সেই ব্যাচই আনত। এখন প্রতি-সিগন্যাল আলাদা try/catch, কার্সর max_id-তে।
+    final api = FakeApi();
+    final calls = _ThrowingCalls(settings: _settings, api: api)
+      ..meId = 'A'
+      ..skipPermissions = true
+      ..attachSource(FakeSource());
+    await calls.handleSignal(sig('ring'));
+    expect(calls.phase, CallPhase.incomingRinging);
+
+    api.getReplies.add({
+      'ok': true,
+      'max_id': 55,
+      'signals': [sig('accept'), sig('hangup')],
+    });
+    await calls.pollSignals();
+
+    expect(calls.phase, CallPhase.ended,
+        reason: 'প্রথম সিগন্যাল ব্যর্থ হলেও পরের hangup কাজ করতে হবে');
+
+    api.getReplies
+        .add({'ok': true, 'max_id': 55, 'signals': <Map<String, dynamic>>[]});
+    await calls.pollSignals();
+    expect(api.getTo('call_signals_pull.php').last['after_id'], '55',
+        reason: 'ব্যর্থ সিগন্যালের পরেও কার্সর এগোতে হবে, নাহলে একই ব্যাচ রিপ্লে হয়');
+  });
+
   test('startSignalPolling/stopSignalPolling — ডুপ-স্টার্টেও একটাই টাইমার',
       () async {
     final calls = mk(FakeApi());
@@ -149,4 +179,18 @@ void main() {
     final before = api.getTo('call_signals_pull.php').length;
     expect(before, greaterThan(0));
   });
+}
+
+/// `accept`-এ ইচ্ছাকৃতভাবে ব্যর্থ হয় — পোলিংয়ের প্রতি-সিগন্যাল বিচ্ছিন্নতা
+/// (এক ফ্রেমের ব্যতিক্রমে বাকি ফ্রেম না-হারানো) প্রমাণ করার জন্য।
+class _ThrowingCalls extends CallService {
+  _ThrowingCalls({required super.settings, super.api});
+
+  @override
+  Future<void> handleSignal(Map<dynamic, dynamic> raw) async {
+    if (raw['event'] == 'accept') {
+      throw StateError('ইচ্ছাকৃত ব্যর্থতা');
+    }
+    await super.handleSignal(raw);
+  }
 }

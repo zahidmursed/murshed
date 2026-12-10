@@ -49,6 +49,13 @@ class _CallScreenState extends State<CallScreen> {
     // বর্তমান ট্রান্সপোর্ট/পরিচয় নিশ্চিত করা (দ্বৈত-হ্যান্ডলার এড়ানো)
     calls.attachSource(chat.source);
     calls.meId = chat.meId;
+    // **কল-ব্যস্ত নীতি**: চলতি/রিং-অবস্থায় আউটগোয়িং স্ক্রিন খুললে সেটি পুরোনো
+    // কলের অবস্থাই দেখাত — বিভ্রান্তিকর; তাই সাফ বার্তা দিয়ে ফিরে যাই।
+    if (widget.outgoing && calls.busy) {
+      _say('আপনি ইতিমধ্যে কলে আছেন — আগে সেই কলটি শেষ করুন');
+      Navigator.of(context).maybePop();
+      return;
+    }
     _ticker = Timer.periodic(const Duration(seconds: 1), (_) async {
       if (!mounted) return;
       await calls.tick();
@@ -69,6 +76,8 @@ class _CallScreenState extends State<CallScreen> {
       }
       final ok = await calls.place(widget.conversation.id, peer.id, peer.name);
       if (!ok && mounted && calls.lastError != null) _say(calls.lastError!);
+    } else {
+      calls.lastError = null;
     }
   }
 
@@ -208,6 +217,11 @@ class _CallScreenState extends State<CallScreen> {
       case CallPhase.incomingRinging:
         return 'কল incoming — $_peerLabel ডাকছেন';
       case CallPhase.active:
+        // নেট-হান্ডওভার: ICE পুনঃস্থাপন চলছে — ব্যবহারকারী যেন না ভাবেন কল কেটে গেছে
+        if (c.reconnecting) {
+          return 'নেটওয়ার্ক বদলেছে — সংযোগ পুনঃস্থাপন হচ্ছে… '
+              '(${c.iceRestartAttempts}/${c.maxIceRestartAttempts})';
+        }
         final e = c.machine.elapsed(DateTime.now());
         return '${e.inMinutes.toString().padLeft(2, '0')}:'
             '${(e.inSeconds % 60).toString().padLeft(2, '0')} · '
