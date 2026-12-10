@@ -15,6 +15,7 @@ import 'package:pdf/widgets.dart' as pw;
 import '../db/database_helper.dart';
 import '../models/document.dart';
 import '../services/storage_service.dart';
+import '../utils/class_scope.dart';
 import '../utils/task_controller.dart';
 
 /// Phase 8: অফিস এক্সপোর্ট v2 — doc-aware (PHOTO/BIRTH/FORM)।
@@ -135,7 +136,11 @@ class ExportService {
     final buf = StringBuffer();
     var totalStudents = 0;
     var totalDone = 0;
-    for (final forik in byForik.keys.toList()..sort()) {
+    // ফরিকের প্রাকৃতিক ক্রম (১, ২, …, ১০) — সাধারণ স্ট্রিং sort দিলে
+    // "1, 10, 2" হতো, যা মাদ্রাসার প্রকৃত ক্রম নয় (সার্ভার-পাশের
+    // sql_forik_order()-এর সমতুল্য)।
+    final forikKeys = byForik.keys.toList()..sort(compareForikNatural);
+    for (final forik in forikKeys) {
       final list = byForik[forik]!;
       final done = list.fold<int>(0, (sum, s) => sum + s.completedCount);
       totalStudents += list.length;
