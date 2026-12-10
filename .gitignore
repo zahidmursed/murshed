@@ -147,3 +147,7 @@ tool/_backup/
 
 # লোকাল ব্যাকআপ (git bundle + সোর্স টার) — কমিট নয়
 /.backup-*/
+
+# আসল সিক্রেট (টেমপ্লেটে নয়) — কখনো কমিট নয়
+config-hosting.local.php
+tool/deploy/pusher_key.txt

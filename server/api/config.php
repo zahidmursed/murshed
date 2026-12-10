@@ -1,8 +1,30 @@
 <?php
 /**
- * Jamiatussunnah Apps API — সাধারণ কনফিগ (XAMPP)
- * এই ফাইলেই DB-পাসওয়ার্ড; প্রোডাকশনে ওয়েবরুটের বাইরে রাখা ভালো।
+ * Jamiatussunnah Apps API — হোস্টিং কনফিগ **টেমপ্লেট**।
+ *
+ * এই ফাইলটি `tool/deploy/build-hosting-zip.php` ডিপ্লয়-জিপ বানানোর সময়
+ * `api/config.php` হিসেবে বসায় — অর্থাৎ এটি git-এ ট্র্যাকড (পাবলিক রিপো)।
+ * তাই **এখানে কোনো আসল সিক্রেট থাকা চলবে না**; `tool/secrets-check.php`
+ * গেট ঠিক সেটাই পাহারা দেয়।
+ *
+ * আসল মান দুটি জায়গা থেকে আসে:
+ *   ১. `tool/deploy/config-hosting.local.php` — লোকাল/ডিপ্লয়-মেশিনে রাখা
+ *      ফাইল, gitignore-কৃত। থাকলে নিচে `require` হয়ে সব ধ্রুবক আগেই
+ *      define করে দেয় (তাই টেমপ্লেটের প্লেসহোল্ডার আর প্রয়োগ হয় না)।
+ *   ২. হোস্টিংয়ে হাতে বসানো — টেমপ্লেটের `PUT_*` মানগুলো বদলে।
+ *
+ * টেমপ্লেটে প্লেসহোল্ডার থাকলে `build-hosting-zip.php`-এর নিজস্ব যাচাই
+ * ("config DB বসানো", "config Pusher Secret বসানো") ফেল করবে — অর্থাৎ
+ * ভুলে প্লেসহোল্ডারসহ জিপ বানানো যাবে না।
  */
+
+// ▼▼▼ লোকাল/ডিপ্লয়-মেশিনের আসল মান (gitignore-কৃত — কমিটে যায় না) ▼▼▼
+$__localCfg = __DIR__ . '/config-hosting.local.php';
+if (is_file($__localCfg)) {
+    require $__localCfg;
+}
+unset($__localCfg);
+// ▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲
 
 // ▼▼▼ আপনার পরিবেশ অনুযায়ী বদলান (হোস্টিং ও লোকাল অটো-ডিটেক্ট) ▼▼▼
 $httpHost = $_SERVER['HTTP_HOST'] ?? ($_SERVER['SERVER_NAME'] ?? '');
@@ -11,7 +33,7 @@ if (stripos($httpHost, 'jamiatussunnah.charkamlapurmadrasa.com') !== false) {
     defined('DB_HOST') || define('DB_HOST', 'localhost');
     defined('DB_NAME') || define('DB_NAME', 'jaaebcph_jamiatussunnah');
     defined('DB_USER') || define('DB_USER', 'jaaebcph_jamiatussunnah');
-    defined('DB_PASS') || define('DB_PASS', '8D9K[HkIJX]l@DAn');
+    defined('DB_PASS') || define('DB_PASS', 'PUT_DB_PASS');
 } else {
     // লোকাল XAMPP / ডেভেলপমেন্ট
     defined('DB_HOST') || define('DB_HOST', '127.0.0.1');
@@ -23,12 +45,13 @@ if (stripos($httpHost, 'jamiatussunnah.charkamlapurmadrasa.com') !== false) {
 
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 // Pusher Channels — রিয়েলটাইম চ্যাট নোটিফিকেশন (Node.js ছাড়া)
+// App ID / cluster গোপন নয়; key পাবলিক (ব্রাউজারেও যায়)। শুধু secret গোপন।
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-const PUSHER_ENABLED = true;
-const PUSHER_APP_ID  = '2211099';
-const PUSHER_KEY     = '959cbba5e3902e92f00e';
-const PUSHER_SECRET  = 'b738c5b5e14c9b899f92';
-const PUSHER_CLUSTER = 'ap1';
+defined('PUSHER_ENABLED') || define('PUSHER_ENABLED', true);
+defined('PUSHER_APP_ID')  || define('PUSHER_APP_ID',  '2211099');
+defined('PUSHER_KEY')     || define('PUSHER_KEY',     'PUT_PUSHER_KEY');
+defined('PUSHER_SECRET')  || define('PUSHER_SECRET',  'PUT_PUSHER_SECRET');
+defined('PUSHER_CLUSTER') || define('PUSHER_CLUSTER', 'ap1');
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
 // কখনোই PHP এরর/ওয়ার্নিং সরাসরি রেসপন্সে দেখানো হয় না:

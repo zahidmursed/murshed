@@ -189,6 +189,10 @@ run 'schema-parity' php tool/schema-parity-check.php
 note 'ক্লাস-ক্রম (C1–C8)'
 run 'class-order' php tool/class-order-check.php
 
+# প্লেইনটেক্সট সিক্রেট — ট্র্যাকড ফাইলে DB পাসওয়ার্ড/Pusher secret কিনা।
+note 'সিক্রেট-স্ক্যান (SEC1)'
+run 'secrets' php tool/secrets-check.php
+
 note 'টেস্ট-ইউজার (তৃতীয়বার — chat-smoke-এর আগে)'
 mkusers
 

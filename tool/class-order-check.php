@@ -222,11 +222,37 @@ gate('C6', 'কাঁচা ORDER BY class_name নেই', $offenders === [],
         : count($offenders) . 'টি জায়গা: ' . implode(', ', array_slice($offenders, 0, 4)));
 
 // --------------------------------------------------------------------- C7
+// ⚠️ ২০২৬-১২-১০: `api/config.php` (ignore-কৃত, আসল সিক্রেটসহ) আর
+// `server/api/config.php` (ট্র্যাকড, প্লেসহোল্ডার-টেমপ্লেট) এখন **ইচ্ছাকৃতভাবে**
+// আলাদা — নইলে লাইভ DB-পাসওয়ার্ড/Pusher secret GitHub-এ যায়। তাই md5 নয়,
+// যাচাই করা হয়: দুই ফাইলেই একই হেল্পার-সেট আছে (এবং server/ কপিতে আসল
+// সিক্রেট নেই — সেটি `tool/secrets-check.php`-এর কাজ)।
 $cfgA = $root . '/api/config.php';
 $cfgB = $root . '/server/api/config.php';
-$mirrorOk = is_file($cfgB) && md5_file($cfgA) === md5_file($cfgB);
-gate('C7', 'server/api/config.php মিরর হুবহু এক', $mirrorOk,
-     $mirrorOk ? 'md5 মিলেছে' : (is_file($cfgB) ? 'md5 আলাদা — কপি করুন' : 'ফাইল নেই'));
+
+/** ফাইলে সংজ্ঞায়িত `function name(` গুলো। */
+$cfgHelpers = static function (string $file): array {
+    if (!is_file($file)) return [];
+    $t = (string)file_get_contents($file);
+    $out = [];
+    if (preg_match_all('/^\s*function\s+([a-zA-Z_][a-zA-Z0-9_]*)\s*\(/m', $t, $m)) {
+        foreach ($m[1] as $fn) $out[strtolower($fn)] = true;
+    }
+    ksort($out);
+    return array_keys($out);
+};
+$helpersA = $cfgHelpers($cfgA);
+$helpersB = $cfgHelpers($cfgB);
+$missing  = array_diff($helpersA, $helpersB);
+$extra    = array_diff($helpersB, $helpersA);
+$mirrorOk = is_file($cfgB) && $missing === [] && $extra === [];
+gate('C7', 'server/api/config.php-এ একই হেল্পার-সেট', $mirrorOk,
+     $mirrorOk
+        ? count($helpersA) . 'টি হেল্পার — দুই কপিতেই'
+        : (is_file($cfgB)
+            ? 'সার্ভার-কপিতে নেই: ' . (implode(', ', $missing) ?: '—')
+              . ' / বাড়তি: ' . (implode(', ', $extra) ?: '—')
+            : 'ফাইল নেই'));
 
 // --------------------------------------------------------------------- C8
 try {
