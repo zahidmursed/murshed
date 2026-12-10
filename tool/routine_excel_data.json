@@ -1,0 +1,2904 @@
+{
+  "extra_periods": [
+    {
+      "id": 20,
+      "start": "20:30:00",
+      "end": "21:15:00",
+      "bell": "১১তম ঘণ্টা",
+      "sl": 11
+    },
+    {
+      "id": 21,
+      "start": "14:15:00",
+      "end": "15:45:00",
+      "bell": "৬ষ্ঠ ঘণ্টা ও ৭ম ঘণ্টা",
+      "sl": 12
+    },
+    {
+      "id": 22,
+      "start": "18:00:00",
+      "end": "19:30:00",
+      "bell": "১ বাদ মাগরিব",
+      "sl": 21
+    },
+    {
+      "id": 23,
+      "start": "20:00:00",
+      "end": "21:30:00",
+      "bell": "২ বাদ এশা",
+      "sl": 22
+    },
+    {
+      "id": 24,
+      "start": "06:00:00",
+      "end": "07:15:00",
+      "bell": "৩ বাদ ফজর",
+      "sl": 23
+    },
+    {
+      "id": 25,
+      "start": "07:15:00",
+      "end": "08:30:00",
+      "bell": "৪ বাদ ফজর",
+      "sl": 24
+    },
+    {
+      "id": 26,
+      "start": "14:00:00",
+      "end": "15:30:00",
+      "bell": "৫ বাদ যোহর",
+      "sl": 25
+    },
+    {
+      "id": 27,
+      "start": "18:00:00",
+      "end": "19:30:00",
+      "bell": "বাদ মাগরিব",
+      "sl": 38
+    },
+    {
+      "id": 28,
+      "start": "06:00:00",
+      "end": "07:30:00",
+      "bell": "বাদ ফজর",
+      "sl": 39
+    },
+    {
+      "id": 29,
+      "start": "09:00:00",
+      "end": "11:30:00",
+      "bell": "বেলা",
+      "sl": 40
+    },
+    {
+      "id": 30,
+      "start": "14:00:00",
+      "end": "15:30:00",
+      "bell": "বাদ যোহর",
+      "sl": 41
+    },
+    {
+      "id": 31,
+      "start": "15:45:00",
+      "end": "16:45:00",
+      "bell": "বিকাল",
+      "sl": 42
+    }
+  ],
+  "slots": [
+    {
+      "class_name": "ইফতা",
+      "forik_no": "",
+      "period_id": 11,
+      "subject_name": "বুহুস",
+      "teacher_name": "মাওঃ আব্দুল কাদের"
+    },
+    {
+      "class_name": "ইফতা",
+      "forik_no": "",
+      "period_id": 12,
+      "subject_name": "ইসলাম আওর জাদীদ মায়ীশাত",
+      "teacher_name": "মাওঃ জোবায়ের আহমদ"
+    },
+    {
+      "class_name": "ইফতা",
+      "forik_no": "",
+      "period_id": 13,
+      "subject_name": "আদদুররুল মুখতার (আল হাযরু ওয়াল ইবাহা)",
+      "teacher_name": "মাওঃ আসাদুল্লাহ্"
+    },
+    {
+      "class_name": "ইফতা",
+      "forik_no": "",
+      "period_id": 15,
+      "subject_name": "আদদুররুল মুখতার (তালাক)",
+      "teacher_name": "মাওঃ আবু বকর সিদ্দীক"
+    },
+    {
+      "class_name": "ইফতা",
+      "forik_no": "",
+      "period_id": 16,
+      "subject_name": "বাহসুল ক্বাওয়ায়েদুল ফিকহিয়্যাহ",
+      "teacher_name": "মাওঃ আব্দুল কাদের"
+    },
+    {
+      "class_name": "উলূমুল হাদীস ১ম বর্ষ",
+      "forik_no": "",
+      "period_id": 12,
+      "subject_name": "মুকাদ্দামাতু ইবনে ছলাহ",
+      "teacher_name": "মাওঃ শামীম উসমান"
+    },
+    {
+      "class_name": "উলূমুল হাদীস ১ম বর্ষ",
+      "forik_no": "",
+      "period_id": 13,
+      "subject_name": "মুকাদ্দামাতু ইবনে ছলাহ",
+      "teacher_name": "মাওঃ শামীম উসমান"
+    },
+    {
+      "class_name": "উলূমুল হাদীস ১ম বর্ষ",
+      "forik_no": "",
+      "period_id": 14,
+      "subject_name": "মুকাদ্দিমাতুত তাকরীব",
+      "teacher_name": "মাওঃ মোস্তাফিজুর রহমান"
+    },
+    {
+      "class_name": "উলূমুল হাদীস ১ম বর্ষ",
+      "forik_no": "",
+      "period_id": 15,
+      "subject_name": "মুকাদ্দিমাতুত তাকরীব",
+      "teacher_name": "মাওঃ মোস্তাফিজুর রহমান"
+    },
+    {
+      "class_name": "আদব",
+      "forik_no": "",
+      "period_id": 10,
+      "subject_name": "তা’বীরে তাহরীরী",
+      "teacher_name": "মাওঃ আব্দুর রহমান"
+    },
+    {
+      "class_name": "আদব",
+      "forik_no": "",
+      "period_id": 11,
+      "subject_name": "তা’বীরে তাহরীরী",
+      "teacher_name": "মাওঃ আব্দুর রহমান"
+    },
+    {
+      "class_name": "আদব",
+      "forik_no": "",
+      "period_id": 12,
+      "subject_name": "বাংলা ও ইংরেজি",
+      "teacher_name": "শাহ সেকান্দার"
+    },
+    {
+      "class_name": "আদব",
+      "forik_no": "",
+      "period_id": 13,
+      "subject_name": "আল ক্বিরাতুল আদাবিয়া",
+      "teacher_name": "মাওঃ সাইফ মাহমুদ (আলীনূর)"
+    },
+    {
+      "class_name": "আদব",
+      "forik_no": "",
+      "period_id": 14,
+      "subject_name": "আত-তা’বীর (মৌখিক)",
+      "teacher_name": "মাওঃ নূরুল আমীন"
+    },
+    {
+      "class_name": "আদব",
+      "forik_no": "",
+      "period_id": 15,
+      "subject_name": "আল ইনশাউল ওয়াজিফিয়া",
+      "teacher_name": "মাওঃ হাসান শেখ"
+    },
+    {
+      "class_name": "আদব",
+      "forik_no": "",
+      "period_id": 16,
+      "subject_name": "মুতালা‘তুল কিতাব (মৌখিক)",
+      "teacher_name": "মাওঃ আব্দুর রহমান"
+    },
+    {
+      "class_name": "উচ্চতর ক্বিরাআত ও তাজভীদ",
+      "forik_no": "",
+      "period_id": 10,
+      "subject_name": "মাশকুল কুরআন",
+      "teacher_name": "মাওঃ ক্বারী যোবায়ের আহমাদ"
+    },
+    {
+      "class_name": "উচ্চতর ক্বিরাআত ও তাজভীদ",
+      "forik_no": "",
+      "period_id": 14,
+      "subject_name": "তারতিল ও মাকামাতে কুরআনিয়া",
+      "teacher_name": "মাওঃ ক্বারী যোবায়ের আহমাদ"
+    },
+    {
+      "class_name": "উচ্চতর ক্বিরাআত ও তাজভীদ",
+      "forik_no": "",
+      "period_id": 15,
+      "subject_name": "আল মুকাদ্দামাতুল জাজারিয়্যাহ",
+      "teacher_name": "মাওঃ ক্বারী যোবায়ের আহমাদ"
+    },
+    {
+      "class_name": "তাকমিল",
+      "forik_no": "",
+      "period_id": 10,
+      "subject_name": "তিরমিযী ১ম",
+      "teacher_name": "মাওঃ আসাদুল্লাহ্"
+    },
+    {
+      "class_name": "তাকমিল",
+      "forik_no": "",
+      "period_id": 11,
+      "subject_name": "বুখারী ২য়",
+      "teacher_name": "মাওঃ আবু বকর সিদ্দীক"
+    },
+    {
+      "class_name": "তাকমিল",
+      "forik_no": "",
+      "period_id": 12,
+      "subject_name": "মুসলিম ২য়",
+      "teacher_name": "মাওঃ আতাউর রহমান"
+    },
+    {
+      "class_name": "তাকমিল",
+      "forik_no": "",
+      "period_id": 13,
+      "subject_name": "বুখারী ১-২",
+      "teacher_name": "মাওঃ হাবীবুল্লাহ"
+    },
+    {
+      "class_name": "তাকমিল",
+      "forik_no": "",
+      "period_id": 14,
+      "subject_name": "জামে তিরমিযী-২",
+      "teacher_name": "মাওঃ লুৎফুর রহমান"
+    },
+    {
+      "class_name": "তাকমিল",
+      "forik_no": "",
+      "period_id": 21,
+      "subject_name": "বুখারী ১ম",
+      "teacher_name": "নেয়ামতুল্লাহ আল-ফরিদী"
+    },
+    {
+      "class_name": "তাকমিল",
+      "forik_no": "",
+      "period_id": 17,
+      "subject_name": "মুসলিম ১ম",
+      "teacher_name": "মাওঃ নূরুল আমীন"
+    },
+    {
+      "class_name": "তাকমিল",
+      "forik_no": "",
+      "period_id": 18,
+      "subject_name": "আবু দাউদ (পূর্ণ)",
+      "teacher_name": "মাওঃ হিদায়াতুল্লাহ্"
+    },
+    {
+      "class_name": "তাকমিল",
+      "forik_no": "",
+      "period_id": 19,
+      "subject_name": "শরহুল মাআনিল আছার",
+      "teacher_name": "মাওঃ আব্দুল কাদের"
+    },
+    {
+      "class_name": "তাকমিল",
+      "forik_no": "",
+      "period_id": 20,
+      "subject_name": "সুনানে ইবনে মাজাহ",
+      "teacher_name": "মাওঃ আমীনুল হক"
+    },
+    {
+      "class_name": "মিশকাত",
+      "forik_no": "",
+      "period_id": 10,
+      "subject_name": "হিদায়া ৪র্থ",
+      "teacher_name": "মাওঃ মুইনুল ইসলাম"
+    },
+    {
+      "class_name": "মিশকাত",
+      "forik_no": "",
+      "period_id": 11,
+      "subject_name": "মিশকাত ১ম",
+      "teacher_name": "নেয়ামতুল্লাহ আল-ফরিদী"
+    },
+    {
+      "class_name": "মিশকাত",
+      "forik_no": "",
+      "period_id": 12,
+      "subject_name": "শরহে আক্বাইদ",
+      "teacher_name": "মাওঃ রাশেদুল ইসলাম"
+    },
+    {
+      "class_name": "মিশকাত",
+      "forik_no": "",
+      "period_id": 13,
+      "subject_name": "হিদায়া ৩য়",
+      "teacher_name": "মাওঃ আবু বকর সিদ্দীক"
+    },
+    {
+      "class_name": "মিশকাত",
+      "forik_no": "",
+      "period_id": 14,
+      "subject_name": "তাফসীরে বায়যাবী",
+      "teacher_name": "মাওঃ লুৎফুর রহমান"
+    },
+    {
+      "class_name": "মিশকাত",
+      "forik_no": "",
+      "period_id": 15,
+      "subject_name": "মিশকাত ২য়",
+      "teacher_name": "মাওঃ আব্দুল কাদের"
+    },
+    {
+      "class_name": "মিশকাত",
+      "forik_no": "",
+      "period_id": 16,
+      "subject_name": "নূখবাতুল ফিকার",
+      "teacher_name": "মাওঃ হাবীবুল্লাহ"
+    },
+    {
+      "class_name": "মিশকাত",
+      "forik_no": "",
+      "period_id": 17,
+      "subject_name": "দেওবন্দ আন্দোলন",
+      "teacher_name": "মাওঃ জোবায়ের আহমদ"
+    },
+    {
+      "class_name": "মিশকাত",
+      "forik_no": "",
+      "period_id": 18,
+      "subject_name": "মিশকাত ২য়",
+      "teacher_name": "মাওঃ আব্দুল্লাহ আল মামুন"
+    },
+    {
+      "class_name": "জালালাইন",
+      "forik_no": "",
+      "period_id": 10,
+      "subject_name": "হিদায়া ২য়",
+      "teacher_name": "মাওঃ জামালুদ্দীন"
+    },
+    {
+      "class_name": "জালালাইন",
+      "forik_no": "",
+      "period_id": 11,
+      "subject_name": "রিয়াজুস সালেহীন",
+      "teacher_name": "মাওঃ আফফান হুসাইন"
+    },
+    {
+      "class_name": "জালালাইন",
+      "forik_no": "",
+      "period_id": 12,
+      "subject_name": "জালালাইন ২য়",
+      "teacher_name": "মাওঃ ইবরাহীম খলীল"
+    },
+    {
+      "class_name": "জালালাইন",
+      "forik_no": "",
+      "period_id": 13,
+      "subject_name": "ইসলামী অর্থনীতি",
+      "teacher_name": "মাওঃ জসীম উদ্দীন"
+    },
+    {
+      "class_name": "জালালাইন",
+      "forik_no": "",
+      "period_id": 14,
+      "subject_name": "জালালাইন ৩য়",
+      "teacher_name": "মাওঃ রাশেদুল ইসলাম"
+    },
+    {
+      "class_name": "জালালাইন",
+      "forik_no": "",
+      "period_id": 15,
+      "subject_name": "হিদায়া ১ম",
+      "teacher_name": "মাওঃ জোবায়ের আহমদ"
+    },
+    {
+      "class_name": "জালালাইন",
+      "forik_no": "",
+      "period_id": 16,
+      "subject_name": "জালালাইন ১ম",
+      "teacher_name": "মাওঃ নূরুল আমীন"
+    },
+    {
+      "class_name": "শরহেবেকায়া",
+      "forik_no": "1",
+      "period_id": 10,
+      "subject_name": "মুখতাছারুল মায়ানী",
+      "teacher_name": "মাওঃ সালমান"
+    },
+    {
+      "class_name": "শরহেবেকায়া",
+      "forik_no": "1",
+      "period_id": 11,
+      "subject_name": "শরহেবিক্বায়া ২য় ও সিরাজী",
+      "teacher_name": "মাওঃ আব্দুর রহমান"
+    },
+    {
+      "class_name": "শরহেবেকায়া",
+      "forik_no": "1",
+      "period_id": 12,
+      "subject_name": "তরজমাতুল কুরআন",
+      "teacher_name": "মাওঃ আবু তালহা"
+    },
+    {
+      "class_name": "শরহেবেকায়া",
+      "forik_no": "1",
+      "period_id": 13,
+      "subject_name": "নূরুল আনওয়ার",
+      "teacher_name": "মাওঃ আতাউর রহমান"
+    },
+    {
+      "class_name": "শরহেবেকায়া",
+      "forik_no": "1",
+      "period_id": 14,
+      "subject_name": "মাক্বামাতে হারিরী",
+      "teacher_name": "মাওঃ জসীম উদ্দীন"
+    },
+    {
+      "class_name": "শরহেবেকায়া",
+      "forik_no": "1",
+      "period_id": 15,
+      "subject_name": "আত্বরিক ইলাল ইনশা-৩",
+      "teacher_name": "মাওঃ আবু জাফর মিয়া"
+    },
+    {
+      "class_name": "শরহেবেকায়া",
+      "forik_no": "1",
+      "period_id": 16,
+      "subject_name": "শরহেবিক্বায়া ১ম",
+      "teacher_name": "মাওঃ রাশেদুল ইসলাম"
+    },
+    {
+      "class_name": "শরহেবেকায়া",
+      "forik_no": "2",
+      "period_id": 10,
+      "subject_name": "মুখতাছারুল মায়ানী",
+      "teacher_name": "মাওঃ জোবায়ের আহমদ"
+    },
+    {
+      "class_name": "শরহেবেকায়া",
+      "forik_no": "2",
+      "period_id": 11,
+      "subject_name": "তরজমাতুল কুরআন",
+      "teacher_name": "মাওঃ ইসহাক আহমাদ"
+    },
+    {
+      "class_name": "শরহেবেকায়া",
+      "forik_no": "2",
+      "period_id": 12,
+      "subject_name": "নূরুল আনওয়ার",
+      "teacher_name": "মাওঃ জামালুদ্দীন"
+    },
+    {
+      "class_name": "শরহেবেকায়া",
+      "forik_no": "2",
+      "period_id": 13,
+      "subject_name": "আত্বরিক ইলাল ইনশা-৩",
+      "teacher_name": "মাওঃ আফফান হুসাইন"
+    },
+    {
+      "class_name": "শরহেবেকায়া",
+      "forik_no": "2",
+      "period_id": 14,
+      "subject_name": "শরহেবিক্বায়া ২য় ও সিরাজী",
+      "teacher_name": "মাওঃ শাহাজালাল মুন্সী"
+    },
+    {
+      "class_name": "শরহেবেকায়া",
+      "forik_no": "2",
+      "period_id": 15,
+      "subject_name": "শরহেবিকায়া",
+      "teacher_name": "মাওঃ আব্দুল বাতেন"
+    },
+    {
+      "class_name": "শরহেবেকায়া",
+      "forik_no": "2",
+      "period_id": 16,
+      "subject_name": "মাক্বামাতে হারিরী",
+      "teacher_name": "মাওঃ হাসান শেখ"
+    },
+    {
+      "class_name": "শরহেবেকায়া",
+      "forik_no": "3",
+      "period_id": 10,
+      "subject_name": "মুখতাছারুল মায়ানী",
+      "teacher_name": "মাওঃ নূরুল আমীন"
+    },
+    {
+      "class_name": "শরহেবেকায়া",
+      "forik_no": "3",
+      "period_id": 11,
+      "subject_name": "শরহেবিক্বায়া ২য় ও সিরাজী",
+      "teacher_name": "মাওঃ ছিদ্দীকুর রহমান"
+    },
+    {
+      "class_name": "শরহেবেকায়া",
+      "forik_no": "3",
+      "period_id": 12,
+      "subject_name": "শরহেবিকায়া",
+      "teacher_name": "মাওঃ মুজাহিদুল ইসলাম"
+    },
+    {
+      "class_name": "শরহেবেকায়া",
+      "forik_no": "3",
+      "period_id": 13,
+      "subject_name": "আত্বরিক ইলাল ইনশা-৩",
+      "teacher_name": "মাওঃ আব্দুল্লাহ মুহাম্মাদ সালিহ"
+    },
+    {
+      "class_name": "শরহেবেকায়া",
+      "forik_no": "3",
+      "period_id": 14,
+      "subject_name": "নূরুল আনওয়ার",
+      "teacher_name": "মাওঃ মনিরুল ইসলাম"
+    },
+    {
+      "class_name": "শরহেবেকায়া",
+      "forik_no": "3",
+      "period_id": 15,
+      "subject_name": "মাক্বামাতে হারিরী",
+      "teacher_name": "মাওঃ আযীমুদ্দীন"
+    },
+    {
+      "class_name": "শরহেবেকায়া",
+      "forik_no": "3",
+      "period_id": 16,
+      "subject_name": "তরজমাতুল কুরআন",
+      "teacher_name": "মাওঃ লুৎফুর রহমান"
+    },
+    {
+      "class_name": "শরহেবেকায়া",
+      "forik_no": "4",
+      "period_id": 10,
+      "subject_name": "মুখতাছারুল মায়ানী",
+      "teacher_name": "মাওঃ তারেক হোসেন"
+    },
+    {
+      "class_name": "শরহেবেকায়া",
+      "forik_no": "4",
+      "period_id": 11,
+      "subject_name": "শরহেবিক্বায়া ১ম",
+      "teacher_name": "মাওঃ মাসউদুর রহমান"
+    },
+    {
+      "class_name": "শরহেবেকায়া",
+      "forik_no": "4",
+      "period_id": 12,
+      "subject_name": "শরহেবিক্বায়া ২য় ও সিরাজী",
+      "teacher_name": "মাওঃ কিফায়াতুল্লাহ"
+    },
+    {
+      "class_name": "শরহেবেকায়া",
+      "forik_no": "4",
+      "period_id": 13,
+      "subject_name": "নূরুল আনওয়ার",
+      "teacher_name": "মাওঃ সা’দুল্লাহ"
+    },
+    {
+      "class_name": "শরহেবেকায়া",
+      "forik_no": "4",
+      "period_id": 14,
+      "subject_name": "মাক্বামাতে হারিরী",
+      "teacher_name": "মাওঃ আব্দুর রহমান"
+    },
+    {
+      "class_name": "শরহেবেকায়া",
+      "forik_no": "4",
+      "period_id": 15,
+      "subject_name": "আত্বরিক ইলাল ইনশা-৩",
+      "teacher_name": "মাওঃ জহিরুল ইসলাম"
+    },
+    {
+      "class_name": "শরহেবেকায়া",
+      "forik_no": "4",
+      "period_id": 16,
+      "subject_name": "তরজমাতুল কুরআন",
+      "teacher_name": "মাওঃ আব্দুল ওয়াজেদ"
+    },
+    {
+      "class_name": "শরহেজামী",
+      "forik_no": "",
+      "period_id": 10,
+      "subject_name": "কানযুদ-দা কাইক",
+      "teacher_name": "মাওঃ হাসান শেখ"
+    },
+    {
+      "class_name": "শরহেজামী",
+      "forik_no": "",
+      "period_id": 11,
+      "subject_name": "শরহুল জামী",
+      "teacher_name": "মাওঃ জসীম উদ্দীন"
+    },
+    {
+      "class_name": "শরহেজামী",
+      "forik_no": "",
+      "period_id": 12,
+      "subject_name": "তালখীসুল মিফতাহ",
+      "teacher_name": "মাওঃ হিদায়াতুল্লাহ্"
+    },
+    {
+      "class_name": "শরহেজামী",
+      "forik_no": "",
+      "period_id": 13,
+      "subject_name": "তরজমাতুল কুরআন",
+      "teacher_name": "মাওঃ শরীফুল ইসলাম নাবীল"
+    },
+    {
+      "class_name": "শরহেজামী",
+      "forik_no": "",
+      "period_id": 14,
+      "subject_name": "নফহাতুল আরব",
+      "teacher_name": "মাওঃ নিয়ামাতুল্লাহ"
+    },
+    {
+      "class_name": "শরহেজামী",
+      "forik_no": "",
+      "period_id": 15,
+      "subject_name": "নুরুল আনওয়ার-২",
+      "teacher_name": "মাওঃ ইব্রাহীম খলিল"
+    },
+    {
+      "class_name": "শরহেজামী",
+      "forik_no": "",
+      "period_id": 16,
+      "subject_name": "আলফিয়াতুল হাদীস",
+      "teacher_name": "মাওঃ গোলাম মোস্তফা"
+    },
+    {
+      "class_name": "কাফিয়া",
+      "forik_no": "1",
+      "period_id": 10,
+      "subject_name": "মুখতাছারুল কুদুরী",
+      "teacher_name": "মাওঃ নিয়ামাতুল্লাহ"
+    },
+    {
+      "class_name": "কাফিয়া",
+      "forik_no": "1",
+      "period_id": 11,
+      "subject_name": "কাফিয়া",
+      "teacher_name": "মাওঃ আসাদুল্লাহ্"
+    },
+    {
+      "class_name": "কাফিয়া",
+      "forik_no": "1",
+      "period_id": 12,
+      "subject_name": "নফহাতুল আদব ও মুআল্লিমুল ইনশা-১",
+      "teacher_name": "মাওঃ আব্দুল্লাহ শেখ"
+    },
+    {
+      "class_name": "কাফিয়া",
+      "forik_no": "1",
+      "period_id": 13,
+      "subject_name": "উছুলুশ্ শাশী",
+      "teacher_name": "মাওঃ মোশাররফ হুসাইন"
+    },
+    {
+      "class_name": "কাফিয়া",
+      "forik_no": "1",
+      "period_id": 14,
+      "subject_name": "মিরকাত",
+      "teacher_name": "মাওঃ সিরাজুল ইসলাম"
+    },
+    {
+      "class_name": "কাফিয়া",
+      "forik_no": "1",
+      "period_id": 15,
+      "subject_name": "মিশকাতুল আছার ও তালিমুল মুতাআল্লিম",
+      "teacher_name": "মাওঃ মুইনুল ইসলাম"
+    },
+    {
+      "class_name": "কাফিয়া",
+      "forik_no": "1",
+      "period_id": 16,
+      "subject_name": "তরজমাতুল কুরআন",
+      "teacher_name": "মাওঃ ইয়াকুব আলী"
+    },
+    {
+      "class_name": "কাফিয়া",
+      "forik_no": "2",
+      "period_id": 10,
+      "subject_name": "মুখতাছারুল কুদুরী",
+      "teacher_name": "মাওঃ আব্দুল্লাহ আল মামুন"
+    },
+    {
+      "class_name": "কাফিয়া",
+      "forik_no": "2",
+      "period_id": 11,
+      "subject_name": "উছুলুশ্ শাশী",
+      "teacher_name": "মাওঃ আমীনুল হক"
+    },
+    {
+      "class_name": "কাফিয়া",
+      "forik_no": "2",
+      "period_id": 12,
+      "subject_name": "মিশকাতুল আছার ও তালিমুল মুতাআল্লিম",
+      "teacher_name": "মাওঃ মাহবুবুর রহমান"
+    },
+    {
+      "class_name": "কাফিয়া",
+      "forik_no": "2",
+      "period_id": 13,
+      "subject_name": "কাফিয়া",
+      "teacher_name": "মাওঃ আব্দুল ওয়াজেদ"
+    },
+    {
+      "class_name": "কাফিয়া",
+      "forik_no": "2",
+      "period_id": 14,
+      "subject_name": "তরজমাতুল কুরআন ও তারিখে মিল্লাত",
+      "teacher_name": "মাওঃ ইব্রাহীম খলিল"
+    },
+    {
+      "class_name": "কাফিয়া",
+      "forik_no": "2",
+      "period_id": 15,
+      "subject_name": "মিরকাত",
+      "teacher_name": "মাওঃ কিফায়াতুল্লাহ"
+    },
+    {
+      "class_name": "কাফিয়া",
+      "forik_no": "2",
+      "period_id": 16,
+      "subject_name": "নফহাতুল আদব ও মুআল্লিমুল ইনশা-১",
+      "teacher_name": "মাওঃ জাকারিয়া"
+    },
+    {
+      "class_name": "কাফিয়া",
+      "forik_no": "3",
+      "period_id": 10,
+      "subject_name": "মুখতাছারুল কুদুরী",
+      "teacher_name": "মাওঃ রাকিবুল ইসলাম"
+    },
+    {
+      "class_name": "কাফিয়া",
+      "forik_no": "3",
+      "period_id": 11,
+      "subject_name": "কাফিয়া",
+      "teacher_name": "মাওঃ শওকাতুল ইসলাম"
+    },
+    {
+      "class_name": "কাফিয়া",
+      "forik_no": "3",
+      "period_id": 12,
+      "subject_name": "উছুলুশ্ শাশী",
+      "teacher_name": "মাওঃ তারেক হোসেন"
+    },
+    {
+      "class_name": "কাফিয়া",
+      "forik_no": "3",
+      "period_id": 13,
+      "subject_name": "মিশকাতুল আছার ও তালিমুল মুতাআল্লিম",
+      "teacher_name": "মাওঃ গোলাম মোস্তফা"
+    },
+    {
+      "class_name": "কাফিয়া",
+      "forik_no": "3",
+      "period_id": 14,
+      "subject_name": "নফহাতুল আদব ও মুআল্লিমুল ইনশা-১",
+      "teacher_name": "মাওঃ আব্দুুল্লাহ আল মাশহুদ"
+    },
+    {
+      "class_name": "কাফিয়া",
+      "forik_no": "3",
+      "period_id": 15,
+      "subject_name": "তরজমাতুল কুরআন ও তারিখে মিল্লাত",
+      "teacher_name": "মাওঃ মুফীজুল ইসলাম"
+    },
+    {
+      "class_name": "কাফিয়া",
+      "forik_no": "3",
+      "period_id": 16,
+      "subject_name": "মিরকাত",
+      "teacher_name": "মাওঃ সালমান"
+    },
+    {
+      "class_name": "কাফিয়া",
+      "forik_no": "4",
+      "period_id": 10,
+      "subject_name": "মুখতাছারুল কুদুরী",
+      "teacher_name": "মাওঃ শরীফুল ইসলাম নাবীল"
+    },
+    {
+      "class_name": "কাফিয়া",
+      "forik_no": "4",
+      "period_id": 11,
+      "subject_name": "নফহাতুল আদব ও মুআল্লিমুল ইনশা-১",
+      "teacher_name": "মাওঃ মুহাম্মদ ইব্রাহীম"
+    },
+    {
+      "class_name": "কাফিয়া",
+      "forik_no": "4",
+      "period_id": 12,
+      "subject_name": "কাফিয়া",
+      "teacher_name": "মাওঃ মনিরুল ইসলাম"
+    },
+    {
+      "class_name": "কাফিয়া",
+      "forik_no": "4",
+      "period_id": 13,
+      "subject_name": "মিশকাতুল আছার ও তালিমুল মুতাআল্লিম",
+      "teacher_name": "মাওঃ মোস্তাফিজুর রহমান"
+    },
+    {
+      "class_name": "কাফিয়া",
+      "forik_no": "4",
+      "period_id": 14,
+      "subject_name": "উছুলুশ্ শাশী",
+      "teacher_name": "মাওঃ হাসান শেখ"
+    },
+    {
+      "class_name": "কাফিয়া",
+      "forik_no": "4",
+      "period_id": 15,
+      "subject_name": "তরজমাতুল কুরআন ও তারিখে মিল্লাত",
+      "teacher_name": "মাওঃ সা’দুল্লাহ"
+    },
+    {
+      "class_name": "কাফিয়া",
+      "forik_no": "4",
+      "period_id": 16,
+      "subject_name": "মিরকাত",
+      "teacher_name": "মাওঃ মুস্তাফিজুর রহমান"
+    },
+    {
+      "class_name": "হিদায়াতুন্নাহু",
+      "forik_no": "1",
+      "period_id": 10,
+      "subject_name": "তারীখুল মিল্লাত",
+      "teacher_name": "মাওঃ আব্দুল্লাহ্ শাহ"
+    },
+    {
+      "class_name": "হিদায়াতুন্নাহু",
+      "forik_no": "1",
+      "period_id": 11,
+      "subject_name": "নুরুল ইযাহ",
+      "teacher_name": "মাওঃ আব্দুল্লাহ মুহাম্মাদ সালিহ"
+    },
+    {
+      "class_name": "হিদায়াতুন্নাহু",
+      "forik_no": "1",
+      "period_id": 12,
+      "subject_name": "কুরআন তরজমা ও দুরুসুল বালাবাহ",
+      "teacher_name": "মাওঃ আব্দুল্লাহ আল মামুন"
+    },
+    {
+      "class_name": "হিদায়াতুন্নাহু",
+      "forik_no": "1",
+      "period_id": 13,
+      "subject_name": "ক্বাছাছুন নাবিয়্যিন-৩ ও ইনশা-১",
+      "teacher_name": "মাওঃ জুনায়েদ আহমাদ"
+    },
+    {
+      "class_name": "হিদায়াতুন্নাহু",
+      "forik_no": "1",
+      "period_id": 14,
+      "subject_name": "হিদায়াতুন্নাহু",
+      "teacher_name": "মাওঃ হিদায়াতুল্লাহ্"
+    },
+    {
+      "class_name": "হিদায়াতুন্নাহু",
+      "forik_no": "1",
+      "period_id": 15,
+      "subject_name": "যাদুত ত্বলেবীন ও আসান মানতেক",
+      "teacher_name": "মাওঃ ইয়াকুব আলী"
+    },
+    {
+      "class_name": "হিদায়াতুন্নাহু",
+      "forik_no": "1",
+      "period_id": 16,
+      "subject_name": "ইলমুছ ছীগাহ্",
+      "teacher_name": "মাওঃ ইসহাক আহমাদ"
+    },
+    {
+      "class_name": "হিদায়াতুন্নাহু",
+      "forik_no": "2",
+      "period_id": 10,
+      "subject_name": "হিদায়াতুন্নাহু",
+      "teacher_name": "মাওঃ মাসউদুর রহমান"
+    },
+    {
+      "class_name": "হিদায়াতুন্নাহু",
+      "forik_no": "2",
+      "period_id": 11,
+      "subject_name": "নুরুল ইযাহ",
+      "teacher_name": "মাওঃ আতাউর রহমান"
+    },
+    {
+      "class_name": "হিদায়াতুন্নাহু",
+      "forik_no": "2",
+      "period_id": 12,
+      "subject_name": "তারীখুল মিল্লাত",
+      "teacher_name": "মাওঃ ছিদ্দীকুর রহমান"
+    },
+    {
+      "class_name": "হিদায়াতুন্নাহু",
+      "forik_no": "2",
+      "period_id": 13,
+      "subject_name": "যাদুত ত্বলেবীন ও আসান মানতেক",
+      "teacher_name": "মাওঃ মমিন উদ্দিন খান"
+    },
+    {
+      "class_name": "হিদায়াতুন্নাহু",
+      "forik_no": "2",
+      "period_id": 14,
+      "subject_name": "কুরআন তরজমা ও দুরুসুল বালাবাহ",
+      "teacher_name": "মাওঃ ইবরাহীম খলীল"
+    },
+    {
+      "class_name": "হিদায়াতুন্নাহু",
+      "forik_no": "2",
+      "period_id": 15,
+      "subject_name": "ক্বাছাছুন নাবিয়্যিন-৩ ও ইনশা-১",
+      "teacher_name": "মাওঃ আব্দুর রহমান"
+    },
+    {
+      "class_name": "হিদায়াতুন্নাহু",
+      "forik_no": "2",
+      "period_id": 16,
+      "subject_name": "ইলমুছ ছীগাহ্",
+      "teacher_name": "মাওঃ মুফীজুল ইসলাম"
+    },
+    {
+      "class_name": "হিদায়াতুন্নাহু",
+      "forik_no": "3",
+      "period_id": 10,
+      "subject_name": "হিদায়াতুন্নাহু",
+      "teacher_name": "মাওঃ জহিরুল ইসলাম"
+    },
+    {
+      "class_name": "হিদায়াতুন্নাহু",
+      "forik_no": "3",
+      "period_id": 11,
+      "subject_name": "ইলমুছ ছীগাহ্",
+      "teacher_name": "মাওঃ মনিরুল ইসলাম"
+    },
+    {
+      "class_name": "হিদায়াতুন্নাহু",
+      "forik_no": "3",
+      "period_id": 12,
+      "subject_name": "ক্বাছাছুন নাবিয়্যিন-৩ ও ইনশা-১",
+      "teacher_name": "মাওঃ শাহাজালাল মুন্সী"
+    },
+    {
+      "class_name": "হিদায়াতুন্নাহু",
+      "forik_no": "3",
+      "period_id": 13,
+      "subject_name": "যাদুত ত্বলেবীন ও আসান মানতেক",
+      "teacher_name": "মাওঃ নাইম হোসেন"
+    },
+    {
+      "class_name": "হিদায়াতুন্নাহু",
+      "forik_no": "3",
+      "period_id": 14,
+      "subject_name": "নুরুল ইযাহ",
+      "teacher_name": "মাওঃ আবু তালহা"
+    },
+    {
+      "class_name": "হিদায়াতুন্নাহু",
+      "forik_no": "3",
+      "period_id": 15,
+      "subject_name": "কুরআন তরজমা ও দুরুসুল বালাবাহ",
+      "teacher_name": "মাওঃ শওকাতুল ইসলাম"
+    },
+    {
+      "class_name": "হিদায়াতুন্নাহু",
+      "forik_no": "3",
+      "period_id": 16,
+      "subject_name": "তারীখুল মিল্লাত",
+      "teacher_name": "মাওঃ মাসউদ আনসারী"
+    },
+    {
+      "class_name": "হিদায়াতুন্নাহু",
+      "forik_no": "4",
+      "period_id": 10,
+      "subject_name": "হিদায়াতুন্নাহু",
+      "teacher_name": "মাওঃ সা’দুল্লাহ"
+    },
+    {
+      "class_name": "হিদায়াতুন্নাহু",
+      "forik_no": "4",
+      "period_id": 11,
+      "subject_name": "নুরুল ইযাহ",
+      "teacher_name": "মাওঃ মাহবুবুর রহমান"
+    },
+    {
+      "class_name": "হিদায়াতুন্নাহু",
+      "forik_no": "4",
+      "period_id": 12,
+      "subject_name": "ক্বাছাছুন নাবিয়্যিন-৩ ও ইনশা-১",
+      "teacher_name": "মাওঃ আব্দুল বাতেন"
+    },
+    {
+      "class_name": "হিদায়াতুন্নাহু",
+      "forik_no": "4",
+      "period_id": 13,
+      "subject_name": "যাদুত ত্বলেবীন ও আসান মানতেক",
+      "teacher_name": "মাওঃ তারেক হোসেন"
+    },
+    {
+      "class_name": "হিদায়াতুন্নাহু",
+      "forik_no": "4",
+      "period_id": 14,
+      "subject_name": "ইলমুছ ছীগাহ্",
+      "teacher_name": "মাওঃ মুজাহিদুল ইসলাম"
+    },
+    {
+      "class_name": "হিদায়াতুন্নাহু",
+      "forik_no": "4",
+      "period_id": 15,
+      "subject_name": "কুরআন তরজমা ও দুরুসুল বালাবাহ",
+      "teacher_name": "মাওঃ মোশাররফ হুসাইন"
+    },
+    {
+      "class_name": "হিদায়াতুন্নাহু",
+      "forik_no": "4",
+      "period_id": 16,
+      "subject_name": "তারীখুল মিল্লাত",
+      "teacher_name": "মাওঃ মুইনুল ইসলাম"
+    },
+    {
+      "class_name": "হিদায়াতুন্নাহু",
+      "forik_no": "5",
+      "period_id": 10,
+      "subject_name": "হিদায়াতুন্নাহু",
+      "teacher_name": "মাওঃ গোলাম মোস্তফা"
+    },
+    {
+      "class_name": "হিদায়াতুন্নাহু",
+      "forik_no": "5",
+      "period_id": 11,
+      "subject_name": "কুরআন তরজমা ও দুরুসুল বালাবাহ",
+      "teacher_name": "মাওঃ আযীমুদ্দীন"
+    },
+    {
+      "class_name": "হিদায়াতুন্নাহু",
+      "forik_no": "5",
+      "period_id": 12,
+      "subject_name": "ইলমুছ ছীগাহ্",
+      "teacher_name": "মাওঃ আমীনুল হক"
+    },
+    {
+      "class_name": "হিদায়াতুন্নাহু",
+      "forik_no": "5",
+      "period_id": 13,
+      "subject_name": "তারীখুল মিল্লাত",
+      "teacher_name": "মাওঃ আব্দুল্লাহ শেখ"
+    },
+    {
+      "class_name": "হিদায়াতুন্নাহু",
+      "forik_no": "5",
+      "period_id": 14,
+      "subject_name": "ক্বাছাছুন নাবিয়্যিন-৩ ও ইনশা-১",
+      "teacher_name": "মাওঃ সাইফুল আলম"
+    },
+    {
+      "class_name": "হিদায়াতুন্নাহু",
+      "forik_no": "5",
+      "period_id": 15,
+      "subject_name": "নুরুল ইযাহ",
+      "teacher_name": "মাওঃ জাকারিয়া"
+    },
+    {
+      "class_name": "হিদায়াতুন্নাহু",
+      "forik_no": "5",
+      "period_id": 16,
+      "subject_name": "যাদুত ত্বলেবীন ও আসান মানতেক",
+      "teacher_name": "মাওঃ সিরাজুল ইসলাম"
+    },
+    {
+      "class_name": "নাহবেমীর",
+      "forik_no": "1",
+      "period_id": 10,
+      "subject_name": "নাহবেমীর",
+      "teacher_name": "মাওঃ আব্দুল ওয়াজেদ"
+    },
+    {
+      "class_name": "নাহবেমীর",
+      "forik_no": "1",
+      "period_id": 11,
+      "subject_name": "গুলিস্তা",
+      "teacher_name": "মাওঃ জহিরুল ইসলাম"
+    },
+    {
+      "class_name": "নাহবেমীর",
+      "forik_no": "1",
+      "period_id": 12,
+      "subject_name": "রওযাতুল আদব",
+      "teacher_name": "মাওঃ নিয়ামাতুল্লাহ"
+    },
+    {
+      "class_name": "নাহবেমীর",
+      "forik_no": "1",
+      "period_id": 13,
+      "subject_name": "আল ফিকহুল মুয়াসসার",
+      "teacher_name": "মাওঃ হিদায়াতুল্লাহ্"
+    },
+    {
+      "class_name": "নাহবেমীর",
+      "forik_no": "1",
+      "period_id": 14,
+      "subject_name": "শরহেমিয়াতে আমেল",
+      "teacher_name": "মাওঃ আব্দুল ওয়াজেদ"
+    },
+    {
+      "class_name": "নাহবেমীর",
+      "forik_no": "1",
+      "period_id": 15,
+      "subject_name": "ইলমুছ ছরফ",
+      "teacher_name": "মাওঃ মাসউদুর রহমান"
+    },
+    {
+      "class_name": "নাহবেমীর",
+      "forik_no": "1",
+      "period_id": 16,
+      "subject_name": "সীরাতে খাতামুল আম্বিয়া",
+      "teacher_name": "মাওঃ শাহাজালাল মুন্সী"
+    },
+    {
+      "class_name": "নাহবেমীর",
+      "forik_no": "2",
+      "period_id": 10,
+      "subject_name": "নাহবেমীর",
+      "teacher_name": "মাওঃ আব্দুল্লাহ মুহাম্মাদ সালিহ"
+    },
+    {
+      "class_name": "নাহবেমীর",
+      "forik_no": "2",
+      "period_id": 11,
+      "subject_name": "রওযাতুল আদব",
+      "teacher_name": "মাওঃ আব্দুল্লাহ শেখ"
+    },
+    {
+      "class_name": "নাহবেমীর",
+      "forik_no": "2",
+      "period_id": 12,
+      "subject_name": "আল ফিকহুল মুয়াসসার",
+      "teacher_name": "মাওঃ সা’দুল্লাহ"
+    },
+    {
+      "class_name": "নাহবেমীর",
+      "forik_no": "2",
+      "period_id": 13,
+      "subject_name": "সীরাতে খাতামুল আম্বিয়া",
+      "teacher_name": "মাওঃ আতাউর রহমান"
+    },
+    {
+      "class_name": "নাহবেমীর",
+      "forik_no": "2",
+      "period_id": 14,
+      "subject_name": "ইলমুছ ছরফ",
+      "teacher_name": "মাওঃ ছিদ্দীকুর রহমান"
+    },
+    {
+      "class_name": "নাহবেমীর",
+      "forik_no": "2",
+      "period_id": 15,
+      "subject_name": "শরহেমিয়াতে আমেল",
+      "teacher_name": "মাওঃ আব্দুল্লাহ মুহাম্মাদ সালিহ"
+    },
+    {
+      "class_name": "নাহবেমীর",
+      "forik_no": "2",
+      "period_id": 16,
+      "subject_name": "গুলিস্তা",
+      "teacher_name": "মাওঃ জোবায়ের আহমদ"
+    },
+    {
+      "class_name": "নাহবেমীর",
+      "forik_no": "3",
+      "period_id": 10,
+      "subject_name": "নাহবেমীর",
+      "teacher_name": "মাওঃ মুজাহিদুল ইসলাম"
+    },
+    {
+      "class_name": "নাহবেমীর",
+      "forik_no": "3",
+      "period_id": 11,
+      "subject_name": "ইলমুছ ছরফ",
+      "teacher_name": "মাওঃ আব্দুল বাতেন"
+    },
+    {
+      "class_name": "নাহবেমীর",
+      "forik_no": "3",
+      "period_id": 12,
+      "subject_name": "রওযাতুল আদব",
+      "teacher_name": "মাওঃ সাইফ মাহমুদ (আলীনূর)"
+    },
+    {
+      "class_name": "নাহবেমীর",
+      "forik_no": "3",
+      "period_id": 13,
+      "subject_name": "সীরাতে খাতামুল আম্বিয়া",
+      "teacher_name": "মাওঃ ইসহাক আহমাদ"
+    },
+    {
+      "class_name": "নাহবেমীর",
+      "forik_no": "3",
+      "period_id": 14,
+      "subject_name": "আল ফিকহুল মুয়াসসার",
+      "teacher_name": "মাওঃ আতাউর রহমান"
+    },
+    {
+      "class_name": "নাহবেমীর",
+      "forik_no": "3",
+      "period_id": 15,
+      "subject_name": "গুলিস্তা",
+      "teacher_name": "মাওঃ জসীম উদ্দীন"
+    },
+    {
+      "class_name": "নাহবেমীর",
+      "forik_no": "3",
+      "period_id": 16,
+      "subject_name": "শরহেমিয়াতে আমেল",
+      "teacher_name": "মাওঃ মুজাহিদুল ইসলাম"
+    },
+    {
+      "class_name": "নাহবেমীর",
+      "forik_no": "4",
+      "period_id": 10,
+      "subject_name": "নাহবেমীর",
+      "teacher_name": "মাওঃ কিফায়াতুল্লাহ"
+    },
+    {
+      "class_name": "নাহবেমীর",
+      "forik_no": "4",
+      "period_id": 11,
+      "subject_name": "ইলমুছ ছরফ",
+      "teacher_name": "মাওঃ ইব্রাহীম খলিল"
+    },
+    {
+      "class_name": "নাহবেমীর",
+      "forik_no": "4",
+      "period_id": 12,
+      "subject_name": "রওযাতুল আদব",
+      "teacher_name": "মাওঃ গোলাম মোস্তফা"
+    },
+    {
+      "class_name": "নাহবেমীর",
+      "forik_no": "4",
+      "period_id": 13,
+      "subject_name": "গুলিস্তা",
+      "teacher_name": "মাওঃ মুইনুল ইসলাম"
+    },
+    {
+      "class_name": "নাহবেমীর",
+      "forik_no": "4",
+      "period_id": 14,
+      "subject_name": "সীরাতে খাতামুল আম্বিয়া",
+      "teacher_name": "মাওঃ সালমান"
+    },
+    {
+      "class_name": "নাহবেমীর",
+      "forik_no": "4",
+      "period_id": 15,
+      "subject_name": "আল ফিকহুল মুয়াসসার",
+      "teacher_name": "মাওঃ নাইম হোসেন"
+    },
+    {
+      "class_name": "নাহবেমীর",
+      "forik_no": "4",
+      "period_id": 16,
+      "subject_name": "শরহেমিয়াতে আমেল",
+      "teacher_name": "মাওঃ কিফায়াতুল্লাহ"
+    },
+    {
+      "class_name": "নাহবেমীর",
+      "forik_no": "5",
+      "period_id": 10,
+      "subject_name": "নাহবেমীর",
+      "teacher_name": "মাওঃ আযীমুদ্দীন"
+    },
+    {
+      "class_name": "নাহবেমীর",
+      "forik_no": "5",
+      "period_id": 11,
+      "subject_name": "রওযাতুল আদব",
+      "teacher_name": "মাওঃ সিরাজুল ইসলাম"
+    },
+    {
+      "class_name": "নাহবেমীর",
+      "forik_no": "5",
+      "period_id": 12,
+      "subject_name": "গুলিস্তা",
+      "teacher_name": "মাওঃ শওকাতুল ইসলাম"
+    },
+    {
+      "class_name": "নাহবেমীর",
+      "forik_no": "5",
+      "period_id": 13,
+      "subject_name": "আল ফিকহুল মুয়াসসার",
+      "teacher_name": "মাওঃ আমীনুল হক"
+    },
+    {
+      "class_name": "নাহবেমীর",
+      "forik_no": "5",
+      "period_id": 14,
+      "subject_name": "সীরাতে খাতামুল আম্বিয়া",
+      "teacher_name": "মাওঃ ফজলুল করীম"
+    },
+    {
+      "class_name": "নাহবেমীর",
+      "forik_no": "5",
+      "period_id": 15,
+      "subject_name": "ইলমুছ ছরফ",
+      "teacher_name": "মাওঃ মমিন উদ্দিন খান"
+    },
+    {
+      "class_name": "নাহবেমীর",
+      "forik_no": "5",
+      "period_id": 16,
+      "subject_name": "শরহেমিয়াতে আমেল",
+      "teacher_name": "মাওঃ আযীমুদ্দীন"
+    },
+    {
+      "class_name": "নাহবেমীর",
+      "forik_no": "6",
+      "period_id": 10,
+      "subject_name": "নাহবেমীর",
+      "teacher_name": "মাওঃ আবু জাফর মিয়া"
+    },
+    {
+      "class_name": "নাহবেমীর",
+      "forik_no": "6",
+      "period_id": 11,
+      "subject_name": "ইলমুছ ছরফ",
+      "teacher_name": "মাওঃ শরীফুল ইসলাম নাবীল"
+    },
+    {
+      "class_name": "নাহবেমীর",
+      "forik_no": "6",
+      "period_id": 12,
+      "subject_name": "শরহেমিয়াতে আমেল",
+      "teacher_name": "মাওঃ আবু জাফর মিয়া"
+    },
+    {
+      "class_name": "নাহবেমীর",
+      "forik_no": "6",
+      "period_id": 13,
+      "subject_name": "গুলিস্তা",
+      "teacher_name": "মাওঃ মুহাম্মদ ইব্রাহীম"
+    },
+    {
+      "class_name": "নাহবেমীর",
+      "forik_no": "6",
+      "period_id": 14,
+      "subject_name": "রওযাতুল আদব",
+      "teacher_name": "মাওঃ আব্দুর রহমান"
+    },
+    {
+      "class_name": "নাহবেমীর",
+      "forik_no": "6",
+      "period_id": 15,
+      "subject_name": "আল ফিকহুল মুয়াসসার",
+      "teacher_name": "মাওঃ গোলাম মোস্তফা"
+    },
+    {
+      "class_name": "নাহবেমীর",
+      "forik_no": "6",
+      "period_id": 16,
+      "subject_name": "সীরাতে খাতামুল আম্বিয়া",
+      "teacher_name": "মাওঃ মাহবুবুর রহমান"
+    },
+    {
+      "class_name": "মিযান",
+      "forik_no": "1",
+      "period_id": 10,
+      "subject_name": "মীযানুছ ছরফ",
+      "teacher_name": "মাওঃ ইয়াকুব আলী"
+    },
+    {
+      "class_name": "মিযান",
+      "forik_no": "1",
+      "period_id": 11,
+      "subject_name": "সফওয়াতুল মাছাদির",
+      "teacher_name": "মাওঃ ইয়াকুব আলী"
+    },
+    {
+      "class_name": "মিযান",
+      "forik_no": "1",
+      "period_id": 12,
+      "subject_name": "বেহেশতী গাওহার",
+      "teacher_name": "মাওঃ হাসান শেখ"
+    },
+    {
+      "class_name": "মিযান",
+      "forik_no": "1",
+      "period_id": 13,
+      "subject_name": "সাহিত্য সওগাত ও ইংরেজী",
+      "teacher_name": "খালিদ হাচান"
+    },
+    {
+      "class_name": "মিযান",
+      "forik_no": "1",
+      "period_id": 14,
+      "subject_name": "এসো আরবী শিখি ও তামরীন",
+      "teacher_name": "মাওঃ মোস্তাফিজুর রহমান"
+    },
+    {
+      "class_name": "মিযান",
+      "forik_no": "1",
+      "period_id": 15,
+      "subject_name": "এসো আরবী শিখি ও তামরীন",
+      "teacher_name": "মাওঃ মোস্তাফিজুর রহমান"
+    },
+    {
+      "class_name": "মিযান",
+      "forik_no": "1",
+      "period_id": 16,
+      "subject_name": "তারীখুল ইসলাম",
+      "teacher_name": "মাওঃ মমিন উদ্দিন খান"
+    },
+    {
+      "class_name": "মিযান",
+      "forik_no": "2",
+      "period_id": 10,
+      "subject_name": "মীযানুছ ছরফ",
+      "teacher_name": "মাওঃ জাকারিয়া"
+    },
+    {
+      "class_name": "মিযান",
+      "forik_no": "2",
+      "period_id": 11,
+      "subject_name": "সাহিত্য সওগাত ও ইংরেজী",
+      "teacher_name": "সোহেল রানা"
+    },
+    {
+      "class_name": "মিযান",
+      "forik_no": "2",
+      "period_id": 12,
+      "subject_name": "বেহেশতী গাওহার ও পান্দেনামা",
+      "teacher_name": "মাওঃ মমিন উদ্দিন খান"
+    },
+    {
+      "class_name": "মিযান",
+      "forik_no": "2",
+      "period_id": 13,
+      "subject_name": "সফওয়াতুল মাছাদির",
+      "teacher_name": "মাওঃ জাকারিয়া"
+    },
+    {
+      "class_name": "মিযান",
+      "forik_no": "2",
+      "period_id": 14,
+      "subject_name": "তারীখুল ইসলাম",
+      "teacher_name": "মাওঃ মাসউদ আনসারী"
+    },
+    {
+      "class_name": "মিযান",
+      "forik_no": "2",
+      "period_id": 15,
+      "subject_name": "এসো আরবী শিখি ও তামরীন",
+      "teacher_name": "মাওঃ আফফান হুসাইন"
+    },
+    {
+      "class_name": "মিযান",
+      "forik_no": "2",
+      "period_id": 16,
+      "subject_name": "এসো আরবী শিখি ও তামরীন",
+      "teacher_name": "মাওঃ আফফান হুসাইন"
+    },
+    {
+      "class_name": "মিযান",
+      "forik_no": "3",
+      "period_id": 10,
+      "subject_name": "মীযানুছ ছরফ",
+      "teacher_name": "মাওঃ আব্দুর রহমান"
+    },
+    {
+      "class_name": "মিযান",
+      "forik_no": "3",
+      "period_id": 11,
+      "subject_name": "এসো আরবী শিখি ও তামরীন",
+      "teacher_name": "মাওঃ আব্দুুল্লাহ আল মাশহুদ"
+    },
+    {
+      "class_name": "মিযান",
+      "forik_no": "3",
+      "period_id": 12,
+      "subject_name": "এসো আরবী শিখি ও তামরীন",
+      "teacher_name": "মাওঃ আব্দুুল্লাহ আল মাশহুদ"
+    },
+    {
+      "class_name": "মিযান",
+      "forik_no": "3",
+      "period_id": 13,
+      "subject_name": "তারীখুল ইসলাম",
+      "teacher_name": "মাওঃ সাইফুল আলম"
+    },
+    {
+      "class_name": "মিযান",
+      "forik_no": "3",
+      "period_id": 14,
+      "subject_name": "বেহেশতী গাওহার ও পান্দেনামা",
+      "teacher_name": "মাওঃ আব্দুল্লাহ্ শাহ"
+    },
+    {
+      "class_name": "মিযান",
+      "forik_no": "3",
+      "period_id": 15,
+      "subject_name": "সাহিত্য সওগাত ও ইংরেজী",
+      "teacher_name": "খন্দকার সুবাত আলী"
+    },
+    {
+      "class_name": "মিযান",
+      "forik_no": "3",
+      "period_id": 16,
+      "subject_name": "সফওয়াতুল মাছাদির",
+      "teacher_name": "মাওঃ আব্দুর রহমান"
+    },
+    {
+      "class_name": "মিযান",
+      "forik_no": "4",
+      "period_id": 10,
+      "subject_name": "মীযানুছ ছরফ",
+      "teacher_name": "মাওঃ ইব্রাহীম খলিল"
+    },
+    {
+      "class_name": "মিযান",
+      "forik_no": "4",
+      "period_id": 11,
+      "subject_name": "বেহেশতী গাওহার ও পান্দেনামা",
+      "teacher_name": "মাওঃ মুফীজুল ইসলাম"
+    },
+    {
+      "class_name": "মিযান",
+      "forik_no": "4",
+      "period_id": 12,
+      "subject_name": "সাহিত্য সওগাত ও ইংরেজী",
+      "teacher_name": "মেহেদী হাসান"
+    },
+    {
+      "class_name": "মিযান",
+      "forik_no": "4",
+      "period_id": 13,
+      "subject_name": "এসো আরবী শিখি ও তামরীন",
+      "teacher_name": "মাওঃ আবু জাফর মিয়া"
+    },
+    {
+      "class_name": "মিযান",
+      "forik_no": "4",
+      "period_id": 14,
+      "subject_name": "এসো আরবী শিখি ও তামরীন",
+      "teacher_name": "মাওঃ আবু জাফর মিয়া"
+    },
+    {
+      "class_name": "মিযান",
+      "forik_no": "4",
+      "period_id": 15,
+      "subject_name": "তারীখুল ইসলাম",
+      "teacher_name": "মাওঃ আতাউর রহমান"
+    },
+    {
+      "class_name": "মিযান",
+      "forik_no": "4",
+      "period_id": 16,
+      "subject_name": "সফওয়াতুল মাছাদির",
+      "teacher_name": "মাওঃ ইব্রাহীম খলিল"
+    },
+    {
+      "class_name": "মিযান",
+      "forik_no": "5",
+      "period_id": 10,
+      "subject_name": "মীযানুছ ছরফ",
+      "teacher_name": "মাওঃ আবু তালহা"
+    },
+    {
+      "class_name": "মিযান",
+      "forik_no": "5",
+      "period_id": 11,
+      "subject_name": "তারীখুল ইসলাম",
+      "teacher_name": "মাওঃ আব্দুল্লাহ্ শাহ"
+    },
+    {
+      "class_name": "মিযান",
+      "forik_no": "5",
+      "period_id": 12,
+      "subject_name": "এসো আরবী শিখি ও তামরীন",
+      "teacher_name": "মাওঃ জুনায়েদ আহমাদ"
+    },
+    {
+      "class_name": "মিযান",
+      "forik_no": "5",
+      "period_id": 13,
+      "subject_name": "সাহিত্য সওগাত ও ইংরেজী",
+      "teacher_name": "বিলায়েত হোসাইন"
+    },
+    {
+      "class_name": "মিযান",
+      "forik_no": "5",
+      "period_id": 14,
+      "subject_name": "এসো আরবী শিখি ও তামরীন",
+      "teacher_name": "মাওঃ জুনায়েদ আহমাদ"
+    },
+    {
+      "class_name": "মিযান",
+      "forik_no": "5",
+      "period_id": 15,
+      "subject_name": "বেহেশতী গাওহার ও পান্দেনামা",
+      "teacher_name": "মাওঃ সাইফুল আলম"
+    },
+    {
+      "class_name": "মিযান",
+      "forik_no": "5",
+      "period_id": 16,
+      "subject_name": "সফওয়াতুল মাছাদির",
+      "teacher_name": "মাওঃ আবু তালহা"
+    },
+    {
+      "class_name": "মিযান",
+      "forik_no": "6",
+      "period_id": 10,
+      "subject_name": "মীযানুছ ছরফ",
+      "teacher_name": "মাওঃ আব্দুল বাতেন"
+    },
+    {
+      "class_name": "মিযান",
+      "forik_no": "6",
+      "period_id": 11,
+      "subject_name": "বেহেশতী গাওহার ও পান্দেনামা",
+      "teacher_name": "মাওঃ নাইম হোসেন"
+    },
+    {
+      "class_name": "মিযান",
+      "forik_no": "6",
+      "period_id": 12,
+      "subject_name": "তারীখুল ইসলাম",
+      "teacher_name": "মাওঃ আব্দুল্লাহ্ শাহ"
+    },
+    {
+      "class_name": "মিযান",
+      "forik_no": "6",
+      "period_id": 13,
+      "subject_name": "সাহিত্য সওগাত ও ইংরেজী",
+      "teacher_name": "আসাদুজ্জামান"
+    },
+    {
+      "class_name": "মিযান",
+      "forik_no": "6",
+      "period_id": 14,
+      "subject_name": "সফওয়াতুল মাছাদির",
+      "teacher_name": "মাওঃ আব্দুল বাতেন"
+    },
+    {
+      "class_name": "মিযান",
+      "forik_no": "6",
+      "period_id": 15,
+      "subject_name": "এসো আরবী শিখি ও তামরীন",
+      "teacher_name": "মাওঃ তারেক হোসেন"
+    },
+    {
+      "class_name": "মিযান",
+      "forik_no": "6",
+      "period_id": 16,
+      "subject_name": "এসো আরবী শিখি ও তামরীন",
+      "teacher_name": "মাওঃ তারেক হোসেন"
+    },
+    {
+      "class_name": "মিযান",
+      "forik_no": "7",
+      "period_id": 10,
+      "subject_name": "মীযানুছ ছরফ",
+      "teacher_name": "মাওঃ শাহাজালাল মুন্সী"
+    },
+    {
+      "class_name": "মিযান",
+      "forik_no": "7",
+      "period_id": 11,
+      "subject_name": "এসো আরবী শিখি ও তামরীন",
+      "teacher_name": "মাওঃ মুস্তাফিজুর রহমান"
+    },
+    {
+      "class_name": "মিযান",
+      "forik_no": "7",
+      "period_id": 12,
+      "subject_name": "এসো আরবী শিখি ও তামরীন",
+      "teacher_name": "মাওঃ মুস্তাফিজুর রহমান"
+    },
+    {
+      "class_name": "মিযান",
+      "forik_no": "7",
+      "period_id": 13,
+      "subject_name": "তারীখুল ইসলাম",
+      "teacher_name": "মাওঃ আব্দুল্লাহ আল মামুন"
+    },
+    {
+      "class_name": "মিযান",
+      "forik_no": "7",
+      "period_id": 14,
+      "subject_name": "সাহিত্য সওগাত ও ইংরেজী",
+      "teacher_name": "আবু তাহের সরকার"
+    },
+    {
+      "class_name": "মিযান",
+      "forik_no": "7",
+      "period_id": 15,
+      "subject_name": "সফওয়াতুল মাছাদির",
+      "teacher_name": "মাওঃ শাহাজালাল মুন্সী"
+    },
+    {
+      "class_name": "মিযান",
+      "forik_no": "7",
+      "period_id": 16,
+      "subject_name": "বেহেশতী গাওহার ও পান্দেনামা",
+      "teacher_name": "মাওঃ মনিরুল ইসলাম"
+    },
+    {
+      "class_name": "মিযান",
+      "forik_no": "8",
+      "period_id": 10,
+      "subject_name": "মীযান মুনশাঈব ও ছফওয়াতুল মাসদির",
+      "teacher_name": "মাওঃ মুহাম্মদ ইব্রাহীম"
+    },
+    {
+      "class_name": "মিযান",
+      "forik_no": "8",
+      "period_id": 11,
+      "subject_name": "এসো আরবী শিখি ও তামরীন",
+      "teacher_name": "মাওঃ রাকিবুল ইসলাম"
+    },
+    {
+      "class_name": "মিযান",
+      "forik_no": "8",
+      "period_id": 12,
+      "subject_name": "এসো আরবী শিখি ও তামরীন",
+      "teacher_name": "মাওঃ রাকিবুল ইসলাম"
+    },
+    {
+      "class_name": "মিযান",
+      "forik_no": "8",
+      "period_id": 13,
+      "subject_name": "তারীখুল ইসলাম",
+      "teacher_name": "মাওঃ জহিরুল ইসলাম"
+    },
+    {
+      "class_name": "মিযান",
+      "forik_no": "8",
+      "period_id": 14,
+      "subject_name": "বেহেশতী গাওহার ও পান্দেনামা",
+      "teacher_name": "মাওঃ জামালুদ্দীন"
+    },
+    {
+      "class_name": "মিযান",
+      "forik_no": "8",
+      "period_id": 15,
+      "subject_name": "সফওয়াতুল মাছাদির",
+      "teacher_name": "মাওঃ মুহাম্মদ ইব্রাহীম"
+    },
+    {
+      "class_name": "মিযান",
+      "forik_no": "8",
+      "period_id": 16,
+      "subject_name": "সাহিত্য সওগাত ও ইংরেজী",
+      "teacher_name": "মাসুদুর রহমান"
+    },
+    {
+      "class_name": "তাইসীর",
+      "forik_no": "1",
+      "period_id": 10,
+      "subject_name": "তাইসীর ও ফার্সী পহেলী",
+      "teacher_name": "মাওঃ নাইম হোসেন"
+    },
+    {
+      "class_name": "তাইসীর",
+      "forik_no": "1",
+      "period_id": 11,
+      "subject_name": "প্রাথমিক গণিত",
+      "teacher_name": "শেখ রেজওয়ান হোসেন"
+    },
+    {
+      "class_name": "তাইসীর",
+      "forik_no": "1",
+      "period_id": 12,
+      "subject_name": "বাংলা ও ব্যাকরণ",
+      "teacher_name": "মাসুদুর রহমান"
+    },
+    {
+      "class_name": "তাইসীর",
+      "forik_no": "1",
+      "period_id": 13,
+      "subject_name": "নুযহাতুল ক্বারী ও ক্বিরাআত",
+      "teacher_name": "মাওঃ ক্বারী যোবায়ের আহমাদ"
+    },
+    {
+      "class_name": "তাইসীর",
+      "forik_no": "1",
+      "period_id": 14,
+      "subject_name": "উরদু কি তেসরী",
+      "teacher_name": "মাওঃ মাসউদুর রহমান"
+    },
+    {
+      "class_name": "তাইসীর",
+      "forik_no": "1",
+      "period_id": 15,
+      "subject_name": "তালীমুল ইসলাম ও ইসলামী তাহযীব",
+      "teacher_name": "মাওঃ মনিরুল ইসলাম"
+    },
+    {
+      "class_name": "তাইসীর",
+      "forik_no": "1",
+      "period_id": 16,
+      "subject_name": "ইতিহাস ও ভূগোল",
+      "teacher_name": "শাহ সেকান্দার"
+    },
+    {
+      "class_name": "তাইসীর",
+      "forik_no": "2",
+      "period_id": 10,
+      "subject_name": "তাইসীর ও ফার্সী পহেলী",
+      "teacher_name": "মাওঃ জুনায়েদ আহমাদ"
+    },
+    {
+      "class_name": "তাইসীর",
+      "forik_no": "2",
+      "period_id": 11,
+      "subject_name": "প্রাথমিক গণিত",
+      "teacher_name": "খন্দকার সুবাত আলী"
+    },
+    {
+      "class_name": "তাইসীর",
+      "forik_no": "2",
+      "period_id": 12,
+      "subject_name": "তালীমুল ইসলাম ও ইসলামী তাহযীব",
+      "teacher_name": "মাওঃ আফফান হুসাইন"
+    },
+    {
+      "class_name": "তাইসীর",
+      "forik_no": "2",
+      "period_id": 13,
+      "subject_name": "উরদু কি তেসরী",
+      "teacher_name": "মাওঃ আব্দুর রহমান"
+    },
+    {
+      "class_name": "তাইসীর",
+      "forik_no": "2",
+      "period_id": 14,
+      "subject_name": "বাংলা ও ব্যাকরণ",
+      "teacher_name": "মেহেদী হাসান"
+    },
+    {
+      "class_name": "তাইসীর",
+      "forik_no": "2",
+      "period_id": 15,
+      "subject_name": "ইতিহাস ও ভূগোল",
+      "teacher_name": "কাজী মিজানুর রহমান"
+    },
+    {
+      "class_name": "তাইসীর",
+      "forik_no": "2",
+      "period_id": 16,
+      "subject_name": "নুযহাতুল ক্বারী ও ক্বিরাআত",
+      "teacher_name": "মাওঃ ক্বারী যোবায়ের আহমাদ"
+    },
+    {
+      "class_name": "বিশেষ জামাত",
+      "forik_no": "1",
+      "period_id": 10,
+      "subject_name": "বাংলা ও ব্যাকরণ",
+      "teacher_name": "আসাদুজ্জামান"
+    },
+    {
+      "class_name": "বিশেষ জামাত",
+      "forik_no": "1",
+      "period_id": 11,
+      "subject_name": "সিলসিলায়ে উর্দূ",
+      "teacher_name": "মাওঃ সালমান"
+    },
+    {
+      "class_name": "বিশেষ জামাত",
+      "forik_no": "1",
+      "period_id": 12,
+      "subject_name": "প্রাথমিক গণিত",
+      "teacher_name": "আবু তাহের সরকার"
+    },
+    {
+      "class_name": "বিশেষ জামাত",
+      "forik_no": "1",
+      "period_id": 13,
+      "subject_name": "তালীমুল ইসলাম ও ইসলামী তাহযীব",
+      "teacher_name": "মাওঃ মাসউদুর রহমান"
+    },
+    {
+      "class_name": "বিশেষ জামাত",
+      "forik_no": "1",
+      "period_id": 14,
+      "subject_name": "ইতিহাস ও ভূগোল",
+      "teacher_name": "খালিদ হাচান"
+    },
+    {
+      "class_name": "বিশেষ জামাত",
+      "forik_no": "1",
+      "period_id": 15,
+      "subject_name": "তাইসীর ও ফার্সী পহেলী",
+      "teacher_name": "মাওঃ রাকিবুল ইসলাম"
+    },
+    {
+      "class_name": "বিশেষ জামাত",
+      "forik_no": "1",
+      "period_id": 16,
+      "subject_name": "নুযহাতুল ক্বারী ও ক্বিরাআত",
+      "teacher_name": "মাওঃ রাকিবুল ইসলাম"
+    },
+    {
+      "class_name": "বিশেষ জামাত",
+      "forik_no": "2",
+      "period_id": 10,
+      "subject_name": "তাইসীর ও ফার্সী পহেলী",
+      "teacher_name": "মাওঃ আব্দুল্লাহ শেখ"
+    },
+    {
+      "class_name": "বিশেষ জামাত",
+      "forik_no": "2",
+      "period_id": 11,
+      "subject_name": "বাংলা ও ব্যাকরণ",
+      "teacher_name": "খালিদ হাচান"
+    },
+    {
+      "class_name": "বিশেষ জামাত",
+      "forik_no": "2",
+      "period_id": 12,
+      "subject_name": "সিলসিলায়ে উর্দূ",
+      "teacher_name": "মাওঃ নাইম হোসেন"
+    },
+    {
+      "class_name": "বিশেষ জামাত",
+      "forik_no": "2",
+      "period_id": 13,
+      "subject_name": "প্রাথমিক গণিত",
+      "teacher_name": "খন্দকার সুবাত আলী"
+    },
+    {
+      "class_name": "বিশেষ জামাত",
+      "forik_no": "2",
+      "period_id": 14,
+      "subject_name": "তালীমুল ইসলাম ও ইসলামী তাহযীব",
+      "teacher_name": "মাওঃ জহিরুল ইসলাম"
+    },
+    {
+      "class_name": "বিশেষ জামাত",
+      "forik_no": "2",
+      "period_id": 15,
+      "subject_name": "ইতিহাস ও ভূগোল",
+      "teacher_name": "আবু সায়েম"
+    },
+    {
+      "class_name": "বিশেষ জামাত",
+      "forik_no": "2",
+      "period_id": 16,
+      "subject_name": "ক্বিরাত, হাতের লেখা ও ইসলামী তাহযীব",
+      "teacher_name": "মাওঃ আব্দুল্লাহ শেখ"
+    },
+    {
+      "class_name": "বিশেষ জামাত",
+      "forik_no": "3",
+      "period_id": 10,
+      "subject_name": "তাইসীর ও ফার্সী পহেলী",
+      "teacher_name": "মাওঃ মাহবুবুর রহমান"
+    },
+    {
+      "class_name": "বিশেষ জামাত",
+      "forik_no": "3",
+      "period_id": 11,
+      "subject_name": "ইতিহাস ও ভূগোল",
+      "teacher_name": "শাহ সেকান্দার"
+    },
+    {
+      "class_name": "বিশেষ জামাত",
+      "forik_no": "3",
+      "period_id": 12,
+      "subject_name": "বাংলা ও ব্যাকরণ",
+      "teacher_name": "কাজী মিজানুর রহমান"
+    },
+    {
+      "class_name": "বিশেষ জামাত",
+      "forik_no": "3",
+      "period_id": 13,
+      "subject_name": "তালীমুল ইসলাম ও ইসলামী তাহযীব",
+      "teacher_name": "মাওঃ মুজাহিদুল ইসলাম"
+    },
+    {
+      "class_name": "বিশেষ জামাত",
+      "forik_no": "3",
+      "period_id": 14,
+      "subject_name": "সিলসিলায়ে উর্দূ",
+      "teacher_name": "মাওঃ কিফায়াতুল্লাহ"
+    },
+    {
+      "class_name": "বিশেষ জামাত",
+      "forik_no": "3",
+      "period_id": 15,
+      "subject_name": "ক্বিরাত, হাতের লেখা ও ইসলামী তাহযীব",
+      "teacher_name": "মাওঃ মাহবুবুর রহমান"
+    },
+    {
+      "class_name": "বিশেষ জামাত",
+      "forik_no": "3",
+      "period_id": 16,
+      "subject_name": "প্রাথমিক গণিত",
+      "teacher_name": "আবু সায়েম"
+    },
+    {
+      "class_name": "বিশেষ জামাত",
+      "forik_no": "4",
+      "period_id": 10,
+      "subject_name": "তাইসীর ও ফার্সী পহেলী",
+      "teacher_name": "মাওঃ মুস্তাফিজুর রহমান"
+    },
+    {
+      "class_name": "বিশেষ জামাত",
+      "forik_no": "4",
+      "period_id": 11,
+      "subject_name": "তালীমুল ইসলাম ও ইসলামী তাহযীব",
+      "teacher_name": "মাওঃ সাইফুল আলম"
+    },
+    {
+      "class_name": "বিশেষ জামাত",
+      "forik_no": "4",
+      "period_id": 12,
+      "subject_name": "ইতিহাস ও ভূগোল",
+      "teacher_name": "শেখ রেজওয়ান হোসেন"
+    },
+    {
+      "class_name": "বিশেষ জামাত",
+      "forik_no": "4",
+      "period_id": 13,
+      "subject_name": "প্রাথমিক গণিত",
+      "teacher_name": "আবু সায়েম"
+    },
+    {
+      "class_name": "বিশেষ জামাত",
+      "forik_no": "4",
+      "period_id": 14,
+      "subject_name": "ক্বিরাত, হাতের লেখা ও ইসলামী তাহযীব",
+      "teacher_name": "মাওঃ মুস্তাফিজুর রহমান"
+    },
+    {
+      "class_name": "বিশেষ জামাত",
+      "forik_no": "4",
+      "period_id": 15,
+      "subject_name": "সিলসিলায়ে উর্দূ",
+      "teacher_name": "মাওঃ ইসহাক আহমাদ"
+    },
+    {
+      "class_name": "বিশেষ জামাত",
+      "forik_no": "4",
+      "period_id": 16,
+      "subject_name": "বাংলা ও ব্যাকরণ",
+      "teacher_name": "খন্দকার সুবাত আলী"
+    },
+    {
+      "class_name": "বিশেষ জামাত",
+      "forik_no": "5",
+      "period_id": 10,
+      "subject_name": "বাংলা ও ব্যাকরণ",
+      "teacher_name": "শেখ রেজওয়ান হোসেন"
+    },
+    {
+      "class_name": "বিশেষ জামাত",
+      "forik_no": "5",
+      "period_id": 11,
+      "subject_name": "প্রাথমিক গণিত",
+      "teacher_name": "মেহেদী হাসান"
+    },
+    {
+      "class_name": "বিশেষ জামাত",
+      "forik_no": "5",
+      "period_id": 12,
+      "subject_name": "ইতিহাস ও ভূগোল",
+      "teacher_name": "সোহেল রানা"
+    },
+    {
+      "class_name": "বিশেষ জামাত",
+      "forik_no": "5",
+      "period_id": 13,
+      "subject_name": "সিলসিলায়ে উর্দূ",
+      "teacher_name": "মাওঃ আযীমুদ্দীন"
+    },
+    {
+      "class_name": "বিশেষ জামাত",
+      "forik_no": "5",
+      "period_id": 14,
+      "subject_name": "তালীমুল ইসলাম ও ইসলামী তাহযীব",
+      "teacher_name": "মাওঃ সা’দুল্লাহ"
+    },
+    {
+      "class_name": "বিশেষ জামাত",
+      "forik_no": "5",
+      "period_id": 15,
+      "subject_name": "তাইসীর ও ফার্সী পহেলী",
+      "teacher_name": "মাওঃ শরীফুল ইসলাম নাবীল"
+    },
+    {
+      "class_name": "বিশেষ জামাত",
+      "forik_no": "5",
+      "period_id": 16,
+      "subject_name": "ক্বিরাত, হাতের লেখা ও ইসলামী তাহযীব",
+      "teacher_name": "মাওঃ শরীফুল ইসলাম নাবীল"
+    },
+    {
+      "class_name": "বিশেষ জামাত",
+      "forik_no": "6",
+      "period_id": 10,
+      "subject_name": "সিলসিলায়ে উর্দূ",
+      "teacher_name": "মাওঃ মোশাররফ হুসাইন"
+    },
+    {
+      "class_name": "বিশেষ জামাত",
+      "forik_no": "6",
+      "period_id": 11,
+      "subject_name": "তালীমুল ইসলাম ও ইসলামী তাহযীব",
+      "teacher_name": "মাওঃ জাকারিয়া"
+    },
+    {
+      "class_name": "বিশেষ জামাত",
+      "forik_no": "6",
+      "period_id": 12,
+      "subject_name": "প্রাথমিক গণিত",
+      "teacher_name": "বিলায়েত হোসাইন"
+    },
+    {
+      "class_name": "বিশেষ জামাত",
+      "forik_no": "6",
+      "period_id": 13,
+      "subject_name": "ক্বিরাত, হাতের লেখা ও ইসলামী তাহযীব",
+      "teacher_name": "মাওঃ নিয়ামাতুল্লাহ"
+    },
+    {
+      "class_name": "বিশেষ জামাত",
+      "forik_no": "6",
+      "period_id": 14,
+      "subject_name": "ইতিহাস ও ভূগোল",
+      "teacher_name": "কাজী মিজানুর রহমান"
+    },
+    {
+      "class_name": "বিশেষ জামাত",
+      "forik_no": "6",
+      "period_id": 15,
+      "subject_name": "তাইসীর ও ফার্সী পহেলী",
+      "teacher_name": "মাওঃ নিয়ামাতুল্লাহ"
+    },
+    {
+      "class_name": "বিশেষ জামাত",
+      "forik_no": "6",
+      "period_id": 16,
+      "subject_name": "বাংলা ও ব্যাকরণ",
+      "teacher_name": "আবু তাহের সরকার"
+    },
+    {
+      "class_name": "বিশেষ জামাত",
+      "forik_no": "7",
+      "period_id": 10,
+      "subject_name": "তাইসীর ও ফার্সী পহেলী",
+      "teacher_name": "মাওঃ সিরাজুল ইসলাম"
+    },
+    {
+      "class_name": "বিশেষ জামাত",
+      "forik_no": "7",
+      "period_id": 11,
+      "subject_name": "সিলসিলায়ে উর্দূ",
+      "teacher_name": "মাওঃ আব্দুল ওয়াজেদ"
+    },
+    {
+      "class_name": "বিশেষ জামাত",
+      "forik_no": "7",
+      "period_id": 12,
+      "subject_name": "ইতিহাস ও ভূগোল",
+      "teacher_name": "খন্দকার সুবাত আলী"
+    },
+    {
+      "class_name": "বিশেষ জামাত",
+      "forik_no": "7",
+      "period_id": 13,
+      "subject_name": "প্রাথমিক গণিত",
+      "teacher_name": "মেহেদী হাসান"
+    },
+    {
+      "class_name": "বিশেষ জামাত",
+      "forik_no": "7",
+      "period_id": 14,
+      "subject_name": "বাংলা ও ব্যাকরণ",
+      "teacher_name": "আসাদুজ্জামান"
+    },
+    {
+      "class_name": "বিশেষ জামাত",
+      "forik_no": "7",
+      "period_id": 15,
+      "subject_name": "ক্বিরাত, হাতের লেখা ও ইসলামী তাহযীব",
+      "teacher_name": "মাওঃ সিরাজুল ইসলাম"
+    },
+    {
+      "class_name": "বিশেষ জামাত",
+      "forik_no": "7",
+      "period_id": 16,
+      "subject_name": "তালীমুল ইসলাম ও ইসলামী তাহযীব",
+      "teacher_name": "মাওঃ ফজলুল করীম"
+    },
+    {
+      "class_name": "বিশেষ জামাত",
+      "forik_no": "8",
+      "period_id": 10,
+      "subject_name": "তাইসীর ও ফার্সী পহেলী",
+      "teacher_name": "মাওঃ আব্দুুল্লাহ আল মাশহুদ"
+    },
+    {
+      "class_name": "বিশেষ জামাত",
+      "forik_no": "8",
+      "period_id": 11,
+      "subject_name": "তালীমুল ইসলাম ও ইসলামী তাহযীব",
+      "teacher_name": "মাওঃ মাসউদ আনসারী"
+    },
+    {
+      "class_name": "বিশেষ জামাত",
+      "forik_no": "8",
+      "period_id": 12,
+      "subject_name": "সিলসিলায়ে উর্দূ",
+      "teacher_name": "মাওঃ মুইনুল ইসলাম"
+    },
+    {
+      "class_name": "বিশেষ জামাত",
+      "forik_no": "8",
+      "period_id": 13,
+      "subject_name": "বাংলা ও ব্যাকরণ",
+      "teacher_name": "শাহ সেকান্দার"
+    },
+    {
+      "class_name": "বিশেষ জামাত",
+      "forik_no": "8",
+      "period_id": 14,
+      "subject_name": "ইতিহাস ও ভূগোল",
+      "teacher_name": "বিলায়েত হোসাইন"
+    },
+    {
+      "class_name": "বিশেষ জামাত",
+      "forik_no": "8",
+      "period_id": 15,
+      "subject_name": "প্রাথমিক গণিত",
+      "teacher_name": "শেখ রেজওয়ান হোসেন"
+    },
+    {
+      "class_name": "বিশেষ জামাত",
+      "forik_no": "8",
+      "period_id": 16,
+      "subject_name": "ক্বিরাত, হাতের লেখা ও ইসলামী তাহযীব",
+      "teacher_name": "মাওঃ আব্দুুল্লাহ আল মাশহুদ"
+    },
+    {
+      "class_name": "ইয়াযদাহুম",
+      "forik_no": "1",
+      "period_id": 10,
+      "subject_name": "সিলসিলায়ে উর্দূ",
+      "teacher_name": "মাওঃ মমিন উদ্দিন খান"
+    },
+    {
+      "class_name": "ইয়াযদাহুম",
+      "forik_no": "1",
+      "period_id": 11,
+      "subject_name": "বাংলা ও ব্যাকরণ",
+      "teacher_name": "আসাদুজ্জামান"
+    },
+    {
+      "class_name": "ইয়াযদাহুম",
+      "forik_no": "1",
+      "period_id": 12,
+      "subject_name": "ইংরেজী",
+      "teacher_name": "আবু সায়েম"
+    },
+    {
+      "class_name": "ইয়াযদাহুম",
+      "forik_no": "1",
+      "period_id": 13,
+      "subject_name": "প্রাথমিক গণিত",
+      "teacher_name": "আবু তাহের সরকার"
+    },
+    {
+      "class_name": "ইয়াযদাহুম",
+      "forik_no": "1",
+      "period_id": 14,
+      "subject_name": "তালীমুল ইসলাম",
+      "teacher_name": "মাওঃ আব্দুল্লাহ মুহাম্মাদ সালিহ"
+    },
+    {
+      "class_name": "ইয়াযদাহুম",
+      "forik_no": "1",
+      "period_id": 15,
+      "subject_name": "ক্বিরাআত",
+      "teacher_name": "মাওঃ ফজলুল করীম"
+    },
+    {
+      "class_name": "ইয়াযদাহুম",
+      "forik_no": "1",
+      "period_id": 16,
+      "subject_name": "হাতের লিখা",
+      "teacher_name": "মাওঃ মুহাম্মদ ইব্রাহীম"
+    },
+    {
+      "class_name": "ইয়াযদাহুম",
+      "forik_no": "2",
+      "period_id": 10,
+      "subject_name": "সিলসিলায়ে উর্দূ",
+      "teacher_name": "মাওঃ মাসউদ আনসারী"
+    },
+    {
+      "class_name": "ইয়াযদাহুম",
+      "forik_no": "2",
+      "period_id": 11,
+      "subject_name": "বাংলা ও ব্যাকরণ",
+      "teacher_name": "বিলায়েত হোসাইন"
+    },
+    {
+      "class_name": "ইয়াযদাহুম",
+      "forik_no": "2",
+      "period_id": 12,
+      "subject_name": "ক্বিরাআত",
+      "teacher_name": "মাওঃ ক্বারী যোবায়ের আহমাদ"
+    },
+    {
+      "class_name": "ইয়াযদাহুম",
+      "forik_no": "2",
+      "period_id": 13,
+      "subject_name": "তালীমুল ইসলাম",
+      "teacher_name": "মাওঃ আব্দুল্লাহ্ শাহ"
+    },
+    {
+      "class_name": "ইয়াযদাহুম",
+      "forik_no": "2",
+      "period_id": 14,
+      "subject_name": "প্রাথমিক গণিত",
+      "teacher_name": "সোহেল রানা"
+    },
+    {
+      "class_name": "ইয়াযদাহুম",
+      "forik_no": "2",
+      "period_id": 15,
+      "subject_name": "হাতের লিখা",
+      "teacher_name": "মাওঃ মাসউদ আনসারী"
+    },
+    {
+      "class_name": "ইয়াযদাহুম",
+      "forik_no": "2",
+      "period_id": 16,
+      "subject_name": "ইংরেজী",
+      "teacher_name": "মেহেদী হাসান"
+    },
+    {
+      "class_name": "ইয়াযদাহুম",
+      "forik_no": "3",
+      "period_id": 10,
+      "subject_name": "সিলসিলায়ে উর্দূ",
+      "teacher_name": "মাওঃ সাইফুল আলম"
+    },
+    {
+      "class_name": "ইয়াযদাহুম",
+      "forik_no": "3",
+      "period_id": 11,
+      "subject_name": "ক্বিরাআত",
+      "teacher_name": "মাওঃ ক্বারী যোবায়ের আহমাদ"
+    },
+    {
+      "class_name": "ইয়াযদাহুম",
+      "forik_no": "3",
+      "period_id": 12,
+      "subject_name": "তালীমুল ইসলাম",
+      "teacher_name": "মাওঃ ফজলুল করীম"
+    },
+    {
+      "class_name": "ইয়াযদাহুম",
+      "forik_no": "3",
+      "period_id": 13,
+      "subject_name": "প্রাথমিক গণিত",
+      "teacher_name": "কাজী মিজানুর রহমান"
+    },
+    {
+      "class_name": "ইয়াযদাহুম",
+      "forik_no": "3",
+      "period_id": 14,
+      "subject_name": "বাংলা ও ব্যাকরণ",
+      "teacher_name": "মাসুদুর রহমান"
+    },
+    {
+      "class_name": "ইয়াযদাহুম",
+      "forik_no": "3",
+      "period_id": 15,
+      "subject_name": "হাতের লিখা",
+      "teacher_name": "মাওঃ জুনায়েদ আহমাদ"
+    },
+    {
+      "class_name": "ইয়াযদাহুম",
+      "forik_no": "3",
+      "period_id": 16,
+      "subject_name": "ইংরেজী",
+      "teacher_name": "খালিদ হাচান"
+    },
+    {
+      "class_name": "নাযেরা",
+      "forik_no": "1",
+      "period_id": 22,
+      "subject_name": "কুরআন শরীফ ও গণিত",
+      "teacher_name": "কারী আতিকুর রহমান খান"
+    },
+    {
+      "class_name": "নাযেরা",
+      "forik_no": "1",
+      "period_id": 23,
+      "subject_name": "সবক ইয়াদ",
+      "teacher_name": "মাওঃ আব্দুল বাতেন"
+    },
+    {
+      "class_name": "নাযেরা",
+      "forik_no": "1",
+      "period_id": 24,
+      "subject_name": "কুরআন শরীফ ও তাজভীদ",
+      "teacher_name": "মাওঃ আব্দুল বাতেন"
+    },
+    {
+      "class_name": "নাযেরা",
+      "forik_no": "1",
+      "period_id": 25,
+      "subject_name": "বাংলা ও ইংরেজি",
+      "teacher_name": "মাওঃ আব্দুল বাতেন"
+    },
+    {
+      "class_name": "নাযেরা",
+      "forik_no": "1",
+      "period_id": 26,
+      "subject_name": "কুরআন শরীফ ও দুয়া হাদীস",
+      "teacher_name": "মাওঃ আব্দুল বাতেন"
+    },
+    {
+      "class_name": "বোর্ড বিশেষ",
+      "forik_no": "",
+      "period_id": 27,
+      "subject_name": "কুরআন শরীফ",
+      "teacher_name": "কারী মফিজুল ইসলাম"
+    },
+    {
+      "class_name": "বোর্ড বিশেষ",
+      "forik_no": "",
+      "period_id": 28,
+      "subject_name": "ক্বাওয়াইদ",
+      "teacher_name": "কারী মফিজুল ইসলাম"
+    },
+    {
+      "class_name": "বোর্ড বিশেষ",
+      "forik_no": "",
+      "period_id": 29,
+      "subject_name": "মাসাইল",
+      "teacher_name": "কারী মফিজুল ইসলাম"
+    },
+    {
+      "class_name": "বোর্ড বিশেষ",
+      "forik_no": "",
+      "period_id": 30,
+      "subject_name": "কালিমা ও হাদীস",
+      "teacher_name": "কারী মফিজুল ইসলাম"
+    },
+    {
+      "class_name": "বোর্ড বিশেষ",
+      "forik_no": "",
+      "period_id": 31,
+      "subject_name": "পিছনের পড়া ইয়াদ",
+      "teacher_name": "কারী মফিজুল ইসলাম"
+    },
+    {
+      "class_name": "বোর্ড- জানুয়ারী",
+      "forik_no": "",
+      "period_id": 27,
+      "subject_name": "পিছনের পড়া ইয়াদ",
+      "teacher_name": "কারী বশির আহমেদ"
+    },
+    {
+      "class_name": "বোর্ড- জানুয়ারী",
+      "forik_no": "",
+      "period_id": 28,
+      "subject_name": "মাসাইল ও ক্বায়াইদ",
+      "teacher_name": "কারী বশির আহমেদ"
+    },
+    {
+      "class_name": "বোর্ড- জানুয়ারী",
+      "forik_no": "",
+      "period_id": 29,
+      "subject_name": "কুরআন শরীফ",
+      "teacher_name": "কারী বশির আহমেদ"
+    },
+    {
+      "class_name": "বোর্ড- জানুয়ারী",
+      "forik_no": "",
+      "period_id": 30,
+      "subject_name": "ক্বাওয়াইদ",
+      "teacher_name": "কারী বশির আহমেদ"
+    },
+    {
+      "class_name": "বোর্ড- জানুয়ারী",
+      "forik_no": "",
+      "period_id": 31,
+      "subject_name": "কালিমা ও হাদীস",
+      "teacher_name": "কারী বশির আহমেদ"
+    },
+    {
+      "class_name": "বোর্ড",
+      "forik_no": "1",
+      "period_id": 27,
+      "subject_name": "মাসাইল",
+      "teacher_name": "কারী আতিকুর রহমান খান"
+    },
+    {
+      "class_name": "বোর্ড",
+      "forik_no": "1",
+      "period_id": 28,
+      "subject_name": "ক্বাওয়াইদ",
+      "teacher_name": "কারী আতিকুর রহমান খান"
+    },
+    {
+      "class_name": "বোর্ড",
+      "forik_no": "1",
+      "period_id": 29,
+      "subject_name": "বাংলা, গণিত ও ইংরেজি",
+      "teacher_name": "কারী আতিকুর রহমান খান"
+    },
+    {
+      "class_name": "বোর্ড",
+      "forik_no": "1",
+      "period_id": 30,
+      "subject_name": "কালিমা ও হাদীস",
+      "teacher_name": "কারী আতিকুর রহমান খান"
+    },
+    {
+      "class_name": "বোর্ড",
+      "forik_no": "1",
+      "period_id": 31,
+      "subject_name": "পিছনের পড়া ইয়াদ",
+      "teacher_name": "কারী আতিকুর রহমান খান"
+    },
+    {
+      "class_name": "বোর্ড",
+      "forik_no": "2",
+      "period_id": 27,
+      "subject_name": "মাসাইল",
+      "teacher_name": "কারী ইব্রাহীম খলিলুল্লাহ"
+    },
+    {
+      "class_name": "বোর্ড",
+      "forik_no": "2",
+      "period_id": 28,
+      "subject_name": "ক্বাওয়াইদ",
+      "teacher_name": "কারী ইব্রাহীম খলিলুল্লাহ"
+    },
+    {
+      "class_name": "বোর্ড",
+      "forik_no": "2",
+      "period_id": 29,
+      "subject_name": "বাংলা, গণিত ও ইংরেজি",
+      "teacher_name": "কারী ইব্রাহীম খলিলুল্লাহ"
+    },
+    {
+      "class_name": "বোর্ড",
+      "forik_no": "2",
+      "period_id": 30,
+      "subject_name": "কালিমা ও হাদীস",
+      "teacher_name": "কারী ইব্রাহীম খলিলুল্লাহ"
+    },
+    {
+      "class_name": "বোর্ড",
+      "forik_no": "2",
+      "period_id": 31,
+      "subject_name": "পিছনের পড়া ইয়াদ",
+      "teacher_name": "কারী ইব্রাহীম খলিলুল্লাহ"
+    },
+    {
+      "class_name": "বোর্ড",
+      "forik_no": "3",
+      "period_id": 27,
+      "subject_name": "মাসাইল",
+      "teacher_name": "কারী আব্দুল্লাহ হাওলাদার"
+    },
+    {
+      "class_name": "বোর্ড",
+      "forik_no": "3",
+      "period_id": 28,
+      "subject_name": "ক্বাওয়াইদ",
+      "teacher_name": "কারী আব্দুল্লাহ হাওলাদার"
+    },
+    {
+      "class_name": "বোর্ড",
+      "forik_no": "3",
+      "period_id": 29,
+      "subject_name": "বাংলা, গণিত ও ইংরেজি",
+      "teacher_name": "কারী আব্দুল্লাহ হাওলাদার"
+    },
+    {
+      "class_name": "বোর্ড",
+      "forik_no": "3",
+      "period_id": 30,
+      "subject_name": "কালিমা ও হাদীস",
+      "teacher_name": "কারী আব্দুল্লাহ হাওলাদার"
+    },
+    {
+      "class_name": "বোর্ড",
+      "forik_no": "3",
+      "period_id": 31,
+      "subject_name": "পিছনের পড়া ইয়াদ",
+      "teacher_name": "কারী আব্দুল্লাহ হাওলাদার"
+    },
+    {
+      "class_name": "বোর্ড",
+      "forik_no": "4",
+      "period_id": 27,
+      "subject_name": "মাসাইল",
+      "teacher_name": "কারী মুহাম্মাদুল্লাহ"
+    },
+    {
+      "class_name": "বোর্ড",
+      "forik_no": "4",
+      "period_id": 28,
+      "subject_name": "ক্বাওয়াইদ",
+      "teacher_name": "কারী মুহাম্মাদুল্লাহ"
+    },
+    {
+      "class_name": "বোর্ড",
+      "forik_no": "4",
+      "period_id": 29,
+      "subject_name": "বাংলা, গণিত ও ইংরেজি",
+      "teacher_name": "কারী মুহাম্মাদুল্লাহ"
+    },
+    {
+      "class_name": "বোর্ড",
+      "forik_no": "4",
+      "period_id": 30,
+      "subject_name": "কালিমা ও হাদীস",
+      "teacher_name": "কারী মুহাম্মাদুল্লাহ"
+    },
+    {
+      "class_name": "বোর্ড",
+      "forik_no": "4",
+      "period_id": 31,
+      "subject_name": "পিছনের পড়া ইয়াদ",
+      "teacher_name": "কারী মুহাম্মাদুল্লাহ"
+    },
+    {
+      "class_name": "বোর্ড",
+      "forik_no": "5",
+      "period_id": 27,
+      "subject_name": "মাসাইল",
+      "teacher_name": "কারী কিফায়াতুল্লাহ"
+    },
+    {
+      "class_name": "বোর্ড",
+      "forik_no": "5",
+      "period_id": 28,
+      "subject_name": "ক্বাওয়াইদ",
+      "teacher_name": "কারী কিফায়াতুল্লাহ"
+    },
+    {
+      "class_name": "বোর্ড",
+      "forik_no": "5",
+      "period_id": 29,
+      "subject_name": "বাংলা, গণিত ও ইংরেজি",
+      "teacher_name": "কারী কিফায়াতুল্লাহ"
+    },
+    {
+      "class_name": "বোর্ড",
+      "forik_no": "5",
+      "period_id": 30,
+      "subject_name": "কালিমা ও হাদীস",
+      "teacher_name": "কারী কিফায়াতুল্লাহ"
+    },
+    {
+      "class_name": "বোর্ড",
+      "forik_no": "5",
+      "period_id": 31,
+      "subject_name": "পিছনের পড়া ইয়াদ",
+      "teacher_name": "কারী কিফায়াতুল্লাহ"
+    },
+    {
+      "class_name": "বোর্ড",
+      "forik_no": "6",
+      "period_id": 27,
+      "subject_name": "মাসাইল",
+      "teacher_name": "কারী শামীম হোসেন"
+    },
+    {
+      "class_name": "বোর্ড",
+      "forik_no": "6",
+      "period_id": 28,
+      "subject_name": "ক্বাওয়াইদ",
+      "teacher_name": "কারী শামীম হোসেন"
+    },
+    {
+      "class_name": "বোর্ড",
+      "forik_no": "6",
+      "period_id": 29,
+      "subject_name": "বাংলা, গণিত ও ইংরেজি",
+      "teacher_name": "কারী শামীম হোসেন"
+    },
+    {
+      "class_name": "বোর্ড",
+      "forik_no": "6",
+      "period_id": 30,
+      "subject_name": "কালিমা ও হাদীস",
+      "teacher_name": "কারী শামীম হোসেন"
+    },
+    {
+      "class_name": "বোর্ড",
+      "forik_no": "6",
+      "period_id": 31,
+      "subject_name": "পিছনের পড়া ইয়াদ",
+      "teacher_name": "কারী শামীম হোসেন"
+    },
+    {
+      "class_name": "বোর্ড",
+      "forik_no": "7",
+      "period_id": 27,
+      "subject_name": "মাসাইল",
+      "teacher_name": "কারী শাহ আলম"
+    },
+    {
+      "class_name": "বোর্ড",
+      "forik_no": "7",
+      "period_id": 28,
+      "subject_name": "ক্বাওয়াইদ",
+      "teacher_name": "কারী শাহ আলম"
+    },
+    {
+      "class_name": "বোর্ড",
+      "forik_no": "7",
+      "period_id": 29,
+      "subject_name": "বাংলা, গণিত ও ইংরেজি",
+      "teacher_name": "কারী শাহ আলম"
+    },
+    {
+      "class_name": "বোর্ড",
+      "forik_no": "7",
+      "period_id": 30,
+      "subject_name": "কালিমা ও হাদীস",
+      "teacher_name": "কারী শাহ আলম"
+    },
+    {
+      "class_name": "বোর্ড",
+      "forik_no": "7",
+      "period_id": 31,
+      "subject_name": "পিছনের পড়া ইয়াদ",
+      "teacher_name": "কারী শাহ আলম"
+    },
+    {
+      "class_name": "বোর্ড",
+      "forik_no": "8",
+      "period_id": 27,
+      "subject_name": "মাসাইল",
+      "teacher_name": "কারী আনোয়ার শেখ"
+    },
+    {
+      "class_name": "বোর্ড",
+      "forik_no": "8",
+      "period_id": 28,
+      "subject_name": "ক্বাওয়াইদ",
+      "teacher_name": "কারী আনোয়ার শেখ"
+    },
+    {
+      "class_name": "বোর্ড",
+      "forik_no": "8",
+      "period_id": 29,
+      "subject_name": "বাংলা, গণিত ও ইংরেজি",
+      "teacher_name": "কারী আনোয়ার শেখ"
+    },
+    {
+      "class_name": "বোর্ড",
+      "forik_no": "8",
+      "period_id": 30,
+      "subject_name": "কালিমা ও হাদীস",
+      "teacher_name": "কারী আনোয়ার শেখ"
+    },
+    {
+      "class_name": "বোর্ড",
+      "forik_no": "8",
+      "period_id": 31,
+      "subject_name": "পিছনের পড়া ইয়াদ",
+      "teacher_name": "কারী আনোয়ার শেখ"
+    },
+    {
+      "class_name": "বোর্ড",
+      "forik_no": "9",
+      "period_id": 27,
+      "subject_name": "মাসাইল",
+      "teacher_name": "কারী তরিকুল ইসলাম (উজ্জল)"
+    },
+    {
+      "class_name": "বোর্ড",
+      "forik_no": "9",
+      "period_id": 28,
+      "subject_name": "ক্বাওয়াইদ",
+      "teacher_name": "কারী তরিকুল ইসলাম (উজ্জল)"
+    },
+    {
+      "class_name": "বোর্ড",
+      "forik_no": "9",
+      "period_id": 29,
+      "subject_name": "বাংলা, গণিত ও ইংরেজি",
+      "teacher_name": "কারী তরিকুল ইসলাম (উজ্জল)"
+    },
+    {
+      "class_name": "বোর্ড",
+      "forik_no": "9",
+      "period_id": 30,
+      "subject_name": "কালিমা ও হাদীস",
+      "teacher_name": "কারী তরিকুল ইসলাম (উজ্জল)"
+    },
+    {
+      "class_name": "বোর্ড",
+      "forik_no": "9",
+      "period_id": 31,
+      "subject_name": "পিছনের পড়া ইয়াদ",
+      "teacher_name": "কারী তরিকুল ইসলাম (উজ্জল)"
+    },
+    {
+      "class_name": "বোর্ড- প্রথম",
+      "forik_no": "1",
+      "period_id": 27,
+      "subject_name": "পিছনের পড়া ইয়াদ",
+      "teacher_name": "কারী আজিজুল হক"
+    },
+    {
+      "class_name": "বোর্ড- প্রথম",
+      "forik_no": "1",
+      "period_id": 28,
+      "subject_name": "মাসাইল ও ক্বায়াইদ",
+      "teacher_name": "কারী আজিজুল হক"
+    },
+    {
+      "class_name": "বোর্ড- প্রথম",
+      "forik_no": "1",
+      "period_id": 29,
+      "subject_name": "বাংলা, গণিত ও ইংরেজি",
+      "teacher_name": "কারী আজিজুল হক"
+    },
+    {
+      "class_name": "বোর্ড- প্রথম",
+      "forik_no": "1",
+      "period_id": 30,
+      "subject_name": "ক্বাওয়াইদ",
+      "teacher_name": "কারী আজিজুল হক"
+    },
+    {
+      "class_name": "বোর্ড- প্রথম",
+      "forik_no": "1",
+      "period_id": 31,
+      "subject_name": "কালিমা ও হাদীস",
+      "teacher_name": "কারী আজিজুল হক"
+    },
+    {
+      "class_name": "বোর্ড- প্রথম",
+      "forik_no": "2",
+      "period_id": 27,
+      "subject_name": "পিছনের পড়া ইয়াদ",
+      "teacher_name": "কারী আঃ রহিম শেখ"
+    },
+    {
+      "class_name": "বোর্ড- প্রথম",
+      "forik_no": "2",
+      "period_id": 28,
+      "subject_name": "মাসাইল ও ক্বায়াইদ",
+      "teacher_name": "কারী আঃ রহিম শেখ"
+    },
+    {
+      "class_name": "বোর্ড- প্রথম",
+      "forik_no": "2",
+      "period_id": 29,
+      "subject_name": "বাংলা, গণিত ও ইংরেজি",
+      "teacher_name": "কারী আঃ রহিম শেখ"
+    },
+    {
+      "class_name": "বোর্ড- প্রথম",
+      "forik_no": "2",
+      "period_id": 30,
+      "subject_name": "ক্বাওয়াইদ",
+      "teacher_name": "কারী আঃ রহিম শেখ"
+    },
+    {
+      "class_name": "বোর্ড- প্রথম",
+      "forik_no": "2",
+      "period_id": 31,
+      "subject_name": "কালিমা ও হাদীস",
+      "teacher_name": "কারী আঃ রহিম শেখ"
+    }
+  ]
+}

@@ -26,7 +26,7 @@
  *  A23–A25 **বার্তা-কন্ট্রোল**: সংশোধিত বার্তায় API/পাতায় `edited`+«সংশোধিত»
  *       ব্যাজ, আর ১-to-১ বার্তা সংশোধনের পরও N-১৩ অক্ষুণ্ণ (লেখা ফেরে না)
  *
- * চালালে যা তৈরি হয়: ৩টি টেস্ট-ইউজার (`chat_*test@invalid.local`) + ২টি conv +
+ * চালালে যা তৈরি হয়: ৩টি টেস্ট-ইউজার (`inbox_*test@invalid.local`) + ২টি conv +
  * কয়েকটি বার্তা; শেষে সব মুছে যায়।
  */
 declare(strict_types=1);
@@ -73,7 +73,11 @@ $gate = function (string $id, string $what, bool $ok, string $got) use (&$fails)
 };
 
 // ---- টেস্ট ইউজার: দুই শিক্ষক + এক অ্যাডমিন (পাসওয়ার্ড গেটের জানা) ----------
-$m->query("DELETE FROM users WHERE email LIKE 'chat\\_%test@invalid.local'");
+// ⚠️ নিজের নেমস্পেস — `chat_%_test@invalid.local` **নয়**। মাপা (২০২৬-১১-০৮):
+// `chat-test-users.php`-এর তৈরি ফিক্সচার (`chat_a_test`…) `realtime-check.js` ও
+// `throttle-check.php` দুইয়েই লাগে; এই গেটই সেগুলো মুছে দিত, তাই ইনবক্স-গেট
+// আগে চালালে throttle/realtime মিথ্যা-লাল হতো (আসলে ফিক্সচার-সংঘর্ষ)।
+$m->query("DELETE FROM users WHERE email LIKE 'inbox\\_%test@invalid.local'");
 $mk = function (string $email, string $name, string $role, string $pass) use ($m): string {
     $id = uuid();
     $st = $m->prepare('INSERT INTO users (id, email, full_name, role, password_hash, created_at)
@@ -94,9 +98,9 @@ $tokOf = function (string $uid) use ($m): string {
     $st->close();
     return $t;
 };
-$aId  = $mk('chat_a_test@invalid.local', 'গেট-আ', 'teacher', 'x');
-$bId  = $mk('chat_b_test@invalid.local', 'গেট-ব', 'teacher', 'x');
-$adId = $mk('chat_admin_test@invalid.local', 'গেট-অ্যাডমিন', 'admin', 'Gate-Pass!2026');
+$aId  = $mk('inbox_a_test@invalid.local', 'গেট-আ', 'teacher', 'x');
+$bId  = $mk('inbox_b_test@invalid.local', 'গেট-ব', 'teacher', 'x');
+$adId = $mk('inbox_admin_test@invalid.local', 'গেট-অ্যাডমিন', 'admin', 'Gate-Pass!2026');
 $aTok = $tokOf($aId); $bTok = $tokOf($bId);
 
 // ---- ১) direct conv-এ মার্কারসহ বার্তা ------------------------------------
@@ -131,7 +135,7 @@ if (!preg_match('/name="csrf" value="([0-9a-f]{64})"/', $page['body'], $mm)) {
     exit(1);
 }
 req("$BASE/admin/login.php",
-    ['csrf' => $mm[1], 'email' => 'chat_a_test@invalid.local', 'password' => 'x'], $jarT);
+    ['csrf' => $mm[1], 'email' => 'inbox_a_test@invalid.local', 'password' => 'x'], $jarT);
 $tPage = req("$BASE/admin/messages.php", null, $jarT);
 $gate('A3', 'teacher → ইনবক্স/বার্তা দেখে না',
     strpos($tPage['body'], 'বার্তা লগ') === false
@@ -148,7 +152,7 @@ if (!preg_match('/name="csrf" value="([0-9a-f]{64})"/', $lp['body'], $mm2)) {
     exit(1);
 }
 req("$BASE/admin/login.php",
-    ['csrf' => $mm2[1], 'email' => 'chat_admin_test@invalid.local', 'password' => 'Gate-Pass!2026'], $jarA);
+    ['csrf' => $mm2[1], 'email' => 'inbox_admin_test@invalid.local', 'password' => 'Gate-Pass!2026'], $jarA);
 $home = req("$BASE/admin/messages.php", null, $jarA);
 $gate('A4', 'admin ইনবক্স খোলে', $home['code'] === 200 && strpos($home['body'], 'বার্তা লগ') !== false,
     'HTTP ' . $home['code']);
@@ -478,8 +482,8 @@ $gate('A22', 'শিক্ষক: JSON মোডেও কিছু পায়
 foreach ([$jarT, $jarA] as $f) { if ($f && is_file($f)) @unlink($f); }
 
 // ---- পরিষ্কার -------------------------------------------------------------
-$m->query("DELETE FROM users WHERE email LIKE 'chat\\_%test@invalid.local'");
-$m->query("DELETE FROM login_attempts WHERE email LIKE 'chat\\_%test@invalid.local'");
+$m->query("DELETE FROM users WHERE email LIKE 'inbox\\_%test@invalid.local'");
+$m->query("DELETE FROM login_attempts WHERE email LIKE 'inbox\\_%test@invalid.local'");
 $m->query('DELETE c FROM conversations c LEFT JOIN conversation_members x
              ON x.conversation_id = c.id WHERE x.conversation_id IS NULL');
 $rest = $m->query('SELECT (SELECT COUNT(*) FROM users) u,

@@ -13,6 +13,9 @@ analyzer:
   exclude:
     - build/**
     - android/**
+    # deploy-স্ক্রিপ্টের প্যাচ-কপি (মূল lib/ ফাইল নয়) — ফ্লাটার-বিশ্লেষণে ধরা পড়লে
+    # ২৬টি ভুয়া `uri_does_not_exist` এরর দেখায়, তাই বাদ
+    - tool/deploy/**
 
 linter:
   # The lint rules applied to this project can be customized in the

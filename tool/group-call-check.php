@@ -11,6 +11,8 @@
  *  G1   ৫ সাময়িক ইউজার (A–E) + টোকেন + গ্রুপ conv (A–D সদস্য, E বাইরে)
  *  G2   call_create (A → B,C,D) → group:true, ৪টি অংশগ্রহণকারী, সেশন ringing
  *  G3   creator-এর সারি active, আমন্ত্রিতদেরা ringing (সামগ্রিক অবস্থা নির্ণয়ের ভিত্তি)
+ *  G2b  ring টেকসই: আমন্ত্রিতদের প্রত্যেকের `call_signals` সারি + group/mode payload
+ *  G2c  পুনঃসংযোগে `ws_auth.php`-এর `pending_rings`-এ হারানো রিং ফেরে
  *  G4   B accept → সেশন active + connected_at (প্রথম উত্তর)
  *  G5   C decline → সেশন active-ই থাকে (কেউ একজন তো আছেন)
  *  G6   B left → সেশন active (D এখনো রিং-এ) — "একজন ছাড়লেই কল শেষ" নয়
@@ -135,6 +137,32 @@ $gate('G2', 'A → B,C,D ডাক: group:true, ৪ অংশগ্রহণক�
 $gate('G3', 'creator সারি active, আমন্ত্রিতেরা ringing (গণনার ভিত্তি)',
     ($s2['counts']['active'] ?? 0) === 1 && ($s2['counts']['ringing'] ?? 0) === 3,
     'active=' . ($s2['counts']['active'] ?? 0) . ' ringing=' . ($s2['counts']['ringing'] ?? 0));
+
+// G2b–G2c: টেকসই রিং (মাপা ০৭/১১ ব্যর্থতার মূল কারণ) — রিং শুধু ডাকিনীর
+// ws-সকেটে নয়, সার্ভার-আউটবক্সেও, আর পুনঃসংযোগে `pending_rings`-এ ফেরে।
+$esc = db()->real_escape_string($callId);
+$ringRows = db()->query("SELECT to_user_id, payload FROM call_signals
+                          WHERE call_id='$esc' AND event='ring'")->fetch_all(MYSQLI_ASSOC);
+$ringTo = array_map(static fn($r) => (string)$r['to_user_id'], $ringRows);
+$ringPayload = json_decode((string)($ringRows[0]['payload'] ?? ''), true);
+$ringOk = count($ringRows) === 3
+    && !array_diff([$U[1], $U[2], $U[3]], $ringTo)
+    && is_array($ringPayload) && ($ringPayload['group'] ?? 0) === 1
+    && ($ringPayload['mode'] ?? '') === 'audio';
+$gate('G2b', 'গ্রুপ ring আউটবক্সে ৩ সারি + group/mode payload',
+    $ringOk,
+    'rows=' . count($ringRows) . ' to=' . count(array_intersect($ringTo, [$U[1], $U[2], $U[3]]))
+    . ' group=' . ($ringPayload['group'] ?? '-') . ' mode=' . ($ringPayload['mode'] ?? '-'));
+
+$wa = api('ws_auth.php', [], $T[1]);          // B-এর পুনঃসংযোগ-অনুমোদন
+$pending = is_array($wa['json']['pending_rings'] ?? null) ? $wa['json']['pending_rings'] : [];
+$hasRing = false;
+foreach ($pending as $f) {
+    if (($f['call_id'] ?? '') === $callId && ($f['event'] ?? '') === 'ring') { $hasRing = true; }
+}
+$gate('G2c', 'পুনঃসংযোগে B pending_rings-এ হারানো রিং পায়',
+    $wa['code'] === 200 && $hasRing,
+    'http=' . $wa['code'] . ' pending=' . count($pending) . ' hit=' . ($hasRing ? 'হ্যাঁ' : 'না'));
 
 // --------------------------------------------------- G4–G7: প্রতি-ব্যক্তির পথ
 $r = api('call_peer.php', ['call_id' => $callId, 'state' => 'active'], $T[1]);

@@ -37,7 +37,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
     $pass  = (string)($_POST['password'] ?? '');
     if (!filter_var($email, FILTER_VALIDATE_EMAIL) || strlen($email) > 190) {
         $err = 'সঠিক ইমেইল দিন।';
-    } elseif ($name === '' || mb_strlen($name) > 190) {
+    } elseif ($name === '' || strlen($name) > 190) {
         $err = 'আপনার নাম লিখুন।';
     } elseif (strlen($pass) < 8 || strlen($pass) > 190) {
         $err = 'পাসওয়ার্ড ৮–১৯০ অক্ষরের হতে হবে।';

@@ -592,6 +592,13 @@ server.on('upgrade', (req, socket) => {
         type: 'ready', user_id: st.user_id, role: st.role,
         conversations: [...st.convs], server_time: Date.now(),
       });
+      // পুনঃসংযোগে হারানো রিং ফেরানো (ws_auth.php-এর `pending_rings`)।
+      // সকেট Doze/নেট-হাতবদলে কাটার ফাঁকে আসা `ring` আগে চিরতরে হারাত —
+      // এখন ফোন/প্যানেল আবার সংযুক্ত হলে ২০-সে. জানালার রিংটাই পায়।
+      // সার্ভার-পাশ সীমা: শুধু `ring`, শুধু ringing/active সেশন (ওপরে ws_auth)।
+      for (const frame of (r.json.pending_rings || [])) {
+        try { send(socket, frame); } catch (_) {}
+      }
       publishPresence();
       log('AUTH_OK', st.user_id.slice(0, 8), 'convs=' + st.convs.size,
         'sockets=' + sockets.size);

@@ -52,6 +52,21 @@ function Die([string] $m) {
   exit 1
 }
 
+# Get-FileHash সব PowerShell-এ মডিউল-অটোলোডের উপর নির্ভর করে; মাপা ২০২৬-১১-০৮:
+# বিল্ড-শেল থেকে চালালে `Get-FileHash` পাওয়া যায়নি → কপি-যাচাই ব্যর্থ, trial
+# latest.apk কপি হয়েও ABI-ফাইল পুরোনো (B15 split-brain)। তাই সরাসরি .NET।
+function Get-Sha256([string] $path) {
+  $sha = [System.Security.Cryptography.SHA256]::Create()
+  $fs = [System.IO.File]::OpenRead($path)
+  try {
+    $bytes = $sha.ComputeHash($fs)
+    return ([System.BitConverter]::ToString($bytes)).Replace('-', '')
+  } finally {
+    $fs.Dispose()
+    $sha.Dispose()
+  }
+}
+
 $pubspec = Join-Path $Root 'pubspec.yaml'
 if (-not (Test-Path $pubspec)) { Die "pubspec.yaml পাওয়া যায়নি: $pubspec" }
 
@@ -194,8 +209,8 @@ if ($NoDeploy) {
         Die ('কপি মিলেনি (সাইজ) — ' + (Split-Path -Leaf $toFile) +
              ': ' + $a.Length + ' vs ' + $b.Length)
       }
-      $ha = (Get-FileHash -Algorithm SHA256 -LiteralPath $fromFile).Hash
-      $hb = (Get-FileHash -Algorithm SHA256 -LiteralPath $toFile).Hash
+      $ha = Get-Sha256 $fromFile
+      $hb = Get-Sha256 $toFile
       if ($ha -ne $hb) {
         Die ('কপি মিলেনি (sha256) — ' + (Split-Path -Leaf $toFile) + ' নষ্ট')
       }

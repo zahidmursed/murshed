@@ -151,3 +151,23 @@ tool/_backup/
 # আসল সিক্রেট (টেমপ্লেটে নয়) — কখনো কমিট নয়
 config-hosting.local.php
 tool/deploy/pusher_key.txt
+
+# ---------------------------------------------------------------------------
+# পূর্ণ DB ডাম্প (deploy/dakhila_camera_full_backup.sql) — কখনো কমিট নয়।
+#   এতে students/teachers/users/auth_tokens/messages/attendance/acc_entries
+#   সহ **আসল ব্যক্তিগত ডেটা** ও লাইভ সেশন-টোকেন আছে। পাবলিক রিপোতে গেলে
+#   সরাসরি গোপনীয়তা-লঙ্ঘন। ব্যাকআপ আলাদা (লোকাল) রাখতে হবে, git-এ নয়।
+# ---------------------------------------------------------------------------
+/deploy/
+*.sql.gz
+*_full_backup.sql
+*_backup_*.sql
+
+# উইন্ডোজের ভুল-বানান/টাইপো আর্টিফ্যাক্ট (0 বাইট, কোড নয়)
+/nul
+
+# এডিটর/স্ক্র্যাচ ফাইল (কোড নয়)
+tool/.plan*.txt
+tool/.u0.js
+tool/.u1.js
+tool/.msg-*.txt

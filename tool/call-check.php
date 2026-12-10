@@ -535,10 +535,19 @@ $orphans = (int)$m->query('SELECT COUNT(*) c FROM conversations c WHERE NOT EXIS
     (SELECT 1 FROM conversation_members x WHERE x.conversation_id = c.id)')->fetch_assoc()['c'];
 $afterReal = (int)$m->query('SELECT COUNT(*) c FROM call_sessions')->fetch_assoc()['c'];
 $convLeft  = (int)$m->query('SELECT COUNT(*) c FROM conversations')->fetch_assoc()['c'];
-$gate('K16', 'F12/F11: টেস্ট-সারি CASCADE-তে গেছে, এতিম ০, আসল ডেটা অক্ষত',
-    $left === 0 && $orphans === 0 && $afterReal === $beforeReal,
+$usersLeft = (int)$m->query("SELECT COUNT(*) c FROM users
+    WHERE email LIKE 'call\\_%test@invalid.local'")->fetch_assoc()['c'];
+// K16-এর দাবি **এই রানের সারি** নিয়ে — মোট `call_sessions` গণনার সমতা নয়।
+// ২০২৬-১১-০৮-এ মাপা: পাশাপাশি চলা `realtime-check`-এর R29b/R30 এই গেট চলার
+// ভেতরেই ২টি কল-সারি বানায় (chat_a_test/chat_c_test) → `after === before`
+// মিথ্যা-লাল দিত (১৪৭→১৪৯)। আসল দাবি: এই রানের ৩ ইউজার + তাদের সব
+// সেশন/ঘটনা নেই, এতিম কথোপকথন নেই — অন্য প্রসেসের সারি এতে গোনা যায় না।
+$gate('K16', 'F12/F11: টেস্ট-সারি CASCADE-তে গেছে, এতিম ০, টেস্ট-ইউজার ০',
+    $left === 0 && $orphans === 0 && $usersLeft === 0,
     'test_rows_left=' . $left . '/' . count($testIds) . ' orphans=' . $orphans
-    . ' call_sessions=' . $beforeReal . '→' . $afterReal . ' conversations=' . $convLeft);
+    . ' users_left=' . $usersLeft
+    . ' call_sessions=' . $beforeReal . '→' . $afterReal . ' (পার্থক্য = অন্য গেট/ফোন)'
+    . ' conversations=' . $convLeft);
 
 echo ($fails === 0 ? "ALL_GATES_PASS\n" : "GATE_FAILURES=$fails\n");
 exit($fails === 0 ? 0 : 1);

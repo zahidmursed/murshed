@@ -70,7 +70,14 @@ if (!is_file($ca)) {
 }
 
 // ---- G2 + G3: REST login, ঠিক ও ভুল ----
-$rows = db()->query('SELECT id, email, role, password_hash, password_plain FROM users')->fetch_all(MYSQLI_ASSOC);
+// P0-র পর `password_plain` কলাম নেই — থাকলে পড়ি, না-থাকলে শুধু হ্যাশ-পথ।
+$hasPlainCol = false;
+try {
+    $sc = db()->query("SHOW COLUMNS FROM users LIKE 'password_plain'");
+    $hasPlainCol = $sc !== false && $sc->num_rows > 0;
+} catch (Throwable $e) {}
+$rows = db()->query('SELECT id, email, role, password_hash'
+    . ($hasPlainCol ? ', password_plain' : '') . ' FROM users')->fetch_all(MYSQLI_ASSOC);
 $okUsers = 0;
 foreach ($rows as $u) {
     $plain = (string)($u['password_plain'] ?? '');
@@ -218,7 +225,8 @@ $st->close();
 // G3-এর ইচ্ছাকৃত ব্যর্থ লগইন থ্রোটল-টেবিলে যায় — সেটিও মোছা (ব্যবহারকারীর
 // আসল লগইন যেন ১২৭.০.০.১ bucket-এ আটকে না যায়)
 $cl = db()->prepare('DELETE FROM login_attempts WHERE email = ? AND ip = ?');
-$cl->bind_param('ss', $sample['email'], $ipLocal);
+$g3Email = (string)($sample['email'] ?? '');
+$cl->bind_param('ss', $g3Email, $ipLocal);
 $cl->execute();
 $cl->close();
 $attempts = (int)db()->query('SELECT COUNT(*) c FROM login_attempts')->fetch_assoc()['c'];
@@ -228,6 +236,6 @@ $gate('G6', 'টেস্ট-টোকেন মোছা (আসল সেশ�
 
 echo PHP_EOL . ($fails === 0 ? 'PASSWORD_GATES_PASS' : 'PASSWORD_GATE_FAILURES=' . $fails) . PHP_EOL;
 echo $fails === 0
-    ? 'পরবর্তী: প্লেইন কপি নিঃশেষ করতে `php tool/password-migrate-argon2.php --verify --scrub`' . PHP_EOL
-    : '--scrub এখন ধরবেন না — আগে গেট পাস করান।' . PHP_EOL;
+    ? 'পরবর্তী: প্লেইন কপি নিঃশেষ ও কলাম ড্রপ করতে `php tool/password-migrate-argon2.php --verify --drop-column`' . PHP_EOL
+    : '--scrub/--drop-column এখন ধরবেন না — আগে গেট পাস করান।' . PHP_EOL;
 exit($fails === 0 ? 0 : 1);
