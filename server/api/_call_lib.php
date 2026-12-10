@@ -12,6 +12,9 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/_chat_lib.php';
+// গ্রুপ-রিং আউটবক্স Pusher-এ নোটিশ দেয় (শেয়ার্ড হোস্টিংয়ে Node নেই)।
+// লাইব্রেরিটি শুধু config-এর CONST পড়ে; চালু না-থাকলে সব কল নো-অপ।
+require_once __DIR__ . '/_pusher_lib.php';
 
 /** রিং কত সেকেন্ড পরে স্বয়ংক্রিয়ভাবে 'missed'। */
 const CALL_RING_TIMEOUT   = 45;
@@ -427,6 +430,117 @@ function call_expire_all_stale(): array
         'active_before'  => $activeBefore,
         'active_after'   => $count('active'),
     ];
+}
+
+/**
+ * গ্রুপ ডাকের **টেকসই রিং** — আমন্ত্রিত প্রত্যেকের জন্য `call_signals`-এ
+ * `ring` সারি, আর Pusher-এ এক নোটিশ (শেয়ার্ড হোস্টিং)।
+ *
+ * **কেন (মাপা ২০২৬-১১-০৭):** গ্রুপ কলে ৪ জনের সেশন তৈরি হলো, অথচ ৩ জন
+ * আমন্ত্রিতই `ring_timeout`/`missed` — `joined_at` NULL। কারণ ডাকের রিং-ফ্রেম
+ * **শুধু ডাকিনীর ws সকেট দিয়ে** যেত; যাদের সকেট ওই মুহূর্তে Doze/বিচ্ছিন্ন বা
+ * reconnect-এর ফাঁকে, তাদের কাছে রিং পৌঁছানোর কোনো টেকসই পথই ছিল না
+ * (ring→ws-এ পাঠানো, ব্যর্থ হলে ডিভাইসের ভেতরেই নষ্ট — আউটবক্সে কিছুই জমত না)।
+ *
+ * এখন রিং **সার্ভারেই** আউটবক্সে বসে, তাই:
+ *  * Node টেইল `realtime_tail.php` থেকে সকেট-থাকা গন্তব্যে পাঠায়,
+ *  * পোলিং/Pusher-ক্লায়েন্ট `call_signals_pull.php` থেকে পায়,
+ *  * পুনঃসংযোগে `ws_auth.php`-এর `pending_rings` (নিচের ফাংশন) মিস-করা
+ *    রিং ফিরিয়ে দেয় — পুরোনো APK-ও কিছু বদলাতে হয় না।
+ *
+ * `payload` = ws-ফ্রেমের বাকি চাবি (`group`, `creator`, `mode`, `invited`) —
+ * `realtime_tail`/`call_signals_pull` MERGE করে **হুবহু** ws-ফ্রেম বানায়, তাই
+ * ক্লায়েন্টের একই `handleSignal()` পথ চলে। ডুপ-রিং নিরাপদ: `CallMachine`
+ * একই `call_id`+`incomingRinging` পেলে নতুন কিছু করে না।
+ *
+ * @return int কতটি সারি বসালো (গেট/ডায়াগনস্টিকের জন্য)
+ */
+function call_ring_outbox(string $callId, string $convId, string $callerId,
+                          string $mode, array $invited): int
+{
+    $invited = array_values(array_unique(array_filter(array_map('strval', $invited))));
+    if ($invited === [] || $callId === '' || $convId === '') { return 0; }
+
+    $payload = json_encode([
+        'group'   => 1,
+        'creator' => $callerId,
+        'mode'    => $mode,
+        'invited' => $invited,
+    ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    if ($payload === false) { return 0; }
+
+    $event = 'ring';
+    $st = db()->prepare('INSERT INTO call_signals
+                           (call_id, conversation_id, to_user_id, event, actor_user_id, payload)
+                         VALUES (?, ?, ?, ?, ?, ?)');
+    $n = 0;
+    foreach ($invited as $to) {
+        if ($to === '' || $to === $callerId) { continue; }
+        $st->bind_param('ssssss', $callId, $convId, $to, $event, $callerId, $payload);
+        try { if ($st->execute()) { $n++; } }
+        catch (mysqli_sql_exception $e) {
+            // কেউ ইতিমধ্যে সদস্যপদ ছেড়ে দিল (FK) — বাকিদের রিং তবু যাবে
+        }
+    }
+    $st->close();
+
+    if ($n > 0 && pusher_enabled()) {
+        pusher_trigger("private-conv-$convId", 'signal:new', [
+            'call_id' => $callId,
+            'event'   => 'ring',
+        ]);
+    }
+    return $n;
+}
+
+/**
+ * পুনঃসংযোগে **হারানো রিং** ফেরানো (সার্ভার-পাশের সমাধান, APK-নিরপেক্ষ)।
+ *
+ * ws সকেট Doze/নেট-হাতবদলে কাটার মুহূর্তে আসা `ring` আগে চিরতরে হারাত —
+ * ফোন আবার সংযুক্ত হলেও ডাকটি আর কোনোদিন দেখাত না (মাপা গ্রুপ-ব্যর্থতার
+ * প্রধান কারণ)। `ws_auth.php` সংযোগ-অনুমোদনের পর এটি ডাকে; Node `ready`-র
+ * পরে ফ্রেমগুলো পাঠায়।
+ *
+ * সীমা কঠোর, নাহলে ভূতুড়ে রিং উঠত:
+ *  * শুধু `ring` (পুরোনো SDP/ICE পুনঃপাঠ অর্থহীন — PC তো নতুন),
+ *  * সেশন এখনো `ringing`/`active` (কাটা/মিস হওয়া কল বাজবে না),
+ *  * সেশন ও সারি **২০ সেকেন্ডের** ভেতরে (৪৫ সে.-র টাইমআউটের আগেই)।
+ */
+function call_pending_rings_for(string $userId): array
+{
+    $st = db()->prepare(
+        "SELECT s.id, s.call_id, s.conversation_id, s.actor_user_id, s.payload
+           FROM call_signals s
+           JOIN call_sessions cs ON cs.id = s.call_id
+          WHERE s.to_user_id = ?
+            AND s.event = 'ring'
+            AND cs.state IN ('ringing','active')
+            AND cs.started_at > NOW() - INTERVAL 20 SECOND
+            AND s.created_at  > NOW() - INTERVAL 20 SECOND
+          ORDER BY s.id ASC
+          LIMIT 5");
+    $st->bind_param('s', $userId);
+    $st->execute();
+    $rows = $st->get_result()->fetch_all(MYSQLI_ASSOC);
+    $st->close();
+
+    $out = [];
+    foreach ($rows as $r) {
+        $extra = null;
+        if ($r['payload'] !== null && $r['payload'] !== '') {
+            $d = json_decode($r['payload'], true);
+            if (is_array($d)) { $extra = $d; }
+        }
+        $out[] = array_merge([
+            'type'    => 'signal',
+            'event'   => 'ring',
+            'call_id' => (string)$r['call_id'],
+            'conv'    => (string)$r['conversation_id'],
+            'from'    => (string)$r['actor_user_id'],
+            'to'      => $userId,
+        ], $extra ?? []);
+    }
+    return $out;
 }
 
 /**

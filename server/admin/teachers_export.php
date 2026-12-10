@@ -5,7 +5,7 @@
  *   ?fmt=xlsx (ডিফল্ট) | ?fmt=csv
  *
  * ঠিক সেই ফিল্টার মেনে যা `teachers.php`-এ দেখানো হচ্ছে (q, class, forik,
- * photos) — ফলে যা দেখা যায়, ঠিক তাই এক্সপোর্ট হয়।
+ * dept, flag, photos) — ফলে যা দেখা যায়, ঠিক তাই এক্সপোর্ট হয়।
  *
  * পাথ-নিরাপত্তা: শুধু DB-তে নিবন্ধিত পথ কলামে বসায় — কোনো ফাইল রিড হয় না।
  */
@@ -21,20 +21,22 @@ $f    = teachers_filter($_GET);
 $rows = teachers_fetch($f['where'], $f['params'], $f['types']);   // সব, পেজ ছাড়া
 $docRows = teachers_docs_map();
 
-$head = ['ক্লাস', 'ফরিক', 'নাম', 'নাম (English)', 'UID', 'বিভাগ', 'পদবি',
+$head = ['ক্রম', 'বিভাগ', 'জামাত', 'ফরিক', 'নাম', 'নাম (English)', 'UID', 'পদবি',
          'মোবাইল', 'ছবি আছে', 'ছবির সময়', 'তুলেছেন', 'ভোটার আইডি', 'ফরম'];
 
 $sheet = [$head];
+$sl = 1;
 foreach ($rows as $t) {
     $key = $t['class_name'] . "\x1f" . $t['forik'];
     $docs = $docRows[$key] ?? [];
     $sheet[] = [
+        $sl++,
+        (string)($t['department'] ?: ''),
         (string)$t['class_name'],
-        $t['forik'] === '' ? 'পুরো ক্লাস' : (string)$t['forik'],
+        $t['forik'] === '' ? 'পুরো জামাত' : (string)$t['forik'],
         (string)($t['name_bn'] ?: ''),
         (string)($t['name_en'] ?: ''),
         !empty($t['uid']) ? (int)$t['uid'] : '',   // প্রাতিষ্ঠানিক UID
-        (string)($t['department'] ?: ''),
         (string)($t['designation'] ?: ''),
         (string)($t['mobile'] ?? ''),        // ০ দিয়ে শুরু — লেখাই থাকবে
         !empty($t['photo_path']) ? 'হ্যাঁ' : 'না',
@@ -57,6 +59,6 @@ if ($fmt === 'csv') {
 
 xlsx_send("teacher_list{$safe}_{$suffix}.xlsx", $sheet, [
     'sheet'    => 'শিক্ষক তালিকা',
-    'widths'   => [26, 12, 30, 30, 8, 22, 22, 16, 12, 20, 22, 14, 10],
+    'widths'   => [6, 22, 24, 12, 30, 30, 8, 22, 16, 12, 20, 22, 14, 10],
     'boldHeader' => true,
 ]);

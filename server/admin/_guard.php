@@ -15,10 +15,23 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/../api/config.php';
+require_once __DIR__ . '/../api/_user_audit_lib.php';
 
 if (session_status() !== PHP_SESSION_ACTIVE) {
     $https = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off');
     session_name('dakhila_admin');
+
+    // পুরনো /admin পাথের কুকি থাকলে ব্রাউজার থেকে মুছে ফেলার হেডার পাঠাই (পাথ / এ স্থানান্তরের দ্বন্দ্ব দূর করতে)
+    if (!empty($_COOKIE['dakhila_admin']) && !headers_sent()) {
+        setcookie('dakhila_admin', '', [
+            'expires'  => time() - 3600,
+            'path'     => '/admin',
+            'secure'   => $https,
+            'httponly' => true,
+            'samesite' => 'Lax',
+        ]);
+    }
+
     // path ফিক্সড রাখা হয়েছে — যেকোনো IP/hostname থেকে একই session চলবে
     // (dynamic dirname ব্যবহারে ভিন্ন URL-এ session মিলত না)
     session_set_cookie_params([
@@ -29,6 +42,26 @@ if (session_status() !== PHP_SESSION_ACTIVE) {
         'secure'   => $https,
     ]);
     session_start();
+}
+
+/**
+ * প্যানেল-সেশনের নিষ্ক্রিয়-সময়সীমা (২০২৬-১১-১৮ সিদ্ধান্ত: ৮ ঘণ্টা)।
+ * শেয়ার্ড কম্পিউটারে ট্যাব খোলা রেখে চলে গেলেও অ্যাকাউন্ট সুরক্ষিত থাকে।
+ */
+const ADMIN_IDLE_SECONDS = 8 * 3600;
+if (!empty($_SESSION['uid'])) {
+    $last = (int)($_SESSION['last_activity'] ?? 0);
+    if ($last > 0 && (time() - $last) > ADMIN_IDLE_SECONDS) {
+        $savedCsrf = $_SESSION['csrf'] ?? null;
+        $_SESSION = [];
+        session_regenerate_id(true);
+        if ($savedCsrf !== null) {
+            $_SESSION['csrf'] = $savedCsrf;
+        }
+        $_SESSION['idle_expired'] = 1;
+    } else {
+        $_SESSION['last_activity'] = time();
+    }
 }
 
 /** লগইন করা ইউজার (না থাকলে null)। */
@@ -44,11 +77,22 @@ function admin_user(): ?array
     if (!is_string($uid) || $uid === '') {
         return null;
     }
-    $stmt = db()->prepare('SELECT id, email, full_name, role FROM users WHERE id = ? LIMIT 1');
+    $stmt = db()->prepare('SELECT * FROM users WHERE id = ? LIMIT 1');
     $stmt->bind_param('s', $uid);
     $stmt->execute();
     $row = $stmt->get_result()->fetch_assoc();
-    $user = $row ?: null;
+    // আর্কাইভড/স্থগিত অ্যাকাউন্ট — প্যানেল-সেশনও অকার্যকর (২০২৬-১১-১৮)
+    if ($row && (!empty($row['archived_at']) || (int)($row['is_suspended'] ?? 0) === 1)) {
+        unset($_SESSION['uid']);
+        $row = null;
+    }
+    $user = $row ? [
+        'id'        => $row['id'],
+        'email'     => $row['email'],
+        'full_name' => $row['full_name'],
+        'role'      => $row['role'],
+        'username'  => $row['username'] ?? '',
+    ] : null;
     return $user;
 }
 

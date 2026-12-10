@@ -109,6 +109,29 @@ function chat_membership(array $user, string $convId): array
     $row = $st->get_result()->fetch_assoc();
     $st->close();
     if (!$row) {
+        // সেলফ-হিলিং: direct কথোপকথনে user_a বা user_b হলে সদস্যপদ নিশ্চিত করো
+        $cst = db()->prepare('SELECT * FROM conversations WHERE id = ? LIMIT 1');
+        $cst->bind_param('s', $convId);
+        $cst->execute();
+        $crow = $cst->get_result()->fetch_assoc();
+        $cst->close();
+        if ($crow && $crow['kind'] === 'direct' && ($crow['user_a'] === $uid || $crow['user_b'] === $uid)) {
+            chat_add_member($convId, (string)$crow['user_a'], 'member', 0);
+            chat_add_member($convId, (string)$crow['user_b'], 'member', 0);
+            // পুনরায় মেম্বারশিপ তুলি
+            $st2 = db()->prepare(
+                'SELECT c.*, m.member_role, m.joined_at, m.left_at,
+                        m.visible_from_seq, m.last_notified_seq
+                   FROM conversations c
+                   JOIN conversation_members m ON m.conversation_id = c.id
+                  WHERE c.id = ? AND m.user_id = ? LIMIT 1');
+            $st2->bind_param('ss', $convId, $uid);
+            $st2->execute();
+            $row = $st2->get_result()->fetch_assoc();
+            $st2->close();
+        }
+    }
+    if (!$row) {
         // আগের বার্তায় বানান-ভুল ছিল, আর সেটি তিনটি আলাদা কারণ
         // (কথোপকথন-সারি নেই / সদস্যপদ নেই / সদস্য-সারি মুছে গেছে) একটিতেই গুঁজে দিত।
         fail('NOT_MEMBER',
@@ -159,6 +182,8 @@ function chat_open_direct(string $meId, string $peerId): array
     $conv = $st->get_result()->fetch_assoc();
     $st->close();
     if ($conv) {
+        chat_add_member($conv['id'], $a, 'member', 0);
+        chat_add_member($conv['id'], $b, 'member', 0);
         return $conv;
     }
 

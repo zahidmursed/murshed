@@ -10,6 +10,7 @@
  *
  * শুধু পড়ার — কোনো ডেটা বদলায় না।
  */
+require_once __DIR__ . '/config.php';
 require_once __DIR__ . '/translit_lib.php';
 if (!defined('TRANSLIT_LIBRARY_ONLY')) define('TRANSLIT_LIBRARY_ONLY', true);
 require_once __DIR__ . '/../admin/transliterate.php';

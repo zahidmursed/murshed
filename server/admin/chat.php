@@ -262,11 +262,19 @@ window.CHAT_CFG = <?= json_encode([
     'maxBody'       => CHAT_MAX_BODY,
     'editWindowS'   => CHAT_EDIT_WINDOW_S,
     'recallWindowS' => CHAT_RECALL_WINDOW_S,
-    // ICE (STUN/TURN) config.php থেকে — কল-ইঞ্জিনে যায় (rtc.js)
     'iceServers'    => ice_servers(),
+    // Pusher — লাইভ সার্ভারে Pusher JS SDK চালু হলে ব্যবহার হয়
+    'pusherKey'     => defined('PUSHER_ENABLED') && PUSHER_ENABLED ? PUSHER_KEY : null,
+    'pusherCluster' => defined('PUSHER_CLUSTER') ? PUSHER_CLUSTER : 'ap1',
 ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) ?>;
 </script>
-<script src="assets/rtc.js"></script>
-<script src="assets/chat_live.js"></script>
+<?php if (defined('PUSHER_ENABLED') && PUSHER_ENABLED): ?>
+<!-- Pusher JS SDK — লাইভ সার্ভারে Pusher মোড -->
+<script src="https://js.pusher.com/8.4.0/pusher.min.js"></script>
+<?php endif; ?>
+<!-- ?v=filemtime: স্ট্যাটিক JS ৭ দিন ক্যাশ হয় — নতুন ফলব্যাক/ফিক্স বদলালে
+     ব্রাউজার পুরোনো কপি চালিয়ে «এখনো কাজ করছে না» দেখাত (#১০০) -->
+<script src="assets/rtc.js?v=<?= (int)@filemtime(__DIR__ . '/assets/rtc.js') ?>"></script>
+<script src="assets/chat_live.js?v=<?= (int)@filemtime(__DIR__ . '/assets/chat_live.js') ?>"></script>
 <?php
 layout_footer();

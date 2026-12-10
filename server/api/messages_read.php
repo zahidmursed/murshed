@@ -9,6 +9,7 @@
  * (ইন্টারনেট দৌড়ে) কখনো পড়া অবস্থান **পেছিয়ে** দেয় না।
  */
 require_once __DIR__ . '/_chat_lib.php';
+require_once __DIR__ . '/_pusher_lib.php';
 
 $user = require_user();
 $b    = body();
@@ -40,5 +41,8 @@ $back->bind_param('ss', $convId, $uid);
 $back->execute();
 $stored = (int)($back->get_result()->fetch_assoc()['read_seq'] ?? 0);
 $back->close();
+
+// Pusher read-receipt — ওপাশকে "দেখা হয়েছে ✓✓" আপডেট জানানো
+pusher_read($convId, $uid, $stored);
 
 json_out(['ok' => true, 'read_seq' => $stored, 'visible_from_seq' => $from]);

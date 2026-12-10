@@ -18,6 +18,7 @@
  * বডি না-বদলালেও 200 ফেরে, তবে `changed:false` ইভেন্ট সারি বসে না।
  */
 require_once __DIR__ . '/_chat_lib.php';
+require_once __DIR__ . '/_pusher_lib.php';
 
 $user   = require_user();
 $b      = body();
@@ -76,6 +77,12 @@ if ($changed) {
 }
 
 $now = db()->query('SELECT NOW() AS n')->fetch_assoc()['n'];
+
+// Pusher trigger — changed হলেই পাঠানো হয় (নো-অপ এডিটে নয়)
+if ($changed) {
+    pusher_message_changed($convId, $seq, 'edited');
+}
+
 json_out([
     'ok'        => true,
     'seq'       => $seq,

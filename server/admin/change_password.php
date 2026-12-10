@@ -57,13 +57,6 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
 
 layout_header('পাসওয়ার্ড বদলান', $user);
 ?>
-<?php if (pw_plain_enabled()): ?>
-  <div class="flash err" style="background:#fff4e0;color:#8a4b00;border:1px solid #f0d3a0">
-    ⚠️ সাধারণ পাসওয়ার্ড মোড চালু — পাসওয়ার্ড <code>password_plain</code> কলামেও সংরক্ষিত হয়
-    (অ্যাডমিন প্যানেলে দেখানোর জন্য)। নিরাপদে ফিরতে
-    <code>api/config.php</code>-এ <code>PASSWORD_STORAGE = 'hash'</code> করুন।
-  </div>
-<?php endif; ?>
 <form method="post" style="display:flex;flex-direction:column;gap:6px;max-width:430px;
       background:#fff;border:1px solid #d8e2df;border-radius:12px;padding:16px">
   <?= csrf_field() ?>
@@ -78,8 +71,8 @@ layout_header('পাসওয়ার্ড বদলান', $user);
 <p class="muted" style="margin-top:14px">
   বদলানোর পর অ্যাপের পুরনো সব টোকেন বাতিল হয় — ফোনের সিঙ্ক-সেটিংসে নতুন পাসওয়ার্ড দিয়ে আবার লগইন করুন।
   পাসওয়ার্ড ভুলে গেলে কমান্ড-লাইন থেকে: <code>php set_password.php &lt;email&gt; "নতুন-পাসওয়ার্ড"</code>
-  অন্য কারও পাসওয়ার্ড বদলাতে বা নতুন ইউজার বানাতে <b>ইউজার</b> পেজ ব্যবহার করুন —
-  সেখানে কারো সাধারণ পাসওয়ার্ড দেখা ও সেট করা যায়।
-
+  অন্য কারও পাসওয়ার্ড বদলাতে বা নতুন ইউজার বানাতে <b>ইউজার</b> পেজ ব্যবহার করুন;
+  আবেদন-ভিত্তিক রিসেটের জন্য <a href="reset_requests.php">রিসেট আবেদন</a>।
+  <br><a href="profile.php">← আমার প্রোফাইলে ফিরুন</a>
 </p>
 <?php layout_footer(); ?>

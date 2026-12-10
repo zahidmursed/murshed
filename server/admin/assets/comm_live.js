@@ -108,8 +108,11 @@
     get({ action: 'overview' }, function (j) {
       if (!j || !j.ok) return;
       var rt = j.realtime;
-      setPill('rt', rt && rt.ok ? ('রিয়েলটাইম চালু · সকেট ' + (rt.sockets || 0) + ' · ইউজার ' + (rt.users || 0))
-                                : 'রিয়েলটাইম বন্ধ (অ্যাপ পোলিংয়ে চলবে)',
+      setPill('rt', rt && rt.ok ? (
+              rt.mode === 'pusher'
+                ? ('Pusher লাইভ ⚡ · Cluster ' + (rt.sub || 'ap1'))
+                : ('রিয়েলটাইম চালু · সকেট ' + (rt.sockets || 0) + ' · ইউজার ' + (rt.users || 0))
+              ) : 'পোলিং মোড (৪ সে.)',
               rt && rt.ok ? 'ok' : 'warn');
       var c = j.chat || {};
       setPill('msgs', c.msgs + ' বার্তা', '');

@@ -29,11 +29,11 @@ if ($stmt->get_result()->fetch_assoc()) {
 }
 
 $id    = uuid4();
-$p     = pw_store($pass);
+$hash  = pw_store($pass)['hash'];   // P0: শুধু হ্যাশ, প্লেইন কপি নয়
 $stmt = db()->prepare(
-    'INSERT INTO users (id, email, full_name, role, password_hash, password_plain)
-     VALUES (?, ?, ?, ?, ?, ?)');
-$stmt->bind_param('ssssss', $id, $email, $name, $role, $p['hash'], $p['plain']);
+    'INSERT INTO users (id, email, full_name, role, password_hash)
+     VALUES (?, ?, ?, ?, ?)');
+$stmt->bind_param('sssss', $id, $email, $name, $role, $hash);
 $stmt->execute();
 
 echo "✓ তৈরি হয়েছে: $email ($role)\n";

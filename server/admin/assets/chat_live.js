@@ -53,6 +53,15 @@
     const h = Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
     return h.slice(0, 8) + '-' + h.slice(8, 12) + '-' + h.slice(12, 16) + '-' + h.slice(16, 20) + '-' + h.slice(20);
   }
+  // #১০০: আগে API-ব্যর্থতা নিঃশব্দে গিলে ফেলা হত — লাইভে «কিছুই হচ্ছে না»
+  // দেখাত, কারণ অজানা থাকত। প্রতিটি আলাদা ব্যর্থতা একবার টোস্টে দেখাই।
+  const apiWarned = {};
+  function warnApi(what, j) {
+    const key = what + '|' + (j.error || '') + '|' + (j.message || '');
+    if (apiWarned[key]) return;
+    apiWarned[key] = true;
+    toast(what + ': ' + (j.message || j.error || 'ব্যর্থ'), true);
+  }
   function parseServerTime(s) {
     if (!s) return null;
     const d = new Date(String(s).replace(' ', 'T'));
@@ -111,12 +120,14 @@
   // --------------------------------------------------------------- তালিকা ----
   async function loadConvs() {
     const j = await api('conversations_list.php');
-    if (!j.ok) return;
+    if (!j.ok) { warnApi('কথোপকথন-তালিকা', j); return; }
     convs = j.conversations || [];
     for (const c of convs) {
       if (!knownConvs.has(c.id)) {
         knownConvs.add(c.id);
         wsSend({ type: 'subscribe', conv: c.id });
+        // Pusher মোডে private চ্যানেলে সাবস্ক্রাইব
+        if (isPusherMode()) pusherSubscribe(c.id);
       }
       if (peerReadLive[c.id] === undefined) peerReadLive[c.id] = c.peer_read || 0;
       else peerReadLive[c.id] = Math.max(peerReadLive[c.id], c.peer_read || 0);
@@ -423,7 +434,7 @@
   // --------------------------------------------------------------- পুল ----
   async function pull() {
     const j = await api('messages_pull.php?after_id=' + afterId);
-    if (!j.ok) return;
+    if (!j.ok) { warnApi('বার্তা আনতে', j); return; }
     afterId = j.max_id || afterId;
     serverNow = j.now || serverNow;
     let touched = false;
@@ -465,34 +476,101 @@
     renderConvList();
   }
 
-  // --------------------------------------------------------------- WebSocket ----
-  // rtc.js-এর মতোই স্কিম-সনাক্তকরণ (https হলে Apache wss-টানেল, নইলে সরাসরি :8090)
-  function wsUrl() {
-    const https = window.location.protocol === 'https:';
-    return https
-      ? 'wss://' + window.location.hostname + '/Jamiatussunnah_apps/ws/'
-      : 'ws://' + window.location.hostname + ':8090/';
+  // --------------------------------------------------------------- WebSocket / Pusher ----
+  // লাইভ সার্ভারে (HTTPS): Pusher চ্যানেল। LAN-এ: পুরোনো ws মোড।
+  // Pusher JS SDK চালু থাকলে সেটিই ব্যবহার হয়; না থাকলে ws-ফলব্যাক।
+  let pusher = null, pusherChans = {};
+
+  function isPusherMode() {
+    return window.Pusher && CFG.pusherKey;
   }
+
+  // ── Pusher মোড ──────────────────────────────────────────────────────────
+  function pusherConnect() {
+    if (!isPusherMode()) { wsConnect(); return; }
+    pusher = new Pusher(CFG.pusherKey, {
+      cluster: CFG.pusherCluster || 'ap1',
+      authEndpoint: API + '/pusher_auth.php',
+      auth: {
+        headers: { 'Authorization': 'Bearer ' + CFG.token }
+      }
+    });
+    pusher.connection.bind('connected', () => {
+      wsOk = true; wsPill();
+      pull(); loadConvs();
+    });
+    pusher.connection.bind('disconnected', () => { wsOk = false; wsPill(); });
+    pusher.connection.bind('failed',       () => { wsOk = false; wsPill(); });
+  }
+
+  function pusherSubscribe(convId) {
+    if (!isPusherMode() || pusherChans[convId]) return;
+    const ch = pusher.subscribe('private-conv-' + convId);
+    pusherChans[convId] = ch;
+    ch.bind('message:new',     () => pull());
+    ch.bind('message:edited',  (d) => { if (active && d.conv === active.id) targetedPull([d.seq]); });
+    ch.bind('message:deleted', (d) => { if (active && d.conv === active.id) targetedPull([d.seq]); loadConvs(); });
+    ch.bind('typing', (d) => {
+      if (active && d.conv === active.id && d.from !== ME) {
+        $('chatTyping').textContent = nameOf(d.from) + ' লিখছেন…';
+        clearTimeout(typingTimer);
+        typingTimer = setTimeout(() => { $('chatTyping').textContent = ''; }, 3000);
+      }
+    });
+    ch.bind('read', (d) => {
+      if (d.by !== ME) {
+        peerReadLive[d.conv] = Math.max(peerReadLive[d.conv] || 0, d.seq || 0);
+        if (active && d.conv === active.id) renderMsgs(false);
+      }
+    });
+  }
+
   function wsSend(obj) {
+    // Pusher মোডে ws নেই — typing HTTP-এ যায়, signal outbox-এ
+    if (isPusherMode()) {
+      // typing → pusher_typing.php
+      if (obj.type === 'typing' && obj.conv) {
+        fetch(API + '/pusher_typing.php', {
+          method: 'POST',
+          headers: { 'Authorization': 'Bearer ' + CFG.token, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ conversation_id: obj.conv })
+        }).catch(() => {});
+      }
+      return false;
+    }
     if (ws && ws.readyState === WebSocket.OPEN) { ws.send(JSON.stringify(obj)); return true; }
     return false;
   }
+
   function wsPill() {
     const p = $('chatWsPill');
-    if (wsOk) { p.textContent = 'রিয়েলটাইম: লাইভ সংযুক্ত'; p.className = 'chat-pill ok'; }
-    else { p.textContent = 'রিয়েলটাইম: পোলিং মোড (৪ সে.)'; p.className = 'chat-pill bad'; }
+    if (wsOk) {
+      p.textContent = isPusherMode() ? 'Pusher লাইভ ⚡' : 'রিয়েলটাইম: লাইভ সংযুক্ত';
+      p.className = 'chat-pill ok';
+    } else {
+      p.textContent = isPusherMode() ? 'Pusher সংযোগ হচ্ছে…' : 'রিয়েলটাইম: পোলিং মোড (৪ সে.)';
+      p.className = 'chat-pill bad';
+    }
     $('chatOnlinePill').textContent = 'অনলাইন: ' + online.size + ' জন';
   }
+
+  // ── পুরোনো ws মোড (LAN fallback) ──────────────────────────────────────
   function wsSchedule() {
     if (wsRetry) return;
     wsRetry = setTimeout(() => { wsRetry = null; wsConnect(); }, 3000);
   }
   function wsConnect() {
-    try { ws = new WebSocket(wsUrl()); } catch (e) { wsSchedule(); return; }
+    // rtc.js-এর মতোই স্কিম-সনাক্তকরণ (https হলে Apache wss-টানেল, নইলে সরাসরি :8090)
+    const https = window.location.protocol === 'https:';
+    const base = window.location.pathname.replace(/\/admin\/.*$/, '').replace(/\/+$/, '');
+    const url = https
+      ? 'wss://' + window.location.hostname + base + '/ws/'
+      : 'ws://' + window.location.hostname + ':8090/';
+    try { ws = new WebSocket(url); } catch (e) { wsSchedule(); return; }
     ws.onopen = () => {
       wsSend({ type: 'auth', token: CFG.token });
       clearInterval(pingTimer);
-      pingTimer = setInterval(() => wsSend({ type: 'ping', t: Date.now() }), 15000);
+      pingTimer = setInterval(() => { if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'ping', t: Date.now() })); }, 15000);
     };
     ws.onmessage = (evt) => {
       let m = null;
@@ -702,12 +780,16 @@
     });
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { markRead(); pull(); } });
 
-    wsConnect();
+    pusherConnect();   // Pusher মোড হলে Pusher, না হলে ws
     wsPill();
     initCalls();
     loadConvs().then(async () => {
       // প্রথম পুল: গ্লোবাল কার্সর চালু
       await pull();
+      // Pusher মোডে নতুন কথোপকথনের চ্যানেলে সাবস্ক্রাইব
+      if (isPusherMode()) {
+        for (const c of convs) pusherSubscribe(c.id);
+      }
       if (CFG.preselect) { await openConv(CFG.preselect); }
       else if (CFG.peer) {
         const o = await api('conversations_open.php', { peer_user_id: CFG.peer });

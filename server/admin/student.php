@@ -7,6 +7,7 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/_guard.php';
 require_once __DIR__ . '/_layout.php';
+require_once __DIR__ . '/_audit_lib.php';
 $user = require_admin_panel();
 
 $dakhila = trim((string)($_GET['dakhila'] ?? ''));
@@ -30,6 +31,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
         $sets = [];
         $types = '';
         $vals  = [];
+        $changes = [];
         // ইংরেজি-নামের ফিল্ড — মোবাইলের মতো প্রতিটি শব্দের প্রথম অক্ষর বড় হয়
         $capFields = [
             'stu_name_en' => 1, 'father_name_en' => 1, 'mother_name_en' => 1,
@@ -48,17 +50,32 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
             $sets[] = "$col = ?";
             $types .= 's';
             $vals[] = $val;
+            $changes[$col] = $val;
         }
         if (!$sets) {
             flash('কোনো নতুন মান পাওয়া যায়নি।', 'err');
             redirect('student.php?dakhila=' . urlencode($dakhila));
         }
+        $oldSt = db()->prepare('SELECT * FROM students WHERE dakhila = ? LIMIT 1');
+        $oldSt->bind_param('s', $dakhila);
+        $oldSt->execute();
+        $oldRow = $oldSt->get_result()->fetch_assoc() ?: [];
+        $oldSt->close();
+
         $up = db()->prepare(
             'UPDATE students SET ' . implode(', ', $sets) . ' WHERE dakhila = ?');
         $types .= 's';
         $vals[]  = $dakhila;
         $up->bind_param($types, ...$vals);
         $up->execute();
+        $up->close();
+
+        foreach ($changes as $col => $newVal) {
+            $oldVal = (string)($oldRow[$col] ?? '');
+            if ($oldVal !== (string)$newVal) {
+                audit_add($dakhila, 'edit', (string)$col, $oldVal, (string)$newVal);
+            }
+        }
 
         // ফোনে পাঠানোর জন্য: মালিক-সম্পাদিত হিসেবে চিহ্নিত করি, যাতে
         // push_students.php এই সার্ভার-মানকে কখনো ফোনের ডেটা দিয়ে মুছে না দেয়।
@@ -79,6 +96,9 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
             : db()->prepare('UPDATE students SET deleted_at = NULL WHERE dakhila = ?');
         $st->bind_param('s', $dakhila);
         $st->execute();
+        $st->close();
+        audit_add($dakhila, $del ? 'delete' : 'restore', 'deleted_at',
+                  $del ? 'active' : 'deleted', $del ? 'deleted' : 'active');
         flash($del
             ? 'ছাত্র নিষ্ক্রিয় করা হলো (তথ্য ডিস্কে আছে; ফিরিয়ে আনা যাবে)'
             : 'ছাত্র ফিরিয়ে আনা হলো');

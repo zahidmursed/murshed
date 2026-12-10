@@ -23,16 +23,22 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
             redirect('registrations.php');
         }
         $newId = uuid4();
-        $role = 'teacher';
+        // ভূমিকা ঐচ্ছিক — ডিফল্ট শিক্ষক; admin দিতে চাইলে সচেতনভাবে বেছে নিন
+        $role = (string)($_POST['role'] ?? 'teacher') === 'admin' ? 'admin' : 'teacher';
         $ins = db()->prepare('INSERT INTO users (id,email,username,full_name,role,password_hash) VALUES (?,?,?,?,?,?)');
         $ins->bind_param('ssssss', $newId, $req['email'], $req['username'], $req['full_name'], $role, $req['password_hash']);
         $ins->execute();
         $del = db()->prepare('DELETE FROM registration_requests WHERE id = ?');
         $del->bind_param('s', $id); $del->execute();
-        flash('আবেদন অনুমোদিত; অ্যাকাউন্ট তৈরি হয়েছে।');
+        user_audit_log((string)$admin['id'], $newId, 'create',
+            'registration approve · email=' . (string)$req['email'] . " role=$role");
+        user_audit_log((string)$admin['id'], $newId, 'approve', 'request=' . $id);
+        flash('আবেদন অনুমোদিত; অ্যাকাউন্ট তৈরি হয়েছে (' . $role . ')।');
     } elseif ($action === 'reject') {
         $del = db()->prepare('DELETE FROM registration_requests WHERE id = ?');
         $del->bind_param('s', $id); $del->execute();
+        user_audit_log((string)$admin['id'], null, 'reject',
+            'registration reject · email=' . (string)$req['email']);
         flash('আবেদন বাতিল করা হয়েছে।');
     } else {
         flash('অজানা অনুরোধ।', 'err');
@@ -47,7 +53,9 @@ layout_header('নতুন অ্যাপ আবেদন', $admin);
 <table><thead><tr><th>নাম</th><th>ইমেইল</th><th>ইউজারনেম</th><th>আবেদনের সময়</th><th>সিদ্ধান্ত</th></tr></thead><tbody>
 <?php foreach ($rows as $r): ?>
 <tr><td><?= h($r['full_name']) ?></td><td><?= h($r['email']) ?></td><td><?= h($r['username']) ?></td><td><?= h($r['created_at']) ?></td><td style="white-space:nowrap">
-<form method="post" style="display:inline"><?= csrf_field() ?><input type="hidden" name="id" value="<?= h($r['id']) ?>"><input type="hidden" name="action" value="approve"><button class="tiny" type="submit">অনুমোদন</button></form>
+<form method="post" style="display:inline"><?= csrf_field() ?><input type="hidden" name="id" value="<?= h($r['id']) ?>"><input type="hidden" name="action" value="approve">
+<select name="role" style="font-size:12px;padding:3px 4px"><option value="teacher">শিক্ষক</option><option value="admin">Admin</option></select>
+<button class="tiny" type="submit">অনুমোদন</button></form>
 <form method="post" style="display:inline" onsubmit="return confirm('এই আবেদন বাতিল করবেন?')"><?= csrf_field() ?><input type="hidden" name="id" value="<?= h($r['id']) ?>"><input type="hidden" name="action" value="reject"><button class="tiny danger" type="submit">বাতিল</button></form>
 </td></tr>
 <?php endforeach; ?>

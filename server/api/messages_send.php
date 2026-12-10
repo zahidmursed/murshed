@@ -12,6 +12,7 @@
  *     না**, আগেরটিই ফেরত যায় (`deduped:true`)। অফলাইন কিউ/রিট্রাই এতেই নিরাপদ।
  */
 require_once __DIR__ . '/_chat_lib.php';
+require_once __DIR__ . '/_pusher_lib.php';
 
 $user  = require_user();
 $b     = body();
@@ -25,6 +26,13 @@ $body = chat_clean_body($b['body'] ?? '');
 
 $ctx = chat_membership($user, $convId);
 $conv = $ctx['conversation'];
+$mRole = $ctx['member']['member_role'] ?? 'member';
+$isGlobalAdmin = ($user['role'] ?? '') === 'admin';
+
+// শুধুমাত্র অ্যাডমিন ঘোষণা মোড চালু থাকলে সাধারণ সদস্যরা বার্তা দিতে পারবে না
+if ((int)($conv['is_announcement_only'] ?? 0) === 1 && !$isGlobalAdmin && !in_array($mRole, ['owner', 'admin'], true)) {
+    fail('ANNOUNCEMENT_ONLY', 'এই গ্রুপে শুধুমাত্র অ্যাডমিন বার্তা দিতে পারবেন (Announcement Only)।', 403);
+}
 
 // --- রিট্রাই? আগেই ফেরত দিন — seq নষ্ট হবে না, ডাবল বার্তাও হবে না ---
 $st = db()->prepare('SELECT seq, created_at FROM messages
@@ -104,9 +112,14 @@ for ($try = 0; $try < 3 && !$done; $try++) {
     }
 }
 
+$createdAt = db()->query('SELECT NOW() AS n')->fetch_assoc()['n'];
+
+// Pusher trigger — নোটিশ পাঠানো হয় (কনটেন্ট নয়); ব্যর্থ হলেও রেসপন্স আটকায় না
+pusher_new_message($convId);
+
 json_out([
     'ok'         => true,
     'seq'        => (int)$outSeq,
-    'created_at' => db()->query('SELECT NOW() AS n')->fetch_assoc()['n'],
+    'created_at' => $createdAt,
     'deduped'    => false,
 ]);

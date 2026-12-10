@@ -23,6 +23,7 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/_guard.php';
+require_once __DIR__ . '/../api/_pusher_lib.php';
 
 header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: no-store');
@@ -76,6 +77,47 @@ function realtime_health(): ?array
     return is_array($j) ? $j : null;
 }
 
+/**
+ * Pusher চালু আছে কি না — config.php-এ PUSHER_ENABLED = true থাকলে true।
+ * শেয়ার্ড হোস্টিংয়ে Node ws নেই, Pusher দিয়ে রিয়েলটাইম চলে।
+ */
+function pusher_active(): bool
+{
+    return defined('PUSHER_ENABLED') && PUSHER_ENABLED === true
+        && defined('PUSHER_KEY') && PUSHER_KEY !== '';
+}
+
+/**
+ * রিয়েলটাইম মোড বিবরণ — UI-তে সঠিক অবস্থা দেখানোর জন্য।
+ * ফেরত: ['ok' => bool, 'mode' => 'pusher'|'ws'|'polling', 'label' => string]
+ */
+function realtime_status(): array
+{
+    if (pusher_active()) {
+        return [
+            'ok'    => true,
+            'mode'  => 'pusher',
+            'label' => 'Pusher লাইভ ⚡',
+            'sub'   => 'Cluster: ' . (defined('PUSHER_CLUSTER') ? PUSHER_CLUSTER : 'ap1'),
+        ];
+    }
+    $rt = realtime_health();
+    if (is_array($rt) && ($rt['ok'] ?? false) === true) {
+        return [
+            'ok'    => true,
+            'mode'  => 'ws',
+            'label' => 'রিয়েলটাইম (ws) চালু',
+            'sub'   => (int)($rt['sockets'] ?? 0) . ' সকেট · ' . (int)($rt['users'] ?? 0) . ' ইউজার',
+        ];
+    }
+    return [
+        'ok'    => false,
+        'mode'  => 'polling',
+        'label' => 'পোলিং মোড (৪ সে.)',
+        'sub'   => 'চ্যাট পোলে; ব্রাউজার-কল HTTP সিগন্যালে চলে',
+    ];
+}
+
 if ($action === 'overview') {
     $totals = $db->query('SELECT (SELECT COUNT(*) FROM conversations) convs,
                                 (SELECT COUNT(*) FROM conversations WHERE kind = \'group\') grp,
@@ -90,14 +132,20 @@ if ($action === 'overview') {
                             AVG(NULLIF(avg_rtt_ms, 0)) avg_rtt, MAX(max_jitter_ms) max_jitter,
                             SUM(packet_loss) loss
                        FROM call_sessions")->fetch_assoc();
-    out(['ok' => true, 'at' => date('c'), 'realtime' => realtime_health(),
+    out(['ok' => true, 'at' => date('c'), 'realtime' => realtime_status(),
          'chat' => $totals, 'calls' => $q]);
 }
 
 if ($action === 'people') {
+    // আর্কাইভ/স্থগিত ইউজার চ্যাট-তালিকায় নয় (পুরোনো স্কিমায় ফিল্টার ছাড়াই)
+    $idSql = "'" . $db->real_escape_string((string)$u['id']) . "'";
     $res = $db->query("SELECT id, full_name, email, role FROM users
-                       WHERE id <> '" . $db->real_escape_string((string)$u['id']) . "'
+                       WHERE id <> $idSql AND archived_at IS NULL AND is_suspended = 0
                        ORDER BY full_name");
+    if ($res === false) {
+        $res = $db->query("SELECT id, full_name, email, role FROM users
+                           WHERE id <> $idSql ORDER BY full_name");
+    }
     $pres = presence_map($db);
     $people = [];
     foreach ($res ? $res->fetch_all(MYSQLI_ASSOC) : [] as $r) {

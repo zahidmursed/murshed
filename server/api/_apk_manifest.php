@@ -14,16 +14,59 @@
 
 if (!function_exists('apk_manifest_info')) {
 
+    /** ZipArchive ছাড়া পিওর-পিএইচপিতে জিপ থেকে ফাইল পড়ার ফলব্যাক */
+    function read_zip_entry_pure(string $zipPath, string $targetName): ?string
+    {
+        $f = @fopen($zipPath, 'rb');
+        if (!$f) return null;
+
+        for ($i = 0; $i < 1000 && !feof($f); $i++) {
+            $sig = fread($f, 4);
+            if ($sig !== "PK\x03\x04") break;
+            $h = fread($f, 26);
+            if (strlen($h) < 26) break;
+            $info = unpack('vver/vflags/vmethod/vmtime/vmdate/Vcrc/Vcsize/Vusize/vfnlen/vextralen', $h);
+            $fn = fread($f, $info['fnlen']);
+            if ($info['extralen'] > 0) {
+                fseek($f, $info['extralen'], SEEK_CUR);
+            }
+            if ($fn === $targetName) {
+                $data = $info['csize'] > 0 ? fread($f, $info['csize']) : '';
+                fclose($f);
+                if ($info['method'] === 0) {
+                    return $data;
+                } elseif ($info['method'] === 8) {
+                    return function_exists('gzinflate') ? @gzinflate($data) : null;
+                }
+                return null;
+            }
+            if ($info['csize'] > 0) {
+                fseek($f, $info['csize'], SEEK_CUR);
+            }
+        }
+        fclose($f);
+        return null;
+    }
+
     /** APK খুলে manifest-এর versionName/versionCode ফেরত দেয় (না পারলে [])। */
     function apk_manifest_info(string $apk): array
     {
-        if (!class_exists('ZipArchive')) return [];
         if (!is_file($apk)) return [];
-        $z = new ZipArchive();
-        if ($z->open($apk) !== true) return [];
-        $raw = $z->getFromName('AndroidManifest.xml');
-        $z->close();
-        if ($raw === false || $raw === '') return [];
+        $raw = null;
+
+        if (class_exists('ZipArchive')) {
+            $z = new ZipArchive();
+            if ($z->open($apk) === true) {
+                $raw = $z->getFromName('AndroidManifest.xml');
+                $z->close();
+            }
+        }
+
+        if ($raw === false || $raw === null || $raw === '') {
+            $raw = read_zip_entry_pure($apk, 'AndroidManifest.xml');
+        }
+
+        if ($raw === false || $raw === null || $raw === '') return [];
         return axml_manifest_info($raw);
     }
 
@@ -76,9 +119,13 @@ if (!function_exists('apk_manifest_info')) {
                 $strings[] = substr($raw, $q, $bytes);
             } else {
                 $s = substr($raw, $q, $chars * 2);
-                $strings[] = function_exists('mb_convert_encoding')
-                    ? (string)mb_convert_encoding($s, 'UTF-8', 'UTF-16LE')
-                    : $s;
+                if (function_exists('mb_convert_encoding')) {
+                    $strings[] = (string)mb_convert_encoding($s, 'UTF-8', 'UTF-16LE');
+                } elseif (function_exists('iconv')) {
+                    $strings[] = (string)@iconv('UTF-16LE', 'UTF-8//IGNORE', $s);
+                } else {
+                    $strings[] = str_replace("\0", '', $s);
+                }
             }
         }
         return $strings;

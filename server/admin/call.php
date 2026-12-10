@@ -15,6 +15,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/_guard.php';
 require_once __DIR__ . '/_layout.php';
 require_once __DIR__ . '/../api/_call_lib.php';
+require_once __DIR__ . '/../api/_pusher_lib.php';
 
 $user = require_admin_panel();
 
@@ -36,6 +37,32 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
                       ', যা signalling পেয়েছে: ' . (int)($r['signalled'] ?? 0) . ')')
                 : 'কল শেষ করা যায়নি (' . (string)($r['error'] ?? 'UNKNOWN') . ')',
             ($r['ok'] ?? false) ? 'ok' : 'err');
+        header('Location: call.php');
+        exit;
+    }
+    if ((string)($_POST['act'] ?? '') === 'delete_call') {
+        $cid = substr(trim((string)($_POST['call_id'] ?? '')), 0, 36);
+        if ($cid !== '') {
+            $delSig = db()->prepare('DELETE FROM call_signals WHERE call_id = ?');
+            $delSig->bind_param('s', $cid);
+            $delSig->execute();
+            $delSig->close();
+
+            $delSes = db()->prepare('DELETE FROM call_sessions WHERE id = ?');
+            $delSes->bind_param('s', $cid);
+            $delSes->execute();
+            $delSes->close();
+            flash('✓ কল রেকর্ডটি মুছে ফেলা হয়েছে।');
+        } else {
+            flash('কল আইডি আবশ্যক', 'err');
+        }
+        header('Location: call.php');
+        exit;
+    }
+    if ((string)($_POST['act'] ?? '') === 'clear_all_calls') {
+        db()->query("DELETE FROM call_signals WHERE call_id IN (SELECT id FROM call_sessions WHERE state IN ('ended','canceled','declined','missed','failed'))");
+        db()->query("DELETE FROM call_sessions WHERE state IN ('ended','canceled','declined','missed','failed')");
+        flash('✓ সমস্ত পূর্ববর্তী সমাপ্ত কলের রেকর্ড সাফ করা হয়েছে।');
         header('Location: call.php');
         exit;
     }
@@ -338,7 +365,19 @@ layout_header('লাইভ অডিও কল (ব্রাউজার ↔ �
       </tbody>
     </table>
 
-    <h2 style="margin-top:30px;">সাম্প্রতিক কলের রেকর্ড</h2>
+    <div style="display:flex; justify-content:space-between; align-items:center; margin-top:30px; margin-bottom:10px;">
+      <h2 style="margin:0;">সাম্প্রতিক কলের রেকর্ড</h2>
+      <?php if (!empty($recentCalls)): ?>
+        <form method="post" action="call.php" style="display:inline;"
+              onsubmit="return confirm('সমস্ত পূর্ববর্তী সমাপ্ত কলের রেকর্ড স্থায়ীভাবে মুছে ফেলবেন?');">
+          <?= csrf_field() ?>
+          <input type="hidden" name="act" value="clear_all_calls">
+          <button class="btn tiny ghost" type="submit" style="color:#b3261e; border-color:#b3261e;">
+            🧹 সব কলের হিস্টোরি মুছুন
+          </button>
+        </form>
+      <?php endif; ?>
+    </div>
     <table>
       <thead>
         <tr>
@@ -348,11 +387,12 @@ layout_header('লাইভ অডিও কল (ব্রাউজার ↔ �
           <th>স্থায়িত্ব</th>
           <th>অবস্থা</th>
           <th>কারণ</th>
+          <th>একশন</th>
         </tr>
       </thead>
       <tbody data-live="calls">
         <?php if (empty($recentCalls)): ?>
-          <tr><td colspan="6" style="text-align:center; color:var(--mut);">কোনো কলের রেকর্ড নেই</td></tr>
+          <tr><td colspan="7" style="text-align:center; color:var(--mut);">কোনো কলের রেকর্ড নেই</td></tr>
         <?php else: ?>
           <?php foreach ($recentCalls as $c): ?>
             <tr>
@@ -387,6 +427,17 @@ layout_header('লাইভ অডিও কল (ব্রাউজার ↔ �
                 <?php endif; ?>
               </td>
               <td><small style="color:var(--mut);"><?= h($c['end_reason'] ?? '-') ?></small></td>
+              <td>
+                <form method="post" action="call.php" style="display:inline"
+                      onsubmit="return confirm('এই কল রেকর্ডটি মুছে ফেলবেন?');">
+                  <?= csrf_field() ?>
+                  <input type="hidden" name="act" value="delete_call">
+                  <input type="hidden" name="call_id" value="<?= h((string)$c['id']) ?>">
+                  <button class="btn tiny ghost" type="submit"
+                          title="কল রেকর্ড মুছুন"
+                          style="color:#b3261e; border-color:#b3261e;">🗑️</button>
+                </form>
+              </td>
             </tr>
           <?php endforeach; ?>
         <?php endif; ?>
@@ -395,7 +446,7 @@ layout_header('লাইভ অডিও কল (ব্রাউজার ↔ �
   </div>
 </div>
 
-<script src="assets/rtc.js"></script>
+<script src="assets/rtc.js?v=<?= (int)@filemtime(__DIR__ . '/assets/rtc.js') ?>"></script>
 <script>
 document.addEventListener('DOMContentLoaded', () => {
   // ─── Secure context + microphone চেক ──────────────────────────────────────

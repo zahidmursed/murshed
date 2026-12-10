@@ -3,10 +3,10 @@
  * admin/_teacher_row.php — একজন শিক্ষকের টেবিল-সারি (গ্রুপ/সাধারণ দুই ভিউতেই)।
  *
  * চালার আগে `$t` (শিক্ষক-রো), `$docRows` (ডক-ম্যাপ), `$docLabels`,
- * `$flat` (সাধারণ ভিউ হলে true) — এই ভেরিয়েবলগুলো দরকার।
+ * `$flat` (সাধারণ ভিউ হলে true), `$sl` (ক্রম) — এই ভেরিয়েবলগুলো দরকার।
  */
 declare(strict_types=1);
-if (!isset($t, $docRows, $docLabels, $flat)) {
+if (!isset($t, $docRows, $docLabels, $flat, $sl)) {
     exit('row partial: প্রয়োজনীয় ভেরিয়েবল নেই');
 }
 
@@ -45,6 +45,7 @@ $big = $has ? 'teacher_photo.php?class_name=' . $cnRaw . '&forik=' . $frRaw
             . '&raw=1' : '';
 ?>
 <tr class="<?= $has ? 'has-photo' : 'no-photo' ?>">
+  <td class="sl" title="ক্রম"><?= (int)$sl ?></td>
   <td class="thumbcell">
     <?php if ($has): ?>
       <button type="button" class="thumbbtn js-preview"
@@ -87,8 +88,9 @@ $big = $has ? 'teacher_photo.php?class_name=' . $cnRaw . '&forik=' . $frRaw
     </div>
   </td>
   <?php if ($flat): ?>
+    <td><?= h((string)$t['department']) ?></td>
     <td><?= h((string)$t['class_name']) ?></td>
-    <td><?= $t['forik'] === '' ? '<span class="pill loose">পুরো ক্লাস</span>' : h((string)$t['forik']) ?></td>
+    <td><?= $t['forik'] === '' ? '<span class="pill loose">পুরো জামাত</span>' : h((string)$t['forik']) ?></td>
   <?php endif; ?>
   <td class="mono">
     <?php if ($mobile !== ''): ?>

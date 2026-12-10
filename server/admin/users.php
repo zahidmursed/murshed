@@ -1,7 +1,14 @@
 <?php
 /**
  * admin/users.php — ইউজার (শিক্ষক/admin) তালিকা ও ব্যবস্থাপনা।
- * উন্নত ডিজাইন: modal form, teacher-search থেকে add, card layout।
+ *
+ * ২০২৬-১১-১৮ (User & Profile plan):
+ *  • অনুসন্ধান + ভূমিকা/অবস্থা-ফিল্টার + পৃষ্ঠা-বিভাজন (৫০/পৃষ্ঠা)
+ *  • নতুন ইউজারে ঐচ্ছিক ইউনিক `username`, পাসওয়ার্ড ন্যূনতম ৮ অক্ষর
+ *  • "মুছুন" → **আর্কাইভ** (`archived_at`) — attribution রক্ষা; ফেরানো যায়
+ *  • স্থগিত করতে **কারণ বাধ্যতামূলক** (suspend_reason/suspended_at/suspended_by)
+ *  • প্রতিটি গুরুত্বপূর্ণ কাজ `user_audit`-এ লেখা হয়
+ *  • প্রতিটি ইউজারের বিস্তারিত পাতা: `user_profile.php?uid=`
  */
 declare(strict_types=1);
 
@@ -10,7 +17,6 @@ require_once __DIR__ . '/_layout.php';
 require_once __DIR__ . '/../api/_file_lib.php';
 $me   = require_admin_panel();
 $myId = (string)$me['id'];
-$plainOn = pw_plain_enabled();
 
 /* ─── helper functions ─── */
 function user_by_id(string $id): ?array
@@ -33,9 +39,63 @@ function user_email_taken(string $email, string $skipId = ''): bool
     $st->execute();
     return $st->get_result()->fetch_assoc() !== null;
 }
+/** `username` ইউনিক কি না; পুরোনো ইনস্টলে কলাম-না-থাকলে false। */
+function user_username_taken(string $username, string $skipId = ''): bool
+{
+    if ($username === '') {
+        return false;
+    }
+    try {
+        if ($skipId !== '') {
+            $st = db()->prepare('SELECT id FROM users WHERE username = ? AND id <> ? LIMIT 1');
+            $st->bind_param('ss', $username, $skipId);
+        } else {
+            $st = db()->prepare('SELECT id FROM users WHERE username = ? LIMIT 1');
+            $st->bind_param('s', $username);
+        }
+        $st->execute();
+        return $st->get_result()->fetch_assoc() !== null;
+    } catch (Throwable $e) {
+        return false;
+    }
+}
+
+/**
+ * নতুন কলামগুলো (archived_at, must_change_password, last_login_at,
+ * suspend_reason) এই ইনস্টলে আছে কি না — একবারই মাপা হয়। মাইগ্রেশন না-বসানো
+ * পুরোনো সার্ভারে পেজ যেন ভেঙে না যায়, তাই ফলব্যাক-পথও রাখা।
+ */
+function users_profile_schema_ok(): bool
+{
+    static $ok = null;
+    if ($ok !== null) {
+        return $ok;
+    }
+    try {
+        db()->query('SELECT archived_at, must_change_password, last_login_at, suspend_reason
+                       FROM users LIMIT 0');
+        $ok = true;
+    } catch (Throwable $e) {
+        $GLOBALS['users_profile_schema_err'] = $e->getMessage();
+        $ok = false;
+    }
+    return $ok;
+}
+
+/** prepared statement-এ ডাইনামিক ভ্যালু বাঁধা (bind_param রেফারেন্স চায়)। */
+function stmt_bind_values(mysqli_stmt $st, string $types, array $values): void
+{
+    $refs = [$types];
+    foreach ($values as $i => $_) {
+        $refs[] = &$values[$i];
+    }
+    call_user_func_array([$st, 'bind_param'], $refs);
+}
+
 function admin_count(): int
 {
-    return (int)db()->query("SELECT COUNT(*) AS c FROM users WHERE role='admin'")->fetch_assoc()['c'];
+    $extra = users_profile_schema_ok() ? ' AND archived_at IS NULL' : '';
+    return (int)db()->query("SELECT COUNT(*) AS c FROM users WHERE role='admin'" . $extra)->fetch_assoc()['c'];
 }
 function user_upload_count(string $id): int
 {
@@ -67,17 +127,59 @@ function revoke_one_token(string $uid, string $deviceId, string $prefix): bool
     }
     return false;
 }
+/**
+ * `auth_tokens`-এ device-* কলাম (device_manufacturer/android_version/app_version)
+ * আছে কি না — একবারই মাপা হয়। পুরোনো ইনস্টলে এগুলো না-ও থাকতে পারে।
+ */
+function auth_tokens_device_cols(): bool
+{
+    static $ok = null;
+    if ($ok !== null) {
+        return $ok;
+    }
+    try {
+        db()->query('SELECT device_manufacturer, android_version, app_version
+                       FROM auth_tokens LIMIT 0');
+        $ok = true;
+    } catch (Throwable $e) {
+        $GLOBALS['users_sess_schema_err'] = $e->getMessage();
+        $ok = false;
+    }
+    return $ok;
+}
+
+/**
+ * একটি ইউজারের সক্রিয় সেশন।
+ *
+ * ⚠️ পুরোনো ইনস্টলে `auth_tokens`-এ device-* কলাম নাও থাকতে পারে। PHP 8.1+-এ
+ * mysqli ব্যর্থ কোয়েরিতে exception ছোঁড়ে, আর এই কলটি টেবিল-লুপের ভেতরে
+ * (পেজের মাঝপথে) থাকায় পুরো পেজই কেটে যেত — নিচের মডাল ও স্ক্রিপ্ট ব্রাউজারে
+ * পৌঁছাত না, ফলে "নতুন ইউজার"/"শিক্ষক খুঁজুন" বাটন নিষ্ক্রিয় দেখাত (লাইভে #৯৯)।
+ * তাই কলাম না-থাকলে ন্যূনতম সেটে ফলব্যাক — পেজ সবসময় সম্পূর্ণ হয়।
+ */
 function user_sessions(string $uid): array
 {
-    $st = db()->prepare(
-        'SELECT token, device_id, device_model, device_manufacturer,
-                android_version, app_version, last_seen_at, expires_at
-           FROM auth_tokens
-          WHERE user_id = ? AND expires_at > NOW()
-          ORDER BY last_seen_at DESC');
-    $st->bind_param('s', $uid);
-    $st->execute();
-    return $st->get_result()->fetch_all(MYSQLI_ASSOC);
+    $cols = auth_tokens_device_cols()
+        ? 'token, device_id, device_model, device_manufacturer,
+           android_version, app_version, last_seen_at, expires_at'
+        : 'token, device_id, last_seen_at, expires_at';
+    try {
+        $st = db()->prepare(
+            "SELECT $cols FROM auth_tokens
+              WHERE user_id = ? AND expires_at > NOW()
+              ORDER BY last_seen_at DESC");
+        if ($st === false) {
+            $GLOBALS['users_sess_schema_err'] = 'prepare ব্যর্থ';
+            return [];
+        }
+        $st->bind_param('s', $uid);
+        $st->execute();
+        return $st->get_result()->fetch_all(MYSQLI_ASSOC);
+    } catch (Throwable $e) {
+        // কোনো অবস্থাতেই পেজ মরবে না — প্যানেলে সতর্কবার্তা দেখানো হবে
+        $GLOBALS['users_sess_schema_err'] = $e->getMessage();
+        return [];
+    }
 }
 
 /**
@@ -148,84 +250,163 @@ function teacher_search(string $q): array
 if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
     csrf_verify();
     $action = (string)($_POST['action'] ?? '');
+    if ($action === 'delete') {
+        $action = 'archive'; // পুরোনো পেজ-ক্যাশ থেকে আসা ফর্মও যেন নিরাপদে আর্কাইভ হয়
+    }
     $uid    = trim((string)($_POST['uid'] ?? ''));
     $target = $uid !== '' ? user_by_id($uid) : null;
+    $ip     = substr((string)($_SERVER['REMOTE_ADDR'] ?? ''), 0, 45);
+    $isArch = $target !== null && !empty($target['archived_at']);
 
     if ($action === 'create') {
         $email = strtolower(trim((string)($_POST['email'] ?? '')));
+        $uname = strtolower(trim((string)($_POST['username'] ?? '')));
         $name  = trim((string)($_POST['full_name'] ?? ''));
         $pass  = (string)($_POST['password'] ?? '');
         $role  = (string)($_POST['role'] ?? 'teacher') === 'admin' ? 'admin' : 'teacher';
         if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
             flash('সঠিক ইমেইল দিন।', 'err');
+        } elseif ($uname !== '' && !preg_match('/^[a-z0-9._-]{3,32}$/', $uname)) {
+            flash('ইউজারনেম ৩–৩২ অক্ষর; শুধু a-z, 0-9, ডট, আন্ডারস্কোর বা hyphen।', 'err');
         } elseif ($name === '') {
             flash('নাম দিন।', 'err');
-        } elseif (strlen($pass) < 6) {
-            flash('পাসওয়ার্ড কমপক্ষে ৬ অক্ষরের হতে হবে।', 'err');
+        } elseif (strlen($pass) < 8) {
+            flash('পাসওয়ার্ড কমপক্ষে ৮ অক্ষরের হতে হবে।', 'err');
         } elseif (user_email_taken($email)) {
             flash('এই ইমেইলে ইউজার আগেই আছে।', 'err');
+        } elseif (user_username_taken($uname)) {
+            flash('এই ইউজারনেম আগেই নেওয়া হয়েছে।', 'err');
         } else {
             $newId = uuid4();
-            $p = pw_store($pass);
-            if (($p['plain'] ?? null) !== null) {
-                $ins = db()->prepare('INSERT INTO users (id, email, full_name, role, password_hash, password_plain) VALUES (?,?,?,?,?,?)');
-                $ins->bind_param('ssssss', $newId, $email, $name, $role, $p['hash'], $p['plain']);
-            } else {
-                $ins = db()->prepare('INSERT INTO users (id, email, full_name, role, password_hash) VALUES (?,?,?,?,?)');
-                $ins->bind_param('sssss', $newId, $email, $name, $role, $p['hash']);
-            }
+            // P0: শুধু হ্যাশ — প্লেইন কপি আর সংরক্ষণ হয় না
+            $hash  = pw_store($pass)['hash'];
+            $withM = users_profile_schema_ok();
+            $cols  = $withM
+                ? '(id, email, username, full_name, role, password_hash, must_change_password)'
+                : '(id, email, username, full_name, role, password_hash)';
+            $vals  = $withM
+                ? "(?, ?, NULLIF(?, ''), ?, ?, ?, 0)"
+                : "(?, ?, NULLIF(?, ''), ?, ?, ?)";
+            $ins = db()->prepare("INSERT INTO users $cols VALUES $vals");
+            $ins->bind_param('ssssss', $newId, $email, $uname, $name, $role, $hash);
             $ins->execute();
+            user_audit_log($myId, $newId, 'create', "email=$email role=$role", $ip);
             flash("✓ ইউজার তৈরি হয়েছে: $name ($email) — পাসওয়ার্ডটি তাকে জানিয়ে দিন।");
         }
     } elseif ($action === 'password' && $target) {
         $new = (string)($_POST['password'] ?? '');
-        if (strlen($new) < 6) {
-            flash('নতুন পাসওয়ার্ড কমপক্ষে ৬ অক্ষরের হতে হবে।', 'err');
+        if ($isArch) {
+            flash('আর্কাইভড ইউজারের পাসওয়ার্ড বদলানো যায় না — আগে ফিরিয়ে আনুন।', 'err');
+        } elseif (strlen($new) < 8) {
+            flash('নতুন পাসওয়ার্ড কমপক্ষে ৮ অক্ষরের হতে হবে।', 'err');
         } elseif (pw_check($target, $new)) {
             flash('পাসওয়ার্ডটি একই আছে — বদলানোর দরকার নেই।', 'err');
         } else {
             pw_save($uid, $new);
             revoke_user_tokens($uid);
+            user_audit_log($myId, $uid, 'password_set', 'admin panel', $ip);
             flash('✓ পাসওয়ার্ড বদলানো হয়েছে: ' . (string)$target['email'] . ' — সেশন বাতিল হয়েছে।');
         }
     } elseif ($action === 'revoke_token' && $target) {
         $dev  = substr(trim((string)($_POST['device_id'] ?? '')), 0, 190);
         $pfx  = substr(trim((string)($_POST['token_prefix'] ?? '')), 0, 12);
         $done = revoke_one_token($uid, $dev, $pfx);
+        if ($done) {
+            user_audit_log($myId, $uid, 'session_revoke',
+                $dev !== '' ? "device=$dev" : "prefix=$pfx", $ip);
+        }
         flash($done
             ? '✓ ওই ফোনের সেশন বাতিল হয়েছে।'
             : 'এমন কোনো সেশন পাওয়া যায়নি।', $done ? '' : 'err');
     } elseif ($action === 'revoke_all' && $target) {
         revoke_user_tokens($uid);
+        user_audit_log($myId, $uid, 'session_revoke', 'all', $ip);
         flash('✓ ' . (string)$target['email'] . ' —র সব সেশন বাতিল।');
     } elseif ($action === 'role' && $target) {
         $newRole = (string)($_POST['role'] ?? '') === 'admin' ? 'admin' : 'teacher';
+        $oldRole = (string)$target['role'];
         if ($uid === $myId) {
             flash('নিজের ভূমিকা এখান থেকে বদলানো যায় না।', 'err');
-        } elseif ($newRole === 'teacher' && (string)$target['role'] === 'admin' && admin_count() <= 1) {
+        } elseif ($isArch) {
+            flash('আর্কাইভড ইউজারের ভূমিকা বদলানো যায় না — আগে ফিরিয়ে আনুন।', 'err');
+        } elseif ($newRole === 'teacher' && $oldRole === 'admin' && admin_count() <= 1) {
             flash('সর্বশেষ admin-কে teacher করা যাবে না।', 'err');
-        } else {
+        } elseif ($newRole !== $oldRole) {
             $up = db()->prepare('UPDATE users SET role = ? WHERE id = ?');
             $up->bind_param('ss', $newRole, $uid);
             $up->execute();
             revoke_user_tokens($uid);
+            user_audit_log($myId, $uid, 'role', "$oldRole → $newRole", $ip);
             flash('✓ ভূমিকা বদলানো হয়েছে → ' . $newRole);
         }
-    } elseif ($action === 'delete' && $target) {
+    } elseif ($action === 'suspend' && $target) {
+        $reason = trim((string)($_POST['reason'] ?? ''));
         if ($uid === $myId) {
-            flash('নিজের অ্যাকাউন্ট মুছে ফেলা যায় না।', 'err');
+            flash('নিজের অ্যাকাউন্ট স্থগিত করা যায় না।', 'err');
+        } elseif ($isArch) {
+            flash('আর্কাইভড ইউজারকে স্থগিত করা যায় না — আগে ফিরিয়ে আনুন।', 'err');
         } elseif ((string)$target['role'] === 'admin' && admin_count() <= 1) {
-            flash('সর্বশেষ admin মুছে ফেলা যাবে না।', 'err');
+            flash('সর্বশেষ admin স্থগিত করা যাবে না।', 'err');
+        } elseif (mb_strlen($reason, 'UTF-8') < 3) {
+            flash('স্থগিত করার কারণ লিখুন (কমপক্ষে ৩ অক্ষর)।', 'err');
+        } elseif (mb_strlen($reason, 'UTF-8') > 255) {
+            flash('কারণটি ২৫৫ অক্ষরের মধ্যে রাখুন।', 'err');
         } else {
-            $att = file_purge_user_files($uid);
-            $del = db()->prepare('DELETE FROM users WHERE id = ?');
-            $del->bind_param('s', $uid);
-            $del->execute();
-            $note = $att['rows'] > 0 ? " — চ্যাট-ফাইল {$att['rows']}টি মোছা হয়েছে" : '';
-            flash('✓ মুছে ফেলা হয়েছে: ' . (string)$target['email'] . $note);
+            if (users_profile_schema_ok()) {
+                $up = db()->prepare(
+                    'UPDATE users SET is_suspended = 1, suspend_reason = ?,
+                            suspended_at = NOW(), suspended_by = ? WHERE id = ?');
+                $up->bind_param('sss', $reason, $myId, $uid);
+            } else {
+                $up = db()->prepare('UPDATE users SET is_suspended = 1 WHERE id = ?');
+                $up->bind_param('s', $uid);
+            }
+            $up->execute();
+            revoke_user_tokens($uid);
+            user_audit_log($myId, $uid, 'suspend', $reason, $ip);
+            flash('✓ অ্যাকাউন্ট স্থগিত: ' . (string)$target['email'] . ' — সেশন বাতিল। কারণ: ' . $reason);
+        }
+    } elseif ($action === 'unsuspend' && $target) {
+        if (users_profile_schema_ok()) {
+            $up = db()->prepare(
+                'UPDATE users SET is_suspended = 0, suspend_reason = NULL,
+                        suspended_at = NULL, suspended_by = NULL WHERE id = ?');
+        } else {
+            $up = db()->prepare('UPDATE users SET is_suspended = 0 WHERE id = ?');
+        }
+        $up->bind_param('s', $uid);
+        $up->execute();
+        user_audit_log($myId, $uid, 'unsuspend', '', $ip);
+        flash('✓ অ্যাকাউন্ট পুনরায় সক্রিয়: ' . (string)$target['email']);
+    } elseif ($action === 'archive' && $target) {
+        if ($uid === $myId) {
+            flash('নিজের অ্যাকাউন্ট আর্কাইভ করা যায় না।', 'err');
+        } elseif ((string)$target['role'] === 'admin' && admin_count() <= 1) {
+            flash('সর্বশেষ admin আর্কাইভ করা যাবে না।', 'err');
+        } elseif ($isArch) {
+            flash('ইউজারটি আগেই আর্কাইভ করা আছে।', 'err');
+        } elseif (users_profile_schema_ok()) {
+            $up = db()->prepare('UPDATE users SET archived_at = NOW() WHERE id = ?');
+            $up->bind_param('s', $uid);
+            $up->execute();
+            revoke_user_tokens($uid);
+            user_audit_log($myId, $uid, 'archive', 'history kept', $ip);
+            flash('✓ আর্কাইভ করা হয়েছে: ' . (string)$target['email'] . ' — ডেটা/ইতিহাস অক্ষত, প্রয়োজনে ফিরিয়ে আনা যাবে।');
+        } else {
+            flash('আর্কাইভ করতে ডেটাবেস-হালনাগাদ দরকার (migration-user-profile)।', 'err');
+        }
+    } elseif ($action === 'restore' && $target) {
+        if (!$isArch) {
+            flash('ইউজারটি আর্কাইভড ছিল না।', 'err');
+        } else {
+            $up = db()->prepare('UPDATE users SET archived_at = NULL WHERE id = ?');
+            $up->bind_param('s', $uid);
+            $up->execute();
+            user_audit_log($myId, $uid, 'restore', '', $ip);
+            flash('✓ ফিরিয়ে আনা হয়েছে: ' . (string)$target['email']);
         }
     }
-    redirect('users.php');
+    redirect('users.php' . (($action === 'archive' || $action === 'restore') ? '?state=archived' : ''));
 }
 
 /* ─── AJAX: teacher search ─── */
@@ -236,19 +417,93 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'GET' && isset($_GET['ajax_teacher_se
     exit;
 }
 
-/* ─── main data ─── */
-$rows = db()->query(
-    "SELECT u.id, u.email, u.full_name, u.role, u.password_plain, u.created_at,
+/* ─── main data: অনুসন্ধান + ফিল্টার + পৃষ্ঠা-বিভাজন (৫০/পৃষ্ঠা) ─── */
+$hasProfile = users_profile_schema_ok();
+$q       = trim((string)($_GET['q'] ?? ''));
+$roleF   = in_array(($_GET['role'] ?? ''), ['admin', 'teacher'], true) ? (string)$_GET['role'] : '';
+$stateF  = in_array(($_GET['state'] ?? ''), ['active', 'suspended', 'archived'], true)
+    ? (string)$_GET['state'] : 'active';
+$page    = max(1, (int)($_GET['page'] ?? 1));
+$perPage = 50;
+
+$conds  = [];
+$params = [];
+$types  = '';
+if ($hasProfile) {
+    $conds[] = $stateF === 'archived' ? 'u.archived_at IS NOT NULL' : 'u.archived_at IS NULL';
+}
+if ($stateF === 'suspended') {
+    $conds[] = 'u.is_suspended = 1';
+}
+if ($roleF !== '') {
+    $conds[] = 'u.role = ?';
+    $params[] = $roleF;
+    $types   .= 's';
+}
+if ($q !== '') {
+    $conds[] = "(u.full_name LIKE ? OR u.email LIKE ? OR COALESCE(u.username, '') LIKE ?)";
+    $like = '%' . $q . '%';
+    array_push($params, $like, $like, $like);
+    $types .= 'sss';
+}
+$whereSql = $conds ? ('WHERE ' . implode(' AND ', $conds)) : '';
+
+/* মোট সারি → পৃষ্ঠা সংখ্যা */
+$st = db()->prepare("SELECT COUNT(*) AS c FROM users u $whereSql");
+if ($types !== '') {
+    stmt_bind_values($st, $types, $params);
+}
+$st->execute();
+$totalRows = (int)($st->get_result()->fetch_assoc()['c'] ?? 0);
+$st->close();
+$pages = max(1, (int)ceil($totalRows / $perPage));
+if ($page > $pages) {
+    $page = $pages;
+}
+$offset = ($page - 1) * $perPage;
+
+$select = "SELECT u.id, u.email, u.full_name, u.role, u.is_suspended, u.created_at,
             (SELECT COUNT(*) FROM auth_tokens t WHERE t.user_id = u.id AND t.expires_at > NOW()) AS active_tokens,
             (SELECT COUNT(*) FROM documents d WHERE d.captured_by = u.id) AS uploads,
             (SELECT MAX(t2.last_seen_at) FROM auth_tokens t2 WHERE t2.user_id = u.id) AS last_seen,
             (SELECT TIMESTAMPDIFF(SECOND, MAX(t3.last_seen_at), NOW())
-               FROM auth_tokens t3 WHERE t3.user_id = u.id AND t3.expires_at > NOW()) AS online_age_s
-       FROM users u ORDER BY FIELD(u.role,'admin','teacher'), u.full_name"
-)->fetch_all(MYSQLI_ASSOC);
+               FROM auth_tokens t3 WHERE t3.user_id = u.id AND t3.expires_at > NOW()) AS online_age_s";
+if ($hasProfile) {
+    $select .= ", u.archived_at, u.must_change_password, u.last_login_at, u.suspend_reason";
+}
+$sql = $select . " FROM users u $whereSql
+        ORDER BY FIELD(u.role,'admin','teacher'), u.full_name
+        LIMIT ? OFFSET ?";
+$st = db()->prepare($sql);
+$rowParams = array_merge($params, [$perPage, $offset]);
+stmt_bind_values($st, $types . 'ii', $rowParams);
+$st->execute();
+$rows = $st->get_result()->fetch_all(MYSQLI_ASSOC);
+$st->close();
+
+function users_page_url(int $p): string
+{
+    $qs = array_filter([
+        'q'     => trim((string)($_GET['q'] ?? '')),
+        'role'  => (string)($_GET['role'] ?? ''),
+        'state' => (string)($_GET['state'] ?? ''),
+        'page'  => $p > 1 ? (string)$p : '',
+    ], static function ($v) {
+        return $v !== '';
+    });
+    return 'users.php' . ($qs ? ('?' . http_build_query($qs)) : '');
+}
 
 $adminCount   = admin_count();
-$teacherCount = (int)db()->query("SELECT COUNT(*) c FROM users WHERE role='teacher'")->fetch_assoc()['c'];
+$teacherCount = (int)db()->query(
+    "SELECT COUNT(*) c FROM users WHERE role='teacher'" . ($hasProfile ? ' AND archived_at IS NULL' : '')
+)->fetch_assoc()['c'];
+$totalUsers   = (int)db()->query(
+    'SELECT COUNT(*) c FROM users' . ($hasProfile ? ' WHERE archived_at IS NULL' : '')
+)->fetch_assoc()['c'];
+$archivedCount = $hasProfile
+    ? (int)db()->query('SELECT COUNT(*) c FROM users WHERE archived_at IS NOT NULL')->fetch_assoc()['c']
+    : 0;
 
 /* ── admin browser token (কল ও বার্তার জন্য) ── */
 $adminToken = get_browser_admin_token($myId);
@@ -262,8 +517,32 @@ foreach ($rows as $r) {
     if ($cid) $convMap[$uid] = $cid;
 }
 
+/* পুরোনো স্কিমা? — সেশন-তালিকা ও প্যানেলের সতর্কবার্তার জন্য পেজের শুরুতে মাপা */
+$sessSchemaOk = auth_tokens_device_cols();
+
 layout_header('ইউজার ব্যবস্থাপনা', $me);
 ?>
+<?php if (!$hasProfile): ?>
+<div class="flash err" style="font-size:12.5px">
+  ⚠️ ডেটাবেসে ইউজার-প্রোফাইলের নতুন কলাম নেই (আর্কাইভ/স্থগিত-কারণ/শেষ-লগইন)।
+  অনুগ্রহ করে `tool/deploy/migration-user-profile-20261118.sql` একবার চালান —
+  ততক্ষণ আর্কাইভ/কারণ-সহ স্থগিত বন্ধ থাকবে (পুরোনো আচরণই চলবে)।
+  <?php if (!empty($GLOBALS['users_profile_schema_err'])): ?>
+  <div class="muted" style="font-size:11.5px;margin-top:4px"><?= h((string)$GLOBALS['users_profile_schema_err']) ?></div>
+  <?php endif; ?>
+</div>
+<?php endif; ?>
+<?php if (!$sessSchemaOk): ?>
+<div class="flash err" style="font-size:12.5px">
+  ⚠️ ডেটাবেসের `auth_tokens` টেবিলে device-ফিল্ডের কিছু কলাম নেই (পুরোনো স্কিমা) —
+  সেশন-তালিকা সরল রূপে দেখাচ্ছে। নতুন হোস্টিং-জিপ আপলোড করুন (কলামগুলো ওটিতেই),
+  অথবা `--with-setup` জিপ থেকে <code>api/fix-schema.php</code> একবার চালিয়ে
+  ফাইলটি মুছে ফেলুন।
+  <?php if (!empty($GLOBALS['users_sess_schema_err'])): ?>
+  <div class="muted" style="font-size:11.5px;margin-top:4px"><?= h((string)$GLOBALS['users_sess_schema_err']) ?></div>
+  <?php endif; ?>
+</div>
+<?php endif; ?>
 
 <!-- ════════ Extra styles for this page ════════ -->
 <style>
@@ -300,24 +579,53 @@ layout_header('ইউজার ব্যবস্থাপনা', $me);
 .av-admin   { background: linear-gradient(135deg,#00897b,#00695c); }
 .av-teacher { background: linear-gradient(135deg,#5c6bc0,#3949ab); }
 
+/* ─ Main layout expansion for wide tables ─ */
+main { max-width: 1400px; }
+
 /* ─ User table ─ */
 .usr-table-wrap {
   background: var(--card); border: 1px solid var(--line);
-  border-radius: 14px; overflow: hidden; margin-top: 4px;
+  border-radius: 14px; overflow-x: auto; -webkit-overflow-scrolling: touch;
+  margin-top: 4px; position: relative;
+  box-shadow: 0 1px 4px rgba(0,0,0,0.03);
 }
-.usr-table { width: 100%; border-collapse: collapse; }
+.usr-table {
+  width: 100%; border-collapse: separate; border-spacing: 0; min-width: 980px;
+}
 .usr-table thead tr { background: #eef4f2; }
 .usr-table th {
-  padding: 9px 12px; text-align: left; font-size: 12.5px;
+  padding: 9px 10px; text-align: left; font-size: 12.5px;
   color: #33463f; font-weight: 700; border-bottom: 1px solid var(--line);
   white-space: nowrap;
 }
 .usr-table td {
-  padding: 9px 12px; border-bottom: 1px solid var(--line);
-  vertical-align: middle; font-size: 13.5px;
+  padding: 8px 10px; border-bottom: 1px solid var(--line);
+  vertical-align: middle; font-size: 13px;
 }
 .usr-table tbody tr:last-child td { border-bottom: none; }
-.usr-table tbody tr:hover { background: #f5fbfa; }
+.usr-table tbody tr:hover td { background: #f5fbfa; }
+
+/* ─ Sticky Action Column ─ */
+.usr-table th.col-act,
+.usr-table td.col-act {
+  position: sticky; right: 0; z-index: 2;
+  background: #fff; text-align: right; white-space: nowrap;
+  box-shadow: -4px 0 6px -2px rgba(0,0,0,0.06);
+}
+.usr-table thead th.col-act {
+  background: #eef4f2; z-index: 3;
+}
+.usr-table tbody tr:hover td.col-act {
+  background: #f5fbfa;
+}
+.usr-actions {
+  display: inline-flex; align-items: center; justify-content: flex-end;
+  gap: 4px; white-space: nowrap;
+}
+.usr-actions .btn-sm,
+.usr-actions .btn-danger-sm {
+  padding: 3px 8px; font-size: 12px;
+}
 
 /* name cell */
 .usr-namecell { display: flex; align-items: center; gap: 9px; }
@@ -381,18 +689,18 @@ layout_header('ইউজার ব্যবস্থাপনা', $me);
 }
 
 /* ─ comm action buttons ─ */
-.comm-btns { display: inline-flex; gap: 4px; align-items: center; }
-.btn-call  { padding: 4px 10px; font-size: 12px; background: #e8f5e9; color: #1b7f4b;
-  border: 1px solid #a7f3d0; border-radius: 7px; cursor: pointer; white-space: nowrap; }
+.comm-btns { display: inline-flex; gap: 3px; align-items: center; }
+.btn-call  { padding: 3px 7px; font-size: 11.5px; background: #e8f5e9; color: #1b7f4b;
+  border: 1px solid #a7f3d0; border-radius: 6px; cursor: pointer; white-space: nowrap; }
 .btn-call:hover  { background: #bbf7d0; border-color: #4ade80; }
-.btn-video { padding: 4px 10px; font-size: 12px; background: #ede9fe; color: #5b21b6;
-  border: 1px solid #c4b5fd; border-radius: 7px; cursor: pointer; white-space: nowrap; }
+.btn-video { padding: 3px 7px; font-size: 11.5px; background: #ede9fe; color: #5b21b6;
+  border: 1px solid #c4b5fd; border-radius: 6px; cursor: pointer; white-space: nowrap; }
 .btn-video:hover { background: #ddd6fe; border-color: #a78bfa; }
-.btn-msg   { padding: 4px 10px; font-size: 12px; background: #eff6ff; color: #1d4ed8;
-  border: 1px solid #bfdbfe; border-radius: 7px; cursor: pointer; white-space: nowrap; }
+.btn-msg   { padding: 3px 7px; font-size: 11.5px; background: #eff6ff; color: #1d4ed8;
+  border: 1px solid #bfdbfe; border-radius: 6px; cursor: pointer; white-space: nowrap; }
 .btn-msg:hover   { background: #dbeafe; border-color: #93c5fd; }
-.btn-no-conv { padding: 4px 10px; font-size: 12px; background: #f9fafb; color: var(--mut);
-  border: 1px dashed var(--line); border-radius: 7px; cursor: default; }
+.btn-no-conv { padding: 3px 7px; font-size: 11.5px; background: #f9fafb; color: var(--mut);
+  border: 1px dashed var(--line); border-radius: 6px; cursor: default; }
 
 /* ─ Message quick modal ─ */
 .msg-modal-body { padding: 14px 18px 18px; }
@@ -526,20 +834,13 @@ layout_header('ইউজার ব্যবস্থাপনা', $me);
 .finder-loading { text-align: center; color: var(--mut); padding: 14px; font-size: 13px; }
 </style>
 
-<?php if ($plainOn): ?>
-<div class="flash err" style="background:#fff4e0;color:#7a4000;border-color:#f5d589">
-  ⚠️ <b>সাধারণ পাসওয়ার্ড মোড চালু</b> — ডাটাবেসে পাসওয়ার্ড সরাসরি পড়া যাচ্ছে।
-  নিরাপদ করতে <code>api/config.php</code>-এ <code>PASSWORD_STORAGE = 'hash'</code> করুন।
-</div>
-<?php endif; ?>
-
 <!-- ── Summary stats ── -->
 <div class="usr-stats">
   <div class="usr-stat">
     <div class="usi">👥</div>
     <div>
-      <div class="usv"><?= count($rows) ?></div>
-      <div class="usl">মোট ইউজার</div>
+      <div class="usv"><?= $totalUsers ?></div>
+      <div class="usl">মোট সক্রিয় ইউজার</div>
     </div>
   </div>
   <div class="usr-stat">
@@ -556,6 +857,13 @@ layout_header('ইউজার ব্যবস্থাপনা', $me);
       <div class="usl">শিক্ষক ইউজার</div>
     </div>
   </div>
+  <div class="usr-stat">
+    <div class="usi">🗄️</div>
+    <div>
+      <div class="usv"><?= $archivedCount ?></div>
+      <div class="usl">আর্কাইভড</div>
+    </div>
+  </div>
   <?php
   $totalTeachers = (int)db()->query("SELECT COUNT(*) c FROM teachers")->fetch_assoc()['c'];
   ?>
@@ -568,11 +876,32 @@ layout_header('ইউজার ব্যবস্থাপনা', $me);
   </div>
 </div>
 
-<!-- ── Toolbar ── -->
-<div class="usr-toolbar">
-  <div class="title">সকল ইউজার</div>
-  <button class="btn btn-find" onclick="openFinder()">🔍 শিক্ষক খুঁজে যোগ করুন</button>
-  <button class="btn btn-add"  onclick="openCreateModal()">+ নতুন ইউজার</button>
+<!-- ── Toolbar: অনুসন্ধান + ফিল্টার ── -->
+<form method="get" class="usr-toolbar">
+  <div class="title">ইউজার তালিকা</div>
+  <input type="text" name="q" value="<?= h($q) ?>"
+         placeholder="নাম / ইমেইল / ইউজারনেম…"
+         style="padding:7px 10px;border:1.5px solid var(--line);border-radius:8px;font:inherit;font-size:13px;min-width:180px">
+  <select name="role" style="padding:7px 8px;border:1.5px solid var(--line);border-radius:8px;font:inherit;font-size:13px">
+    <option value="">সব ভূমিকা</option>
+    <option value="admin"<?= $roleF === 'admin' ? ' selected' : '' ?>>🛡 Admin</option>
+    <option value="teacher"<?= $roleF === 'teacher' ? ' selected' : '' ?>>👨‍🏫 শিক্ষক</option>
+  </select>
+  <select name="state" style="padding:7px 8px;border:1.5px solid var(--line);border-radius:8px;font:inherit;font-size:13px">
+    <option value="active"<?= $stateF === 'active' ? ' selected' : '' ?>>সক্রিয়</option>
+    <option value="suspended"<?= $stateF === 'suspended' ? ' selected' : '' ?>>স্থগিত</option>
+    <option value="archived"<?= $stateF === 'archived' ? ' selected' : '' ?>>আর্কাইভড</option>
+  </select>
+  <button class="btn btn-sm ghost" type="submit">🔍 দেখান</button>
+  <?php if ($q !== '' || $roleF !== '' || $stateF !== 'active'): ?>
+    <a class="btn btn-sm ghost" href="users.php" style="text-decoration:none">✕ রিসেট</a>
+  <?php endif; ?>
+  <span style="flex:1 1 12px"></span>
+  <button class="btn btn-find" type="button" onclick="openFinder()">🔍 শিক্ষক খুঁজে যোগ করুন</button>
+  <button class="btn btn-add"  type="button" onclick="openCreateModal()">+ নতুন ইউজার</button>
+</form>
+<div class="muted" style="font-size:12.5px;margin:-6px 0 10px">
+  <?= (int)$totalRows ?>টি ইউজার মিলেছে<?= $totalRows > $perPage ? ' · পৃষ্ঠা ' . (int)$page . '/' . (int)$pages : '' ?>
 </div>
 
 <!-- ── User Table ── -->
@@ -580,8 +909,12 @@ layout_header('ইউজার ব্যবস্থাপনা', $me);
 <div style="text-align:center;padding:48px;color:var(--mut);background:var(--card);
   border:1px solid var(--line);border-radius:14px">
   <div style="font-size:42px;margin-bottom:10px">👥</div>
-  <div style="font-size:15px">কোনো ইউজার নেই।</div>
-  <div style="font-size:13px;margin-top:4px">উপরের বাটন দিয়ে নতুন ইউজার যোগ করুন।</div>
+  <div style="font-size:15px">
+    <?= ($q !== '' || $roleF !== '' || $stateF !== 'active')
+        ? 'এই শর্তে কোনো ইউজার পাওয়া যায়নি।'
+        : 'কোনো ইউজার নেই।' ?>
+  </div>
+  <div style="font-size:13px;margin-top:4px">উপরের বাটন দিয়ে নতুন ইউজার যোগ করুন অথবা ফিল্টার বদলান।</div>
 </div>
 <?php else: ?>
 
@@ -596,8 +929,8 @@ layout_header('ইউজার ব্যবস্থাপনা', $me);
         <th>যোগাযোগ</th>
         <th>সেশন</th>
         <th>আপলোড</th>
-        <th>তৈরি</th>
-        <th>অ্যাকশন</th>
+        <th>শেষ লগইন</th>
+        <th class="col-act" style="text-align:right">অ্যাকশন</th>
       </tr>
     </thead>
     <tbody>
@@ -607,7 +940,8 @@ layout_header('ইউজার ব্যবস্থাপনা', $me);
       $serial++;
       $isMe     = (string)$r['id'] === $myId;
       $isAdm    = $r['role'] === 'admin';
-      $pl       = (string)($r['password_plain'] ?? '');
+      $isArch   = !empty($r['archived_at']);
+      $isSusp   = (int)($r['is_suspended'] ?? 0) === 1;
       $initials = mb_substr((string)$r['full_name'], 0, 1, 'UTF-8');
       if ($initials === '') $initials = '?';
       $sessions  = user_sessions((string)$r['id']);
@@ -642,12 +976,22 @@ layout_header('ইউজার ব্যবস্থাপনা', $me);
               <span class="presence-dot <?= $dotClass ?>"
                     title="<?= $dotTitle ?>"
                     data-uid="<?= h((string)$r['id']) ?>"></span>
-              <?= h((string)$r['full_name']) ?>
+              <a href="user_profile.php?uid=<?= h(urlencode((string)$r['id'])) ?>"
+                 style="color:inherit;text-decoration:none" title="বিস্তারিত প্রোফাইল ও অডিট">
+                <?= h((string)$r['full_name']) ?></a>
+              <?php if ($isSusp): ?>
+                <span class="badge b-no" style="font-size:10.5px;margin-left:4px"
+                      title="কারণ: <?= h((string)($r['suspend_reason'] ?? 'উল্লেখ নেই')) ?>">স্থগিত</span>
+              <?php endif; ?>
+              <?php if ($isArch): ?>
+                <span class="badge b-mut" style="font-size:10.5px;margin-left:4px">আর্কাইভড</span>
+              <?php endif; ?>
               <?php if ($isMe): ?>
                 <span class="badge b-ok" style="font-size:10px;vertical-align:middle;margin-left:4px">আপনি</span>
               <?php endif; ?>
             </div>
-            <div class="ue"><?= h((string)$r['email']) ?></div>
+            <div class="ue"><?= h((string)$r['email']) ?><?php
+              if (!empty($r['username'])): ?> · @<?= h((string)$r['username']) ?><?php endif; ?></div>
           </div>
         </div>
       </td>
@@ -658,7 +1002,7 @@ layout_header('ইউজার ব্যবস্থাপনা', $me);
           <?= csrf_field() ?>
           <input type="hidden" name="action" value="role">
           <input type="hidden" name="uid" value="<?= h((string)$r['id']) ?>">
-          <select name="role"<?= $isMe ? ' disabled title="নিজের ভূমিকা বদলানো যায় না"' : '' ?>>
+          <select name="role"<?= ($isMe || $isArch) ? ' disabled title="' . ($isArch ? 'আর্কাইভড — আগে ফিরিয়ে আনুন' : 'নিজের ভূমিকা বদলানো যায় না') . '"' : '' ?>>
             <option value="teacher"<?= $r['role'] === 'teacher' ? ' selected' : '' ?>>👨‍🏫 শিক্ষক</option>
             <option value="admin"<?= $r['role'] === 'admin'   ? ' selected' : '' ?>>🛡 Admin</option>
           </select>
@@ -670,20 +1014,24 @@ layout_header('ইউজার ব্যবস্থাপনা', $me);
 
       <!-- Password -->
       <td>
+        <?php if ($isArch): ?>
+          <span class="muted" style="font-size:12px">—</span>
+        <?php else: ?>
         <form method="post" class="ua-pw"
               onsubmit="return confirmPwChange('<?= h(addslashes((string)$r['full_name'])) ?>')">
           <?= csrf_field() ?>
           <input type="hidden" name="action" value="password">
           <input type="hidden" name="uid" value="<?= h((string)$r['id']) ?>">
-          <input type="text" name="password" value="<?= h($pl) ?>"
-                 placeholder="নতুন পাসওয়ার্ড…" minlength="6" autocomplete="off" required>
+          <input type="text" name="password" value=""
+                 placeholder="নতুন পাসওয়ার্ড (৮+)…" minlength="8" autocomplete="new-password" required>
           <button class="btn btn-sm ghost" type="submit" title="পাসওয়ার্ড সেট করুন">সেট</button>
         </form>
+        <?php endif; ?>
       </td>
 
       <!-- Communication -->
       <td style="white-space:nowrap" data-comm-uid="<?= h((string)$r['id']) ?>">
-        <?php if ($isMe): ?>
+        <?php if ($isMe || $isArch): ?>
           <span class="muted" style="font-size:12px">—</span>
         <?php elseif ($convId): ?>
           <div class="comm-btns">
@@ -730,24 +1078,48 @@ layout_header('ইউজার ব্যবস্থাপনা', $me);
         <?= (int)$r['uploads'] ?>
       </td>
 
-      <!-- Created -->
+      <!-- Last login -->
       <td class="muted" style="font-size:12px;white-space:nowrap">
-        <?= dt((string)$r['created_at']) ?>
+        <?= dt((string)($r['last_login_at'] ?? '')) ?>
       </td>
 
-      <!-- Actions -->
-      <td style="white-space:nowrap">
-        <?php if (!$isMe): ?>
-          <form method="post" style="display:inline"
-                onsubmit="return confirm('<?= h(addslashes((string)$r['full_name'])) ?> — মুছে ফেলবেন?\nতার সব ডেটা থাকবে কিন্তু অ্যাকাউন্ট যাবে।')">
-            <?= csrf_field() ?>
-            <input type="hidden" name="action" value="delete">
-            <input type="hidden" name="uid" value="<?= h((string)$r['id']) ?>">
-            <button class="btn btn-danger-sm" type="submit">🗑 মুছুন</button>
-          </form>
-        <?php else: ?>
-          <span class="muted" style="font-size:12px">—</span>
-        <?php endif; ?>
+            <!-- Actions -->
+      <td class="col-act">
+        <div class="usr-actions">
+          <a class="btn btn-sm ghost" style="text-decoration:none"
+             href="user_profile.php?uid=<?= h(urlencode((string)$r['id'])) ?>" title="প্রোফাইল ও অডিট">📄</a>
+          <?php if ($isMe): ?>
+            <span class="muted" style="font-size:12px">—</span>
+          <?php elseif ($isArch): ?>
+            <form method="post" style="display:inline;margin:0"
+                  onsubmit="return confirm('<?= h(addslashes((string)$r['full_name'])) ?> — ফিরিয়ে আনবেন?')">
+              <?= csrf_field() ?>
+              <input type="hidden" name="action" value="restore">
+              <input type="hidden" name="uid" value="<?= h((string)$r['id']) ?>">
+              <button class="btn btn-sm b-ok" type="submit">↩ ফিরিয়ে আনুন</button>
+            </form>
+          <?php else: ?>
+            <?php if ($isSusp): ?>
+              <form method="post" style="display:inline;margin:0">
+                <?= csrf_field() ?>
+                <input type="hidden" name="action" value="unsuspend">
+                <input type="hidden" name="uid" value="<?= h((string)$r['id']) ?>">
+                <button class="btn btn-sm b-ok" type="submit"
+                        title="কারণ: <?= h((string)($r['suspend_reason'] ?? 'উল্লেখ নেই')) ?>">▶ সক্রিয়</button>
+              </form>
+            <?php else: ?>
+              <button type="button" class="btn btn-sm ghost"
+                      onclick="openSuspend('<?= h((string)$r['id']) ?>','<?= h(addslashes((string)$r['full_name'])) ?>')">⏸ স্থগিত</button>
+            <?php endif; ?>
+            <form method="post" style="display:inline;margin:0"
+                  onsubmit="return confirm('<?= h(addslashes((string)$r['full_name'])) ?> — আর্কাইভ করবেন?\nঅ্যাকাউন্ট লগইন বন্ধ হবে; ডেটা ও ইতিহাস অক্ষত থাকবে এবং পরে ফিরিয়ে আনা যাবে।')">
+              <?= csrf_field() ?>
+              <input type="hidden" name="action" value="archive">
+              <input type="hidden" name="uid" value="<?= h((string)$r['id']) ?>">
+              <button class="btn btn-danger-sm" type="submit">🗄️ আর্কাইভ</button>
+            </form>
+          <?php endif; ?>
+        </div>
       </td>
     </tr>
 
@@ -819,11 +1191,24 @@ layout_header('ইউজার ব্যবস্থাপনা', $me);
   </table>
 </div><!-- /.usr-table-wrap -->
 
+<?php if ($pages > 1): ?>
+<div style="display:flex;justify-content:center;gap:10px;align-items:center;margin-top:14px">
+  <?php if ($page > 1): ?>
+    <a class="btn btn-sm ghost" style="text-decoration:none" href="<?= h(users_page_url($page - 1)) ?>">← আগের</a>
+  <?php endif; ?>
+  <span class="muted" style="font-size:13px">পৃষ্ঠা <?= (int)$page ?> / <?= (int)$pages ?></span>
+  <?php if ($page < $pages): ?>
+    <a class="btn btn-sm ghost" style="text-decoration:none" href="<?= h(users_page_url($page + 1)) ?>">পরের →</a>
+  <?php endif; ?>
+</div>
+<?php endif; ?>
+
 <?php endif; ?>
 
 <p class="muted" style="font-size:12.5px;margin-top:12px">
-  * পাসওয়ার্ড ঘর ফাঁকা দেখালে argon2id হ্যাশ মোড — মানুষ-পাঠ্য কপি নেই।
-  ইউজার লগইন করলে বা নতুন পাসওয়ার্ড সেট করলে দেখা যাবে।
+  * পাসওয়ার্ড সবসময় argon2id/bcrypt হ্যাশ হয়ে সংরক্ষিত হয় — মানুষ-পাঠ্য কপি নেই।
+  ইউজার নিজের পাসওয়ার্ড বদলালে সব পুরোনো সেশন বাতিল হয়।
+  * "আর্কাইভ" মানে অ্যাকাউন্ট নিষ্ক্রিয় করা — ছাত্র/ডকুমেন্ট/বার্তার attribution অক্ষত থাকে।
 </p>
 
 
@@ -848,11 +1233,18 @@ layout_header('ইউজার ব্যবস্থাপনা', $me);
           <label>ইমেইল <span style="color:var(--err)">*</span></label>
           <input type="email" name="email" id="cf_email" required placeholder="example@domain.com">
         </div>
+        <div class="form-row">
+          <label>ইউজারনেম <span class="muted" style="font-weight:400">(ঐচ্ছিক)</span></label>
+          <input type="text" name="username" id="cf_username" maxlength="32"
+                 pattern="[a-z0-9._-]{3,32}" placeholder="যেমন: karim.teacher"
+                 autocomplete="off" title="৩–৩২ অক্ষর: a-z, 0-9, ডট, আন্ডারস্কোর, hyphen">
+          <div class="hint">বন্ধনী ছাড়া ছোট হাতের অক্ষর; অ্যাপে লগইন-বিকল্প হিসেবে usable</div>
+        </div>
         <div class="form-row-2">
           <div class="form-row" style="margin-bottom:0">
-            <label>পাসওয়ার্ড (৬+) <span style="color:var(--err)">*</span></label>
-            <input type="text" name="password" id="cf_pass" required minlength="6"
-                   placeholder="কমপক্ষে ৬ অক্ষর" autocomplete="off">
+            <label>পাসওয়ার্ড (৮+) <span style="color:var(--err)">*</span></label>
+            <input type="text" name="password" id="cf_pass" required minlength="8"
+                   placeholder="কমপক্ষে ৮ অক্ষর" autocomplete="off">
             <div class="hint">শিক্ষককে জানিয়ে দিন</div>
           </div>
           <div class="form-row" style="margin-bottom:0">
@@ -925,11 +1317,17 @@ layout_header('ইউজার ব্যবস্থাপনা', $me);
           <input type="email" name="email" id="ft_email" required placeholder="example@domain.com">
           <div class="hint">শিক্ষকের ইমেইল না থাকলে একটি তৈরি করুন</div>
         </div>
+        <div class="form-row">
+          <label>ইউজারনেম <span class="muted" style="font-weight:400">(ঐচ্ছিক)</span></label>
+          <input type="text" name="username" id="ft_username" maxlength="32"
+                 pattern="[a-z0-9._-]{3,32}" placeholder="যেমন: karim.teacher"
+                 autocomplete="off" title="৩–৩২ অক্ষর: a-z, 0-9, ডট, আন্ডারস্কোর, hyphen">
+        </div>
         <div class="form-row-2">
           <div class="form-row" style="margin-bottom:0">
-            <label>পাসওয়ার্ড (৬+) <span style="color:var(--err)">*</span></label>
-            <input type="text" name="password" id="ft_pass" required minlength="6"
-                   placeholder="কমপক্ষে ৬ অক্ষর" autocomplete="off">
+            <label>পাসওয়ার্ড (৮+) <span style="color:var(--err)">*</span></label>
+            <input type="text" name="password" id="ft_pass" required minlength="8"
+                   placeholder="কমপক্ষে ৮ অক্ষর" autocomplete="off">
           </div>
           <div class="form-row" style="margin-bottom:0">
             <label>ভূমিকা</label>
@@ -943,6 +1341,42 @@ layout_header('ইউজার ব্যবস্থাপনা', $me);
       <div class="modal-footer">
         <button type="button" class="btn btn-cancel" onclick="backToFinder()">← ফিরে যান</button>
         <button type="submit" class="btn btn-add">✓ ইউজার তৈরি করুন</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+
+<!-- ════════════════════════════════════════════════
+     Modal 4: অ্যাকাউন্ট স্থগিত (কারণ বাধ্যতামূলক)
+════════════════════════════════════════════════ -->
+<div class="modal-backdrop" id="suspendModal" role="dialog" aria-modal="true" aria-label="অ্যাকাউন্ট স্থগিত">
+  <div class="modal" style="max-width:460px">
+    <div class="modal-header">
+      <h2>⏸ অ্যাকাউন্ট স্থগিত</h2>
+      <button class="modal-close" onclick="closeModal('suspendModal')" aria-label="বন্ধ">×</button>
+    </div>
+    <form method="post">
+      <?= csrf_field() ?>
+      <input type="hidden" name="action" value="suspend">
+      <input type="hidden" name="uid" id="sp_uid" value="">
+      <div class="modal-body">
+        <div style="background:#fff4e0;border:1px solid #f5d589;border-radius:10px;
+             padding:10px 12px;margin-bottom:14px;font-size:13px">
+          <b id="sp_name">—</b> — স্থগিত করলে সাথে সাথে সব সেশন বাতিল হবে ও লগইন বন্ধ থাকবে।
+        </div>
+        <div class="form-row">
+          <label>কারণ <span style="color:var(--err)">*</span></label>
+          <textarea name="reason" id="sp_reason" required minlength="3" maxlength="255"
+                    rows="3" placeholder="যেমন: দীর্ঘদিন অনুপস্থিত / নিয়মভঙ্গ / অনুরোধে"
+                    style="width:100%;padding:9px 11px;border:1.5px solid var(--line);
+                           border-radius:9px;font:inherit;font-size:14px;resize:vertical"></textarea>
+          <div class="hint">ইউজার ও শুধু admin-রা এই কারণটি দেখতে পাবে; অডিটে সংরক্ষিত হবে।</div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-cancel" onclick="closeModal('suspendModal')">বাতিল</button>
+        <button type="submit" class="btn" style="background:#ef4444;color:#fff;border:none">⏸ স্থগিত করুন</button>
       </div>
     </form>
   </div>
@@ -964,8 +1398,17 @@ function openCreateModal() { openModal('createModal'); }
 function openFinder()       { openModal('finderModal'); document.getElementById('finderQ').focus(); }
 function backToFinder()     { closeModal('fromTeacherModal'); openFinder(); }
 
+/* স্থগিত-মডাল (কারণ বাধ্যতামূলক) */
+function openSuspend(uid, name) {
+  document.getElementById('sp_uid').value = uid;
+  document.getElementById('sp_name').textContent = name;
+  document.getElementById('sp_reason').value = '';
+  openModal('suspendModal');
+  setTimeout(function() { document.getElementById('sp_reason').focus(); }, 120);
+}
+
 /* close on backdrop click */
-['createModal','finderModal','fromTeacherModal'].forEach(function(id) {
+['createModal','finderModal','fromTeacherModal','suspendModal'].forEach(function(id) {
   document.getElementById(id).addEventListener('click', function(e) {
     if (e.target === this) closeModal(id);
   });
@@ -973,7 +1416,7 @@ function backToFinder()     { closeModal('fromTeacherModal'); openFinder(); }
 /* close on Escape */
 document.addEventListener('keydown', function(e) {
   if (e.key === 'Escape') {
-    ['createModal','finderModal','fromTeacherModal'].forEach(closeModal);
+    ['createModal','finderModal','fromTeacherModal','suspendModal'].forEach(closeModal);
   }
 });
 
@@ -1081,8 +1524,9 @@ function selectTeacher(el) {
     slug = 'teacher' + (uid || Date.now());
   }
   document.getElementById('ft_email').value = slug + '@jamiatussunnah.edu';
-  /* generate a simple password */
-  var pw = 'js' + (uid || Math.floor(Math.random()*9000+1000));
+  document.getElementById('ft_username').value = slug ? slug.substring(0, 32) : '';
+  /* generate a reasonably strong temporary password (৮+ অক্ষর) */
+  var pw = 'Js@' + (uid || Math.floor(Math.random() * 900000 + 100000)) + 'x7';
   document.getElementById('ft_pass').value = pw;
   document.getElementById('ft_role').value = 'teacher';
 
@@ -1164,7 +1608,7 @@ function escHtml(s) {
 <div id="commToast"></div>
 
 <!-- ════ rtc.js (BrowserCallManager) ════ -->
-<script src="assets/rtc.js"></script>
+<script src="assets/rtc.js?v=<?= (int)@filemtime(__DIR__ . '/assets/rtc.js') ?>"></script>
 <script>
 /* ═══════════════════════════════════════════════════════════════
    users.php — কমিউনিকেশন সিস্টেম

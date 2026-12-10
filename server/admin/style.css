@@ -11,10 +11,36 @@ header.top { display: flex; flex-wrap: wrap; gap: 10px 18px; align-items: center
   background: var(--teal-2); color: #fff; padding: 10px 16px; }
 .brand { font-weight: 700; font-size: 17px; }
 .brand span { background: rgba(255,255,255,.2); padding: 1px 7px; border-radius: 6px; font-size: 12px; }
-header.top nav { display: flex; gap: 6px; flex-wrap: wrap; }
-header.top nav a { color: #e6f2f0; text-decoration: none; padding: 5px 10px; border-radius: 7px; }
+header.top nav { display: flex; gap: 4px; flex-wrap: wrap; align-items: center; }
+header.top nav a { color: #e6f2f0; text-decoration: none; padding: 5px 10px; border-radius: 7px;
+  white-space: nowrap; }
 header.top nav a:hover { background: rgba(255,255,255,.12); }
 header.top nav a.on { background: #fff; color: var(--teal-2); font-weight: 700; }
+/* ---- গ্রুপড ড্রপডাউন মেনু (২০২৬-১২-১০) ----
+   আগে ৩৬টি ফ্ল্যাট লিংক ৮+ লাইনে ভাঙত; এখন ৬টি গ্রুপ + ড্যাশবোর্ড। */
+header.top nav details.dd { position: relative; }
+header.top nav details.dd > summary.dd-btn { list-style: none; cursor: pointer;
+  color: #e6f2f0; padding: 5px 10px; border-radius: 7px; user-select: none;
+  white-space: nowrap; }
+header.top nav details.dd > summary.dd-btn::-webkit-details-marker { display: none; }
+header.top nav details.dd > summary.dd-btn::after { content: " ▾"; font-size: 11px;
+  opacity: .75; }
+header.top nav details.dd > summary.dd-btn:hover,
+header.top nav details.dd[open] > summary.dd-btn { background: rgba(255,255,255,.12); }
+header.top nav details.dd > summary.dd-btn.on { background: #fff; color: var(--teal-2); font-weight: 700; }
+header.top nav .dd-menu { position: absolute; top: calc(100% + 6px); left: 0; z-index: 60;
+  background: var(--card); border: 1px solid var(--line); border-radius: 11px;
+  box-shadow: 0 10px 26px rgba(16,32,31,.18); min-width: 218px; padding: 6px;
+  display: flex; flex-direction: column;
+  max-height: min(70vh, 460px); overflow-y: auto; overscroll-behavior: contain; }
+header.top nav .dd-menu a { color: var(--ink); padding: 7px 11px; border-radius: 7px;
+  font-size: 14px; white-space: nowrap; }
+header.top nav .dd-menu a:hover { background: #eef4f3; }
+header.top nav .dd-menu a.on { background: var(--teal); color: #fff; font-weight: 700; }
+/* সাব-সেকশন হেডিং (লিংক নয়) — যেমন «হাজিরা», «নিরীক্ষা» */
+header.top nav .dd-menu .gh { font-size: 11px; font-weight: 700; letter-spacing: .3px;
+  color: var(--mut); padding: 9px 11px 3px; text-transform: uppercase; }
+header.top nav .dd-menu .gh:first-child { padding-top: 4px; }
 .me { margin-left: auto; display: flex; gap: 8px; align-items: center; font-size: 13px; }
 .me .role { background: rgba(255,255,255,.18); padding: 1px 7px; border-radius: 6px; }
 .me a.logout { color: #fff; }
@@ -256,6 +282,33 @@ main { max-width: 1280px; }
   .crow .cn { display: none; }
   .kpis { grid-template-columns: repeat(auto-fit, minmax(146px, 1fr)); }
   .kpi .kv { font-size: 25px; }
+  /* ২০২৬-১২-১০: আগে ৩৬টি নেভ-লিংক ৮ লাইনে ভাঙত, তাই এক লাইনে পাশে-স্ক্রল
+     স্ট্রিপ বানানো হয়েছিল। এখন ৭টি আইটেম (ড্যাশবোর্ড + ৬ গ্রুপ) — স্ক্রল
+     লাগবে না, তবে ছোট ফোনে এখনো জায়গা কম; তাই স্ট্রিপ-আচরণ রেখে দেওয়া হল
+     (গ্রুপ বাড়লে ভাঙবে না)। ড্রপডাউন যেন স্ক্রিনের বাইরে না যায় — নিচের
+     নিয়মে ডান-প্রান্তে এলে বাঁ দিকে সরে আসে। */
+  header.top nav {
+    flex-wrap: nowrap;
+    width: 100%;
+    overflow-x: auto;
+    overflow-y: visible;
+    -webkit-overflow-scrolling: touch;
+    padding-bottom: 6px;
+    border-bottom: 1px solid rgba(255,255,255,.18);
+  }
+  header.top nav a, header.top nav details.dd { flex: 0 0 auto; }
+  header.top nav a { white-space: nowrap; }
+  /* ৬ষ্ঠ গ্রুপের ড্রপডাউন ডান-প্রান্তে থাকায় `left:0` হলে স্ক্রিনের বাইরে
+     যেত → মোবাইলে ডান দিক থেকে খোলে */
+  header.top nav details.dd:nth-last-child(-n+2) > .dd-menu { left: auto; right: 0; }
+  /* চওড়া রিপোর্ট-টেবিল মোবাইলে প্যানেলের ভেতরেই পাশে স্ক্রল হবে
+     (কোনো কলাম আর কাটা পড়বে না, পেজ ভাঙবে না) */
+  .panel { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  .panel > h2 { position: sticky; left: 0; }
+  /* খাত-সারাংশ: ধরন (গ্রুপ-হেডারেই আছে) ও ডান-প্রান্তের «এই খাত»
+     বোতাম (নামটাই লিংক) মোবাইলে লুকিয়ে ৩ কলামে পরিষ্কার */
+  table.cat-sum th:nth-child(2), table.cat-sum td:nth-child(2),
+  table.cat-sum th:nth-child(5), table.cat-sum td:nth-child(5) { display: none; }
 }
 
 
@@ -303,6 +356,9 @@ section.gcard .gsub h3 { margin: 12px 0 7px; font-size: 13.5px;
   color: #00696b; background: #00897B1E; border-radius: 999px; }
 .pill.loose { color: var(--mut); background: #80808014;
   border: 1px dashed var(--line); }
+
+input[type=search] { padding: 7px 9px; border: 1px solid var(--line); border-radius: 8px;
+  font: inherit; background: #fff; max-width: 210px; }
 
 /* ---------- ডক-তালিকার ছবি-বোতাম ও খালি-চিহ্ন ---------- */
 .thumbbtn { padding: 0; border: 0; background: none; cursor: zoom-in;

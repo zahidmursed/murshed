@@ -15,7 +15,7 @@
  *
  * টোকেন কখনো URL-এ যায় না (Apache access-log-এ লিপিবদ্ধ হতো) — শুধু হেডারে।
  */
-require_once __DIR__ . '/_chat_lib.php';
+require_once __DIR__ . '/_call_lib.php';
 
 $user = require_user();
 $b    = body();
@@ -47,6 +47,10 @@ $out = [
     'conversations' => $convs,
     // Node-এর ping/pong টাইমআউট এই মান থেকেই সাজানো থাকে (সংগ্রাম-মুক্ত)
     'presence_seconds' => CHAT_PRESENCE_MINUTES * 60,
+    // পুনঃসংযোগে হারানো রিং ফেরানো (সার্ভার-পাশের সমাধান, APK-নিরপেক্ষ)।
+    // সকেট Doze/নেট-হাতবদলে কাটার ফাঁকে আসা `ring` আগে চিরতরে হারাত;
+    // Node `ready`-র পরে এগুলোই পাঠায় (server.js)।
+    'pending_rings' => call_pending_rings_for($uid),
 ];
 
 $conv = substr(trim((string)($b['conversation_id'] ?? '')), 0, 36);

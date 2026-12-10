@@ -21,6 +21,13 @@ require_once __DIR__ . '/_call_lib.php';
 $user = require_user();
 $b    = body();
 $convId = substr(trim((string)($b['conversation_id'] ?? '')), 0, 36);
+if ($convId === '') {
+    $calleeParam = substr(trim((string)($b['callee_user_id'] ?? '')), 0, 36);
+    if ($calleeParam !== '') {
+        $cRes = chat_open_direct($user['id'], $calleeParam);
+        $convId = $cRes['id'];
+    }
+}
 $ctx  = chat_membership($user, $convId);
 $conv = $ctx['conversation'];
 $me   = $user['id'];
@@ -98,6 +105,10 @@ if ($conv['kind'] !== 'direct') {
     $st->close();
 
     $added = call_add_participants($callId, $me, $ask);
+    // রিং **টেকসই** করো (মাপা ০৭/১১ গ্রুপ-ব্যর্থতা): অ্যাপের ws-রিং শুধু
+    // তৎক্ষণাৎ পৌঁছায়; সকেট বন্ধ/Doze হলে ডাক চিরতরে হারাত। সার্ভার-সারি থাকলে
+    // Node টেইল/Pusher/পোলিং তিন পথেই যায়, আর reconnect-এ `pending_rings` ফেরায়।
+    $ringRows = call_ring_outbox($callId, $convId, $me, $mode, $ask);
     call_event($callId, 'create', 'ringing', $me);
 
     $peers = [];
@@ -119,6 +130,7 @@ if ($conv['kind'] !== 'direct') {
         'peers'          => $peers,
         'invited'        => max(0, count($ask)),
         'participants'   => $added,
+        'ring_outbox'    => $ringRows,
         'max_peers'      => CALL_MAX_PEERS,
         'ring_timeout_s' => CALL_RING_TIMEOUT,
     ]);

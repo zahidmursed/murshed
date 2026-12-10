@@ -18,6 +18,7 @@
  *    এক বার্তা লুকাতে গিয়ে সেই সদস্যের পুরো ইতিহাস লুকে যেত (মাপা)।
  */
 require_once __DIR__ . '/_chat_lib.php';
+require_once __DIR__ . '/_pusher_lib.php';
 
 $user   = require_user();
 $b      = body();
@@ -69,21 +70,25 @@ if ($mode === 'mine') {
               'server_row_kept' => true, 'hidden_for_me' => true]);
 }
 
-/* ---- everyone: রি-কল ---- */
-if ((string)$msg['author_user_id'] !== (string)$meId) {
-    fail('NOT_AUTHOR', 'নিজের বার্তা ছাড়া কেউ ফিরিয়ে নিতে পারে না', 403);
-}
-if ((int)$msg['age_s'] > CHAT_RECALL_WINDOW_S) {
-    fail('RECALL_WINDOW',
-        'রি-কলের সময় শেষ (' . CHAT_RECALL_WINDOW_S . ' সেকেন্ড)', 400);
+/* ---- everyone: রি-কল (নিজের বার্তা ২ মিনিটে, অথবা admin যে কোনো সময়) ---- */
+$isAdmin = ($user['role'] ?? '') === 'admin';
+if (!$isAdmin) {
+    if ((string)$msg['author_user_id'] !== (string)$meId) {
+        fail('NOT_AUTHOR', 'নিজের বার্তা ছাড়া কেউ ফিরিয়ে নিতে পারে না', 403);
+    }
+    if ((int)$msg['age_s'] > CHAT_RECALL_WINDOW_S) {
+        fail('RECALL_WINDOW',
+            'রি-কলের সময় শেষ (' . CHAT_RECALL_WINDOW_S . ' সেকেন্ড)', 400);
+    }
 }
 
 db()->begin_transaction();
 try {
     $up = db()->prepare('UPDATE messages SET deleted_at = NOW()
                           WHERE conversation_id = ? AND seq = ?
-                            AND author_user_id = ? AND deleted_at IS NULL');
-    $up->bind_param('sis', $convId, $seq, $meId);
+                            AND (? = \'admin\' OR author_user_id = ?) AND deleted_at IS NULL');
+    $role = (string)($user['role'] ?? '');
+    $up->bind_param('siss', $convId, $seq, $role, $meId);
     $up->execute();
     $mine = $up->affected_rows > 0;
     $up->close();
@@ -107,4 +112,8 @@ try {
 }
 
 $now = db()->query('SELECT NOW() AS n')->fetch_assoc()['n'];
+
+// Pusher trigger — everyone মোডে সবাইকে জানানো হয়
+pusher_message_changed($convId, $seq, 'deleted');
+
 json_out(['ok' => true, 'seq' => $seq, 'mode' => 'everyone', 'deleted_at' => $now]);

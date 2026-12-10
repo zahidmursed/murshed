@@ -17,6 +17,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/_guard.php';
 require_once __DIR__ . '/_layout.php';
 require_once __DIR__ . '/../api/_file_lib.php';
+require_once __DIR__ . '/../api/_pusher_lib.php';
 
 date_default_timezone_set('Asia/Dhaka');
 $user = require_admin_panel();
@@ -97,6 +98,118 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
             db()->rollback();
             flash('পার্জ ব্যর্থ হয়েছে', 'err');
         }
+    } elseif ($act === 'toggle_announcement_only') {
+        $tConv = substr(trim((string)($_POST['conv_id'] ?? '')), 0, 36);
+        if ($tConv !== '') {
+            $st = db()->prepare('UPDATE conversations SET is_announcement_only = IF(is_announcement_only = 1, 0, 1) WHERE id = ?');
+            $st->bind_param('s', $tConv);
+            $st->execute();
+            $st->close();
+            flash('✓ গ্রুপের নোটিশ-মোড (Announcement Only) পরিবর্তন করা হয়েছে।');
+        }
+    } elseif ($act === 'delete_msg') {
+        $delConv = substr(trim((string)($_POST['conv_id'] ?? '')), 0, 36);
+        $delSeq  = (int)($_POST['seq'] ?? 0);
+        if ($delConv === '' || $delSeq < 1) {
+            flash('কথোপকথন ও সিকোয়েন্স আইডি আবশ্যক', 'err');
+        } else {
+            db()->begin_transaction();
+            try {
+                $up = db()->prepare('UPDATE messages SET deleted_at = NOW() WHERE conversation_id = ? AND seq = ? AND deleted_at IS NULL');
+                $up->bind_param('si', $delConv, $delSeq);
+                $up->execute();
+                $done = $up->affected_rows > 0;
+                $up->close();
+                if ($done) {
+                    $st = db()->prepare('SELECT id, attachment_id FROM messages WHERE conversation_id = ? AND seq = ? LIMIT 1');
+                    $st->bind_param('si', $delConv, $delSeq);
+                    $st->execute();
+                    $mRow = $st->get_result()->fetch_assoc();
+                    $st->close();
+                    if (!empty($mRow['attachment_id'])) {
+                        $aid = (string)$mRow['attachment_id'];
+                        $ad = db()->prepare("UPDATE attachments SET state = 'deleted' WHERE id = ? AND state = 'ready'");
+                        $ad->bind_param('s', $aid);
+                        $ad->execute();
+                        $ad->close();
+                    }
+                    if ($mRow && function_exists('chat_log_message_event')) {
+                        chat_log_message_event($delConv, $delSeq, (int)$mRow['id'], 'deleted', $user['id']);
+                    }
+                    db()->commit();
+                    flash("✓ বার্তা #$delSeq সবার জন্য মুছে ফেলা হয়েছে (Recall)");
+                } else {
+                    db()->rollback();
+                    flash('বার্তাটি আগে থেকেই মোছা ছিল বা পাওয়া যায়নি', 'err');
+                }
+            } catch (Throwable $e) {
+                db()->rollback();
+                flash('মুছে ফেলা ব্যর্থ হয়েছে: ' . $e->getMessage(), 'err');
+            }
+        }
+    } elseif ($act === 'clear_thread') {
+        $delConv = substr(trim((string)($_POST['conv_id'] ?? '')), 0, 36);
+        if ($delConv === '') {
+            flash('কথোপকথন আইডি আবশ্যক', 'err');
+        } else {
+            db()->begin_transaction();
+            try {
+                $st = db()->prepare('UPDATE messages SET deleted_at = NOW() WHERE conversation_id = ? AND deleted_at IS NULL');
+                $st->bind_param('s', $delConv);
+                $st->execute();
+                $count = $st->affected_rows;
+                $st->close();
+
+                $attSt = db()->prepare("UPDATE attachments a
+                                           JOIN messages m ON m.attachment_id = a.id
+                                            SET a.state = 'deleted'
+                                          WHERE m.conversation_id = ? AND a.state = 'ready'");
+                $attSt->bind_param('s', $delConv);
+                $attSt->execute();
+                $attSt->close();
+
+                // সব ডিভাইসে হিস্টোরি প্রুন হওয়ার জন্য সদস্যদের ক্লিয়ার-সীমা এগিয়ে দেওয়া
+                $seqSt = db()->prepare('SELECT last_msg_seq FROM conversations WHERE id = ? LIMIT 1');
+                $seqSt->bind_param('s', $delConv);
+                $seqSt->execute();
+                $seqRow = $seqSt->get_result()->fetch_assoc();
+                $seqSt->close();
+                $lastSeq = (int)($seqRow['last_msg_seq'] ?? 0);
+                if ($lastSeq > 0) {
+                    $visSt = db()->prepare('UPDATE conversation_members
+                                               SET visible_from_seq = GREATEST(visible_from_seq, ?)
+                                             WHERE conversation_id = ?');
+                    $visSt->bind_param('is', $lastSeq, $delConv);
+                    $visSt->execute();
+                    $visSt->close();
+                }
+                db()->commit();
+                flash("✓ কথোপকথনের $count টি বার্তা সফলভাবে মুছে ফেলা হয়েছে (Cleared)।");
+            } catch (Throwable $e) {
+                db()->rollback();
+                flash('বার্তা মুছতে সমস্যা: ' . $e->getMessage(), 'err');
+            }
+        }
+    } elseif ($act === 'delete_conversation') {
+        $delConv = substr(trim((string)($_POST['conv_id'] ?? '')), 0, 36);
+        if ($delConv === '') {
+            flash('কথোপকথন আইডি আবশ্যক', 'err');
+        } else {
+            db()->begin_transaction();
+            try {
+                $st = db()->prepare('DELETE FROM conversations WHERE id = ?');
+                $st->bind_param('s', $delConv);
+                $st->execute();
+                $st->close();
+                db()->commit();
+                file_purge_orphans(5);
+                flash('✓ সম্পূর্ণ কথোপকথন এবং এর যাবতীয় বার্তা সফলভাবে মুছে ফেলা হয়েছে।');
+                redirect($url(['conv' => '']));
+            } catch (Throwable $e) {
+                db()->rollback();
+                flash('কথোপকথন মুছতে সমস্যা: ' . $e->getMessage(), 'err');
+            }
+        }
     } elseif ($act === 'purge_files') {
         $files = file_purge_orphans(5);
         $stale = file_purge_stale();
@@ -115,6 +228,16 @@ $ctx = stream_context_create(['http' => ['timeout' => 0.5, 'ignore_errors' => tr
 $raw = @file_get_contents('http://127.0.0.1:8090/health', false, $ctx);
 if ($raw !== false) { $rt = json_decode($raw, true); }
 $rtOk = is_array($rt) && ($rt['ok'] ?? false) === true;
+
+// Pusher চালু থাকলে ws না থাকলেও রিয়েলটাইম OK
+$isPusher = (function_exists('pusher_enabled') && pusher_enabled())
+         || (function_exists('pusher_active')  && pusher_active());
+if (!$rtOk && $isPusher) {
+    $rtOk   = true;
+    $rtMode = 'pusher';
+} else {
+    $rtMode = $rtOk ? 'ws' : 'polling';
+}
 
 /* ---------------------------------------------------------------- হিসাব ---- */
 $totals = db()->query(
@@ -512,7 +635,13 @@ layout_header('বার্তা ও কল · যোগাযোগ কেন�
   </div>
   <div class="msg-live">
     <span class="msg-dot <?= $rtOk ? 'on' : '' ?>" id="msgDot"></span>
-    <b id="msgStatus"><?= $rtOk ? 'রিয়েলটাইম চালু' : 'রিয়েলটাইম বন্ধ' ?></b>
+    <b id="msgStatus"><?php
+        if ($rtOk) {
+            echo $rtMode === 'pusher' ? 'Pusher লাইভ ⚡' : 'রিয়েলটাইম চালু';
+        } else {
+            echo 'রিয়েলটাইম বন্ধ';
+        }
+    ?></b>
     <label class="msg-switch" title="প্রতি ৮ সেকেন্ডে নিজে থেকে হালনাগাদ">
       <input type="checkbox" id="msgAuto" checked><span></span>স্বয়ংক্রিয়
     </label>
@@ -535,8 +664,16 @@ layout_header('বার্তা ও কল · যোগাযোগ কেন�
     <b id="kCalls"><?= (int)($callNow['total'] ?? 0) ?></b>
     <small id="kCallsSub">চলমান <?= (int)($callNow['live'] ?? 0) ?> · রিং <?= (int)($callNow['ring'] ?? 0) ?></small></div>
   <div class="msg-kpi"><span class="k">📡 রিয়েলটাইম</span>
-    <b id="kRt"><?= $rtOk ? (int)($rt['sockets'] ?? 0) : '—' ?></b>
-    <small id="kRtSub"><?= $rtOk ? (int)($rt['users'] ?? 0) . ' ইউজার সংযুক্ত' : 'সার্ভার বন্ধ' ?></small></div>
+    <b id="kRt"><?php echo $rtOk ? ($rtMode === 'pusher' ? '⚡' : (int)($rt['sockets'] ?? 0)) : '—'; ?></b>
+    <small id="kRtSub"><?php
+        if ($rtOk) {
+            echo $rtMode === 'pusher'
+                ? 'Pusher · Cluster ' . (defined('PUSHER_CLUSTER') ? PUSHER_CLUSTER : 'ap1')
+                : (int)($rt['users'] ?? 0) . ' ইউজার সংযুক্ত';
+        } else {
+            echo 'পোলিং মোডে চলছে';
+        }
+    ?></small></div>
   <div class="msg-kpi <?= (int)$totals['orphans'] > 0 ? 'warn' : '' ?>"><span class="k">🧹 এতিম</span>
     <b id="kOrphans"><?= (int)$totals['orphans'] ?></b>
     <small>সদস্য-নেই কথোপকথন</small></div>
@@ -620,6 +757,17 @@ layout_header('বার্তা ও কল · যোগাযোগ কেন�
           </div>
         </div>
         <div class="msg-thread-acts">
+          <?php if ($conv['kind'] === 'group'): ?>
+            <form method="post" style="display:inline">
+              <?= csrf_field() ?>
+              <input type="hidden" name="act" value="toggle_announcement_only">
+              <input type="hidden" name="conv_id" value="<?= h($convId) ?>">
+              <button type="submit" class="btn tiny <?= ((int)($conv['is_announcement_only'] ?? 0) === 1) ? 'b-ok' : 'ghost' ?>"
+                      title="<?= ((int)($conv['is_announcement_only'] ?? 0) === 1) ? 'সাধারণ সদস্যদের লেখার অনুমতি দিন' : 'শুধু অ্যাডমিন নোটিশ মোড চালু করুন' ?>">
+                <?= ((int)($conv['is_announcement_only'] ?? 0) === 1) ? '📢 শুধু অ্যাডমিন মোড (চালু)' : '📢 সাধারণ মোড' ?>
+              </button>
+            </form>
+          <?php endif; ?>
           <?php if ($conv['kind'] === 'direct' && ($conv['user_a'] ?? '') !== ''): ?>
             <?php $peer = ($conv['user_a'] === $user['id']) ? $conv['user_b'] : $conv['user_a']; ?>
             <?php if ($peer): ?>
@@ -628,6 +776,24 @@ layout_header('বার্তা ও কল · যোগাযোগ কেন�
           <?php endif; ?>
           <button type="button" class="btn tiny ghost" data-copy="<?= h($convId) ?>">📋 আইডি</button>
           <a class="btn tiny ghost" href="messages.php?export=thread&conv=<?= h(rawurlencode($convId)) ?>">⬇ CSV</a>
+          <form method="post" style="display:inline"
+                onsubmit="return confirm('এই কথোপকথনের সকল বার্তা মুছে ফেলবেন? সবার জন্য মুছে যাবে।');">
+            <?= csrf_field() ?>
+            <input type="hidden" name="act" value="clear_thread">
+            <input type="hidden" name="conv_id" value="<?= h($convId) ?>">
+            <button type="submit" class="btn tiny ghost" style="color:#b3261e; border-color:#b3261e;" title="সকল বার্তা মুছুন">
+              🧹 সব বার্তা মুছুন
+            </button>
+          </form>
+          <form method="post" style="display:inline"
+                onsubmit="return confirm('সম্পূর্ণ কথোপকথনটি মুছে ফেলবেন? এর সমস্ত বার্তা চিরতরে মুছে যাবে।');">
+            <?= csrf_field() ?>
+            <input type="hidden" name="act" value="delete_conversation">
+            <input type="hidden" name="conv_id" value="<?= h($convId) ?>">
+            <button type="submit" class="btn tiny ghost" style="color:#b3261e; border-color:#b3261e;" title="কথোপকথন মুছে ফেলুন">
+              🗑️ কথোপকথন মুছুন
+            </button>
+          </form>
           <a class="btn tiny ghost" href="<?= h($url(['conv' => ''])) ?>">✕ বন্ধ</a>
         </div>
       </div>
@@ -695,7 +861,16 @@ layout_header('বার্তা ও কল · যোগাযোগ কেন�
               <div class="meta-line">
                 <span>#<?= (int)$m['seq'] ?></span>
                 <?php if ((string)$m['kind'] !== 'text'): ?><span class="tag"><?= h((string)$m['kind']) ?></span><?php endif; ?>
-                <?php if ($deleted): ?><span class="tag warn">মোছা</span><?php endif; ?>
+                <?php if ($deleted): ?><span class="tag warn">মোছা</span>
+                <?php else: ?>
+                  <form method="post" style="display:inline;margin-left:auto" onsubmit="return confirm('বার্তাটি (#<?= (int)$m['seq'] ?>) সবার জন্য মুছে ফেলবেন?')">
+                    <?= csrf_field() ?>
+                    <input type="hidden" name="act" value="delete_msg">
+                    <input type="hidden" name="conv_id" value="<?= h($convId) ?>">
+                    <input type="hidden" name="seq" value="<?= (int)$m['seq'] ?>">
+                    <button type="submit" class="btn tiny ghost" style="padding:1px 6px;font-size:10px;color:var(--err);border-color:var(--err)" title="অ্যাডমিন হিসেবে বার্তাটি প্রত্যাহার/মুছুন">🗑️ সবার জন্য মুছুন</button>
+                  </form>
+                <?php endif; ?>
                 <?php if ($edited): ?><span class="tag" title="<?= h((string)$m['edited_at']) ?>">সংশোধিত</span><?php endif; ?>
               </div>
             </div>

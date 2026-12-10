@@ -33,11 +33,22 @@ if ($peerId === '') {
     if ($email === '' || strlen($email) > 190) {
         fail('ARGS', 'peer_user_id বা peer_email দিন', 400);
     }
-    $st = db()->prepare('SELECT id FROM users WHERE email = ? LIMIT 1');
-    $st->bind_param('s', $email);
-    $st->execute();
-    $row = $st->get_result()->fetch_assoc();
-    $st->close();
+    $row = null;
+    try {
+        $st = db()->prepare('SELECT id FROM users
+                              WHERE email = ? AND archived_at IS NULL AND is_suspended = 0
+                              LIMIT 1');
+        $st->bind_param('s', $email);
+        $st->execute();
+        $row = $st->get_result()->fetch_assoc();
+        $st->close();
+    } catch (Throwable $e) {
+        $st = db()->prepare('SELECT id FROM users WHERE email = ? LIMIT 1');
+        $st->bind_param('s', $email);
+        $st->execute();
+        $row = $st->get_result()->fetch_assoc();
+        $st->close();
+    }
     if (!$row) {
         fail('NO_USER', 'এই ইমেইলের ইউজার নেই', 404);
     }

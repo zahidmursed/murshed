@@ -34,12 +34,16 @@ $me    = $user['id'];
 $after = isset($_GET['after_id']) ? max(0, (int)$_GET['after_id']) : 0;
 
 $st = db()->prepare(
-    'SELECT id, call_id, conversation_id, event, actor_user_id, payload
-       FROM call_signals
-      WHERE to_user_id = ? AND id > ?
-        AND created_at >= NOW() - INTERVAL 60 SECOND
-      ORDER BY id ASC
-      LIMIT 50');
+    "SELECT s.id, s.call_id, s.conversation_id, s.event, s.actor_user_id, s.payload
+       FROM call_signals s
+       JOIN call_sessions cs ON cs.id = s.call_id
+      WHERE s.to_user_id = ? AND s.id > ?
+        AND s.created_at >= NOW() - INTERVAL 60 SECOND
+        AND NOT (s.event = 'ring'
+                 AND (cs.state NOT IN ('ringing','active')
+                      OR cs.started_at < NOW() - INTERVAL 30 SECOND))
+      ORDER BY s.id ASC
+      LIMIT 50");
 $st->bind_param('si', $me, $after);
 $st->execute();
 

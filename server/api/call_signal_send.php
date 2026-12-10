@@ -47,9 +47,9 @@ $callId = substr(trim((string)($b['call_id'] ?? '')), 0, 36);
 $event  = strtolower(trim((string)($b['event'] ?? '')));
 $to     = substr(trim((string)($b['to'] ?? '')), 0, 36);
 
-// অ্যাপ যে ১২টি ইভেন্টই পাঠায় (`call_service.dart`) — তালিকার বাইরে 400।
+// অ্যাপ যে ১৩টি ইভেন্টই পাঠায় (`call_service.dart`) — তালিকার বাইরে 400।
 $allowed = ['ring', 'accept', 'answer', 'offer', 'ice', 'hangup', 'cancel',
-            'decline', 'busy', 'bye', 'ack', 'roster'];
+            'decline', 'busy', 'bye', 'ack', 'roster', 'ice_restart'];
 if ($callId === '' || $event === '' || $to === '') {
     fail('ARGS', 'call_id, event, to — তিনটিই লাগবে', 400);
 }
@@ -80,7 +80,7 @@ if (!in_array($to, $targets, true)) {
 // ইভেন্টগুলোই ঢোকে, যাতে দুই পাশের স্ক্রিন ভাঙতে পারে।
 $state = (string)($s['state'] ?? '');
 if (call_is_final($state)
-    && in_array($event, ['ring', 'offer', 'answer', 'ice'], true)) {
+    && in_array($event, ['ring', 'offer', 'answer', 'ice', 'ice_restart'], true)) {
     fail('SIGNAL_CLOSED', 'এই কলটি ইতিমধ্যে শেষ (' . $state . ')', 409);
 }
 
@@ -128,6 +128,16 @@ $ins->bind_param('ssssss', $callId, $convId, $to, $event, $me, $payloadJson);
 $ins->execute();
 $newId = (int)db()->insert_id;
 $ins->close();
+
+// শেয়ার্ড হোস্টিংয়ে Pusher-এর মাধ্যমে প্রাপককে রিয়েলটাইমে সিগন্যাল নোটিশ জানাই
+require_once __DIR__ . '/_pusher_lib.php';
+if ($convId !== '' && pusher_enabled()) {
+    pusher_trigger("private-conv-$convId", 'signal:new', [
+        'call_id' => $callId,
+        'to'      => $to,
+        'event'   => $event,
+    ]);
+}
 
 // Node ৪০০ মি.সে.-এর মধ্যেই টেইল করে পৌঁছে দেয় — এখানে তাড়াহুড়োর পুশ লাগে না;
 // দেরি মাপতে চাইলে `/health`-এর `sig_id` আর ফোনের পরের পুল দেখা যায়।

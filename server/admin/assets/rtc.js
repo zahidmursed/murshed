@@ -60,9 +60,30 @@ class BrowserCallManager {
     this.statsTimer = null;
     this.pingTimer = null;
     this.reconnectTimer = null;
+    // ws পুনঃসংযোগ: আগে **ফিক্সড ৩ সে.** ছিল — টোকেন-হীন/মেয়াদোত্তীর্ণ ট্যাব
+    // চিরকাল প্রতি ৩ সে.-এ reconnect করে সার্ভার-লগ ভরাত (মাপা: `DROP (unauth)`),
+    // আর নেট-ঝড়ে সব ট্যাব একসাথে ফিরত (thundering herd)। এখন ব্যাকঅফ+জিটার
+    // আর auth-প্রত্যাখ্যানে **স্থায়ী থামা** (পুনরায় লগইন দরকার)।
+    this.reconnectAttempt = 0;
+    this.authDead = false;
     this.ringToneTimer = null;
     this.ringTimeoutTimer = null;
+    // মোবাইল নেটে ক্ষণিক `disconnected` স্বাভাবিক — সাথে সাথে কল কাটা নয়
+    this.disconnectTimer = null;
+    // নেট-হান্ডওভারে ICE পুনঃস্থাপন (অ্যাপের CallIceRestartPolicy-র সমতুল্য):
+    // সর্বোচ্চ ৩ চেষ্টা, তারপরই কল শেষ
+    this.iceRestartTimer = null;
+    this.iceRestartAttempts = 0;
+    this.lastIceRestartAt = 0;
     this.audioCtx = null;
+
+    // #১০০: ws না-থাকলে (শেয়ার্ড হোস্টিং) HTTP সিগন্যাল-পোলিং — অ্যাপের
+    // `call_signals_pull.php`-এর মতোই। আগে `sendSignal`/শোনা দুটোই শুধু ws-এ
+    // ছিল, তাই লাইভে অ্যাডমিন ব্রাউজার থেকে কল রিং-ই করত না।
+    this.sigPollTimer = null;
+    this.sigPollBusy = false;
+    this.sigAfter = 0;
+    this.sigPrimed = false;
 
     this.lastBytesReceived = 0;
     this.lastStatsTime = 0;
@@ -73,8 +94,10 @@ class BrowserCallManager {
     const proto = isHttps ? 'wss:' : 'ws:';
     const host = window.location.hostname;
     if (isHttps) {
-      // Apache mod_proxy_wstunnel পাথ
-      return `${proto}//${host}/Jamiatussunnah_apps/ws/`;
+      // Apache mod_proxy_wstunnel পাথ — সাবফোল্ডার-নিরপেক্ষ (লোকালে
+      // /Jamiatussunnah_apps/ws/, লাইভ root-এ /ws/)। #১০০
+      const base = window.location.pathname.replace(/\/admin\/.*$/, '').replace(/\/+$/, '');
+      return `${proto}//${host}${base}/ws/`;
     }
     // লোকাল পোর্টে সরাসরি
     return `${proto}//${host}:8090/`;
@@ -82,12 +105,59 @@ class BrowserCallManager {
 
   init() {
     this.connectWs();
+    // ws থাকুক/না-থাকুক পোলিং চলে; ws OPEN হলে টিক নিজেই স্কিপ করে
+    this.startSignalPoll();
+  }
+
+  wsIsOpen() {
+    return !!(this.ws && this.ws.readyState === WebSocket.OPEN);
+  }
+
+  /**
+   * #১০০ — HTTP সিগন্যাল-ফলব্যাক। ws বন্ধ থাকলে (শেয়ার্ড হোস্টিং, LAN-র বাইরে)
+   * সিগন্যাল `call_signal_send.php`-তে আউটবক্সে বসে, আর নিজের সারিগুলো
+   * `call_signals_pull.php` থেকে এসে **ঠিক ws-ফ্রেমের আকৃতিতেই** আসে —
+   * তাই `handleWsMessage()` একই পথে চালায় (দ্বিতীয় ব্যাখ্যা-লজিক নেই)।
+   */
+  startSignalPoll() {
+    if (this.sigPollTimer) return;
+    this.sigPollTimer = setInterval(() => this.pollSignals(), 1200);
+    this.pollSignals();
+  }
+
+  async pollSignals() {
+    if (this.authDead) return;                 // মৃত টোকেনে ১.২-সে. থ্রটল নিষ্ফল
+    if (this.wsIsOpen() || this.sigPollBusy) return;
+    this.sigPollBusy = true;
+    try {
+      const j = await this.apiCall('call_signals_pull.php?after_id=' + this.sigAfter);
+      if (j && j.ok) {
+        const maxId = Number(j.max_id) || 0;
+        const list = Array.isArray(j.signals) ? j.signals : [];
+        // প্রথম পুলে ৬০-সে. জানালার পুরোনো সিগন্যাল বাজিয়ে তুলব না
+        // (পাতা খোলার মুহূর্তে পুরোনো `ring` ভুল ইনকামিং দেখাত)।
+        if (!this.sigPrimed) {
+          this.sigPrimed = true;
+          this.sigAfter = Math.max(this.sigAfter, maxId);
+        } else {
+          for (const s of list) {
+            try { this.handleWsMessage(s); } catch (_) {}
+          }
+          this.sigAfter = Math.max(this.sigAfter, maxId);
+        }
+      }
+    } catch (_) {
+      // নেট খারাপ — পরের টিক-এ আবার; pollSignals নিজেই থ্রটলড
+    } finally {
+      this.sigPollBusy = false;
+    }
   }
 
   // ---------------------------------------------------------------------------
   // WebSocket ট্রান্সপোর্ট
   // ---------------------------------------------------------------------------
   connectWs() {
+    if (this.authDead) return;                 // মেয়াদোত্তীর্ণ টোকেন — লগইন ছাড়া লাভ নেই
     if (this.ws && (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)) {
       return;
     }
@@ -146,17 +216,60 @@ class BrowserCallManager {
   }
 
   scheduleReconnect() {
+    if (this.authDead) return;
     if (this.reconnectTimer) return;
+    // ৩ → ৬ → ১২ → ৩০ → ৬০ সে., প্রতিটি ধাপে ±২০% জিটার — একই AP-র সব
+    // ট্যাব এক সেকেন্ডে ফিরে সার্ভারকে চাপ দেবে না।
+    const steps = [3000, 6000, 12000, 30000, 60000];
+    const base = steps[Math.min(this.reconnectAttempt, steps.length - 1)];
+    const wait = Math.round(base * (0.8 + Math.random() * 0.4));
+    if (this.reconnectAttempt < steps.length - 1) this.reconnectAttempt++;
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = null;
       this.connectWs();
-    }, 3000);
+    }, wait);
+  }
+
+  /** সার্ভার-প্রত্যাখ্যান: মৃত টোকেনে পুনঃচেষ্টা বন্ধ (পুনরায় লগইন দরকার)। */
+  stopForAuth(reason) {
+    this.authDead = true;
+    this.stopPing();
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+    if (this.sigPollTimer) {
+      clearInterval(this.sigPollTimer);
+      this.sigPollTimer = null;
+    }
+    try { if (this.ws) this.ws.close(); } catch (_) {}
+    this.onError('রিয়েলটাইম সংযোগ বন্ধ (' + reason + ') — প্যানেল আবার লগইন করুন');
   }
 
   // ---------------------------------------------------------------------------
   // সিগন্যাল হ্যান্ডলার
   // ---------------------------------------------------------------------------
   handleWsMessage(m) {
+    if (m.type === 'ready') {
+      // সংযোগ সত্যিই অনুমোদিত — ব্যাকঅফ-কাউন্টার শূন্য করে দাও
+      this.reconnectAttempt = 0;
+      this.authDead = false;
+      if (m.user_id) this.meId = m.user_id;
+      return;
+    }
+
+    // সার্ভার auth-প্রত্যাখ্যান (BAD_TOKEN/NO_TOKEN/BAD_ORIGIN): আর লুপ নয়।
+    // AUTH_TIMEOUT/AUTH_UNAVAILABLE সাময়িক — ব্যাকঅফ-রিট্রাই চালু থাকুক।
+    if (m.type === 'error') {
+      const code = String(m.error || 'ERROR');
+      if (code === 'BAD_TOKEN' || code === 'NO_TOKEN' || code === 'BAD_ORIGIN') {
+        this.stopForAuth(code);
+      } else {
+        this.scheduleReconnect();
+      }
+      return;
+    }
+
     if (m.type === 'auth:ok') {
       if (m.user_id) this.meId = m.user_id;
       return;
@@ -202,17 +315,15 @@ class BrowserCallManager {
         // P৯ মেশ: গ্রুপ কল এই প্যানেলে সমর্থিত নয় (১-to-১ RTP স্ট্রিম) —
         // গ্রহণ করলে পুরো সেশন ভেঙে যেত, তাই স্পষ্টভাবে অস্বীকার
         if (m.group || (Array.isArray(m.callee_user_ids) && m.callee_user_ids.length)) {
-          this.sendWs({ type: 'signal', conv: m.conv, to: m.from,
-                        call_id: callId, event: 'busy' });
+          this.sendSignalFrame({ type: 'signal', conv: m.conv, call_id: callId,
+                                 event: 'busy', to: m.from });
           this.onNotice('গ্রুপ কল শুধু অ্যাপ থেকেই চালানো যায় (ব্রাউজার: ১-to-১)');
           return;
         }
         if (this.phase !== 'idle') {
           // ব্যস্ত আছি
-          this.sendWs({
-            type: 'signal', conv: m.conv, to: m.from,
-            call_id: callId, event: 'busy'
-          });
+          this.sendSignalFrame({ type: 'signal', conv: m.conv, call_id: callId,
+                                 event: 'busy', to: m.from });
           return;
         }
         this.callId = callId;
@@ -225,10 +336,8 @@ class BrowserCallManager {
         this.startRingTone(false);
         // R-৯: রিং পেতেই অ্যাক — প্রেরক (আগে অ্যাডমিন-ট্যাব, এখন ফোন) না-পেলে
         // ৬ সে.-এ `signal:unconfirmed` পায়; এটি ডেলিভারির প্রমাণ
-        this.sendWs({
-          type: 'signal', conv: m.conv, to: m.from,
-          call_id: callId, event: 'ack',
-        });
+        this.sendSignalFrame({ type: 'signal', conv: m.conv, call_id: callId,
+                               event: 'ack', to: m.from });
         this.onIncomingCall({
           callId: this.callId,
           convId: this.convId,
@@ -279,21 +388,54 @@ class BrowserCallManager {
         }
         break;
 
-      case 'offer':
-        if (!this.isCaller) {
-          const payload = m.payload;
-          if (this.phase === 'incoming_ringing') {
-            this.pendingOffer = payload;
-          } else if (this.pc) {
-            this.applyRemote(payload);
+      case 'offer': {
+        if (this.isCaller) break;
+        const payload = m.payload;
+        // ICE-পুনঃস্থাপন (renegotiation): কল আগেই active — এখানে answer
+        // তৈরি করে ফেরত দিতে হয়, নাহলে ফোনের নতুন ICE কখনো জোড়া লাগে না
+        // (আগে কেবল `pendingOffer`-এ রাখা হতো, কথা আর ফিরত না)।
+        const isRestart =
+            payload && (payload.restart === 1 || payload.restart === true);
+        if (isRestart && this.phase === 'active' && this.pc) {
+          // ওপাশ ইতিমধ্যে শুরু করেছে — নিজের অপেক্ষমাণ অনুরোধ বাতিল
+          if (this.iceRestartTimer) {
+            clearTimeout(this.iceRestartTimer);
+            this.iceRestartTimer = null;
           }
+          this.applyRemote(payload).then(async () => {
+            const answer = await this.pc.createAnswer();
+            await this.pc.setLocalDescription(answer);
+            this.sendSignal({
+              event: 'answer',
+              to: this.peerId,
+              payload: { sdp: answer.sdp, type: answer.type, restart: 1 }
+            });
+          }).catch(e => {
+            this.onError('সংযোগ পুনঃস্থাপন ব্যর্থ: ' + (e.message || e));
+          });
+          break;
         }
+        this.pendingOffer = payload;
+        if (this.pc && this.pc.signalingState === 'stable') {
+          this.applyRemote(payload);
+        }
+        break;
+      }
+
+      case 'ice_restart':
+        // ফোন (callee) নেট-সমস্যা টের পেয়ে অনুরোধ পাঠিয়েছে — গ্লেয়ার এড়াতে
+        // কলার (আমিই) নতুন ICE-credentials দিয়ে offer করি
+        if (!this.isCaller || this.phase !== 'active' || !this.pc) break;
+        if (this.iceRestartTimer) break; // ইতিমধ্যে চলছে
+        if (Date.now() - this.lastIceRestartAt < 8000) break;
+        this.tryIceRestart();
         break;
 
       case 'answer':
         if (this.isCaller && this.pc) {
           this.stopRingTone();
           this.applyRemote(m.payload).then(() => {
+            this.clearIceRestart(); // পুনঃস্থাপনের অ্যাংসার এসেছে
             this.setPhase('active');
             this.startStats();
           }).catch(e => {
@@ -394,8 +536,8 @@ class BrowserCallManager {
       this.setPhase('outgoing_ringing');
       this.startRingTone(true);
 
-      // ৩) রিং সিগন্যাল (mode সহ)
-      this.sendSignal({ event: 'ring', to: peerUserId, mode: mode });
+      // ৩) রিং সিগন্যাল (mode সহ, conv যাতে ক্যালি থ্রেড চিনতে পারে)
+      this.sendSignal({ event: 'ring', to: peerUserId, mode: mode, conv: convId });
 
       // ৪) WebRTC ইনিশিয়ালাইজ ও অফার প্রদান
       await this.initPeer(mode);
@@ -446,9 +588,22 @@ class BrowserCallManager {
     try {
       await this.initPeer(this.callMode);
 
-      if (this.pendingOffer) {
+      // অফার প্যাকেট আসতে সামান্য দেরি হলে (HTTP সিগন্যাল পোলিং/নেটওয়ার্ক ল্যাগ) ৩ সে. অপেক্ষা করি
+      if (!this.pendingOffer && (!this.pc || this.pc.signalingState !== 'have-remote-offer')) {
+        for (let i = 0; i < 20; i++) {
+          await this.pollSignals();
+          if (this.pendingOffer || (this.pc && this.pc.signalingState === 'have-remote-offer')) break;
+          await new Promise(r => setTimeout(r, 150));
+        }
+      }
+
+      if (this.pendingOffer && this.pc && this.pc.signalingState === 'stable') {
         await this.applyRemote(this.pendingOffer);
         this.pendingOffer = null;
+      }
+
+      if (!this.pc || this.pc.signalingState !== 'have-remote-offer') {
+        throw new Error('কলার থেকে মিডিয়া অফার (SDP) এখনো আসেনি — অনুগ্রহ করে আবার কল দিন');
       }
 
       const answer = await this.pc.createAnswer();
@@ -608,12 +763,28 @@ class BrowserCallManager {
       if (!this.pc) return;
       const state = this.pc.connectionState;
       if (state === 'connected') {
+        // ফিরে এলে বিচ্ছেদ-গ্রেস ও ICE-পুনঃস্থাপনের হিসাব বাতিল
+        if (this.disconnectTimer) {
+          clearTimeout(this.disconnectTimer);
+          this.disconnectTimer = null;
+        }
+        this.clearIceRestart();
         this.setPhase('active');
         this.startStats();
-      } else if (state === 'failed' || state === 'disconnected') {
-        if (this.phase === 'active') {
-          this.onError('সংযোগ বিচ্ছিন্ন হয়েছে');
-          this.teardown('failed');
+      } else if (state === 'failed') {
+        // আগে সাথে সাথে কেটে দেওয়া হতো — এখন আগে ICE restart (৩ চেষ্টা)
+        if (this.phase === 'active') this.tryIceRestart();
+      } else if (state === 'disconnected') {
+        // মোবাইল ডেটা/ওয়াইফাই হাতবদলে `disconnected` কয়েক সেকেন্ড থাকে —
+        // ৮ সে. সুযোগ; ফিরে এলে চালু থাকে, না-ফিরলে একবার ICE restart।
+        if (this.phase === 'active' && !this.disconnectTimer) {
+          this.disconnectTimer = setTimeout(() => {
+            this.disconnectTimer = null;
+            const st = this.pc ? this.pc.connectionState : 'closed';
+            if (st === 'failed' || st === 'disconnected') {
+              this.tryIceRestart();
+            }
+          }, 8000);
         }
       }
     };
@@ -631,13 +802,31 @@ class BrowserCallManager {
   }
 
   sendSignal(part) {
-    if (!this.convId || !this.callId) return;
-    this.sendWs({
+    if (!this.convId || !this.callId) return false;
+    return this.sendSignalFrame({
       type: 'signal',
       conv: this.convId,
       call_id: this.callId,
       ...part
     });
+  }
+
+  /**
+   * ws খোলা থাকলে ws-ফ্রেম; নাহলে HTTP আউটবক্স (call_signal_send.php, #১০০)।
+   * ফ্রেম-আকৃতি দুই পথেই এক, তাই অ্যাপ/ব্রাউজার আলাদা করে বুঝতে পারে না।
+   */
+  sendSignalFrame(frame) {
+    if (this.wsIsOpen() && this.sendWs(frame)) return true;
+    if (!frame.call_id || !frame.event || !frame.to) return false;
+    const extra = {};
+    for (const k of Object.keys(frame)) {
+      if (['type', 'conv', 'call_id', 'event', 'to', 'from'].includes(k)) continue;
+      extra[k] = frame[k];
+    }
+    const body = { call_id: frame.call_id, event: frame.event, to: frame.to };
+    if (Object.keys(extra).length) body.extra = extra;
+    this.apiCall('call_signal_send.php', body).catch(() => {});
+    return true;
   }
 
   setPhase(p) {
@@ -691,6 +880,83 @@ class BrowserCallManager {
     } catch (e) {
       return false;
     }
+  }
+
+  /**
+   * নেট-হান্ডওভারের পর ICE পুনঃস্থাপন (অ্যাপের CallIceRestartPolicy-র সমতুল্য)।
+   *
+   * গ্লেয়ার-নিয়ম: **কলারই** নতুন ICE credentials দিয়ে offer দেয়; ক্যালি
+   * শুধু `ice_restart` অনুরোধ পাঠায়। সবাই একসাথে offer দিলে SDP-সঙ্গতি
+   * ভেঙে কল আর ফিরত না। সর্বোচ্চ ৩ চেষ্টা (৬/৭/৮ সে. ওয়াচডগ), তারপর শেষ।
+   */
+  tryIceRestart() {
+    if (!this.pc || this.phase !== 'active') return;
+    if (this.iceRestartTimer) return; // ইতিমধ্যে একটি চেষ্টা চলছে
+    if (this.iceRestartAttempts >= 3) {
+      this.onError('নেটওয়ার্ক বদলেছে — সংযোগ ফেরানো যায়নি');
+      this.teardown('failed');
+      return;
+    }
+    this.iceRestartAttempts += 1;
+    this.lastIceRestartAt = Date.now();
+
+    if (!this.isCaller) {
+      // কলার (ফোন) নতুন ICE দেবে — নাহলে দুজনেই offer করে গোলমাল হতো
+      this.sendSignal({
+        event: 'ice_restart',
+        to: this.peerId,
+        payload: { call_id: this.callId || '' }
+      });
+    } else {
+      (async () => {
+        try {
+          // পুরোনো credentials বাতিল করে নতুন ufrag/pwd — `restartIce` না-থাকলেও
+          // createOffer({iceRestart:true}) একই কাজ করে (fallback)
+          if (typeof this.pc.restartIce === 'function') {
+            this.pc.restartIce();
+          }
+          const offer = await this.pc.createOffer({
+            iceRestart: true,
+            offerToReceiveAudio: true,
+            offerToReceiveVideo: this.callMode === 'video'
+          });
+          await this.pc.setLocalDescription(offer);
+          this.sendSignal({
+            event: 'offer',
+            to: this.peerId,
+            payload: { sdp: offer.sdp, type: offer.type, restart: 1 }
+          });
+        } catch (e) {
+          console.warn('ICE restart offer ব্যর্থ:', e);
+        }
+      })();
+    }
+
+    // ওয়াচডগ: সংযোগ না-ফিরলে পরের চেষ্টা — চেষ্টা যত বাড়ে, সময়ও তত
+    // (কলার নিজে offer দেয়, তাই ৬/৭/৮ সে.; ক্যালি শুধু অনুরোধ করে, আর
+    // কলারের ৮ সে. কুলডাউন আছে — তাই তার জন্য বেশি ধৈর্য)
+    const wait = this.isCaller
+        ? 6000 + (this.iceRestartAttempts - 1) * 1000
+        : 10000 + (this.iceRestartAttempts - 1) * 2000;
+    this.iceRestartTimer = setTimeout(() => {
+      this.iceRestartTimer = null;
+      if (!this.pc || this.phase !== 'active') return;
+      const st = this.pc.connectionState;
+      if (st === 'connected') {
+        this.iceRestartAttempts = 0;
+        return;
+      }
+      this.tryIceRestart();
+    }, wait);
+  }
+
+  /** সংযোগ ফিরেছে — চেষ্টার হিসাব ও ওয়াচডগ মুক্ত */
+  clearIceRestart() {
+    if (this.iceRestartTimer) {
+      clearTimeout(this.iceRestartTimer);
+      this.iceRestartTimer = null;
+    }
+    this.iceRestartAttempts = 0;
   }
 
   // ---------------------------------------------------------------------------
@@ -843,6 +1109,15 @@ class BrowserCallManager {
       clearTimeout(this.ringTimeoutTimer);
       this.ringTimeoutTimer = null;
     }
+    if (this.disconnectTimer) {
+      clearTimeout(this.disconnectTimer);
+      this.disconnectTimer = null;
+    }
+    if (this.iceRestartTimer) {
+      clearTimeout(this.iceRestartTimer);
+      this.iceRestartTimer = null;
+    }
+    this.iceRestartAttempts = 0;
 
     // ─── DB-তে call বন্ধ করা ────────────────────────────────────────────────
     // hangup() আলাদাভাবে call_state.php ডাকে — teardown() শুধু local cleanup।
