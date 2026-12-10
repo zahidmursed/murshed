@@ -141,3 +141,9 @@ tool/.gate-fail-*.log
 tool/.conf-backup-*/
 tool/clean-apache-logs-*.log
 tool/prune-apache-logs.log
+
+# হিসাব-মডিউল মুছে ফেলার আগে লোকাল acc_* ডেটার ব্যাকআপ (কমিট নয়)
+tool/_backup/
+
+# লোকাল ব্যাকআপ (git bundle + সোর্স টার) — কমিট নয়
+/.backup-*/
